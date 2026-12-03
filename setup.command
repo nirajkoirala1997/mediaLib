@@ -7,7 +7,7 @@
 #   2-4 run in Python (photolib.launch setup), the same as setup.bat on Windows:
 #   2. packages requirements.txt into photolib/vendor/<platform> (or the flat vendor/ if it is this platform's)
 #   3. ffmpeg   checked (videos); a warning only
-#   4. photolib.install: config.json (library folder made if missing), downloads (parallel, resumable, or from a
+#   4. photolib.install: config.json + library folder only when asked (else the app's first start asks), downloads (parallel, resumable, or from a
 #               bundle zip, or --background), first scan when asked for ("scan": true)
 # --data PATH  the photolib data folder lives elsewhere (another drive, a local folder): sets PHOTOLIB_DATA.
 # --remember   with --data (or PHOTOLIB_DATA): also write library-location.json next to app/, so a plain

@@ -85,6 +85,20 @@ def find_root(volumes=None):
     return None
 
 
+def asset_dir(kind, name, probe):
+    """Where a downloaded model (kind "models") lives: <ROOT>/<kind>/<name> when its `probe` file is there, else the
+    same folder next to the app (setup downloads there when it made no library, so every library can use it), else
+    the ROOT one. Checked per name: one model may be in the library and another next to the app."""
+    for base in (ROOT, APP.parent):
+        d = base / kind / name
+        try:
+            if d.joinpath(probe).is_file():
+                return d
+        except OSError:
+            pass
+    return ROOT / kind / name
+
+
 LOCATION = APP.parent / "library-location.json"
 MARKER = ".photolib-target.json"                       # mirror.MARKER: a backup copy, never the library
 

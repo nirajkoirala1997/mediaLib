@@ -170,6 +170,69 @@ class ChoiceBeatsAppFolder(Sandbox):
         self.assertEqual(storage.resolve(str(other)), (other, False))
 
 
+class ModelsNextToTheApp(Sandbox):
+    """Setup without a library downloads next to app/; each model is looked up in the library first."""
+
+    def setUp(self):
+        super().setUp()
+        self.lib = _library(self.tmp / "Volumes/Drive")
+        self.home = self.tmp / "home/photolib"
+        mock.patch.object(db, "ROOT", self.lib).start()
+        mock.patch.object(db, "APP", self.home / "app").start()
+
+    def put(self, base, name, probe):
+        p = base / "models" / name / probe
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"x")
+
+    def test_per_model_lookup(self):
+        from photolib import clip, faces
+        self.assertEqual(db.asset_dir("models", "buffalo_l", "det_10g.onnx"), self.lib / "models/buffalo_l")
+        self.put(self.home, "buffalo_l", "det_10g.onnx")
+        self.put(self.home, "buffalo_l", "w600k_r50.onnx")
+        self.put(self.lib, "mobileclip-s2", "onnx/vision_model.onnx")
+        self.put(self.home, "mobileclip-s2", "onnx/vision_model.onnx")
+        self.put(self.home, "clip-vit-b32", "onnx/vision_model.onnx")
+        self.assertEqual(faces.model_dir(), self.home / "models/buffalo_l")
+        self.assertTrue(faces.has_models())
+        self.assertEqual(clip.model_dir("mobileclip-s2"), self.lib / "models/mobileclip-s2")     # library first
+        self.assertEqual(clip.model_dir("clip-vit-b32"), self.home / "models/clip-vit-b32")
+        self.assertTrue(clip.has_model_files("clip-vit-b32"))
+        (self.lib / "models/buffalo_l").mkdir(parents=True)                    # a half download in the library
+        (self.lib / "models/buffalo_l/det_10g.onnx.part").write_bytes(b"x")
+        self.assertEqual(faces.model_dir(), self.home / "models/buffalo_l")
+
+
+class MirrorWithoutSnapshot(Sandbox):
+    """A mirror synced before any snapshot existed: no database and no config.json, only photos and the marker."""
+
+    def test_promoted_without_a_database(self):
+        t = self.tmp / "Volumes/Backup"
+        (t / "Photos/2020").mkdir(parents=True)
+        (t / "photolib").mkdir()
+        (t / ".photolib-target.json").write_text(json.dumps({"id": "abc", "kind": "mirror"}))
+        with self.assertRaises(storage.NeedsConfirm) as e:
+            storage.resolve(str(t))
+        self.assertIsNone(e.exception.info["snapshot_at"])
+        self.assertEqual(e.exception.info["lib_dir"], "Photos")
+        data, _ = storage.resolve(str(t), promote_ok=True)
+        self.assertEqual(data, t / "photolib")
+        self.assertFalse((data / "library.db").exists())                 # made empty by the server; rescan fills it
+        c = json.loads((data / "config.json").read_text())
+        self.assertEqual((c["lib_dir"], c["targets"]), ("Photos", []))
+        self.assertTrue(db.is_library(data))
+
+    def test_unknown_photo_folder_is_refused(self):
+        t = self.tmp / "Volumes/Backup"
+        for n in ("A", "B"):
+            (t / n).mkdir(parents=True)
+        (t / ".photolib-target.json").write_text(json.dumps({"id": "abc", "kind": "mirror"}))
+        with self.assertRaises(storage.StorageError) as e:
+            storage.resolve(str(t), promote_ok=True)
+        self.assertIn("no photo folder", str(e.exception))
+        self.assertTrue((t / ".photolib-target.json").is_file())
+
+
 class Resolve(Sandbox):
     def test_volume_holding_photolib(self):
         data = _library(self.tmp / "Volumes/Storage")
@@ -353,6 +416,37 @@ class PickerHTTP(test_storage.Storage):
             urllib.request.urlopen(req, timeout=3)
         self.assertIn(e.exception.code, (403, 503))
         self.assertFalse((self.sb / "mac/library-location.json").exists())
+
+    def test_first_start_creates_library_next_to_the_app(self):
+        self.start()
+        st = self.get("/api/storage")[1]
+        self.assertEqual((st["state"], st["first"]), ("missing", True))
+        home = Path(st["home"])
+        self.assertEqual(home.resolve(), (self.sb / "mac").resolve())
+        roots = self.get("/api/storage/browse?path=")[1]["roots"]
+        self.assertEqual((roots[0]["name"], Path(roots[0]["path"]).resolve()), ("Next to the app", home.resolve()))
+        code, j = self.post("/api/storage/select", {"path": str(home), "create": True})
+        self.assertEqual((code, j["created"]), (200, True))
+        self.wait_for(lambda: self.get("/api/storage")[1]["state"] == "online", "new library did not open")
+        st = self.get("/api/storage")[1]
+        self.assertFalse(st["first"])
+        self.assertTrue((Path(st["path"]) / "library.db").is_file())
+
+    def test_mirror_needs_a_yes_then_opens(self):
+        t = self.sb / "Volumes/Backup"
+        data = _library(t)
+        (data / "library.db").unlink()
+        (data / "snapshots").mkdir()
+        (data / "snapshots/library.db").touch()
+        (t / ".photolib-target.json").write_text(json.dumps({"id": "abc", "kind": "mirror"}))
+        self.start()
+        code, j = self.post("/api/storage/select", {"path": str(t)})
+        self.assertEqual((code, j["confirm"], j["backup"]["kind"]), (409, "promote", "mirror"))
+        self.assertTrue((t / ".photolib-target.json").is_file())             # nothing changed without the yes
+        code, j = self.post("/api/storage/select", {"path": str(t), "promote": True})
+        self.assertEqual((code, Path(j["root"]).resolve()), (200, data.resolve()))
+        self.wait_for(lambda: self.get("/api/storage")[1]["state"] == "online", "promoted mirror did not open")
+        self.assertFalse((t / ".photolib-target.json").exists())
 
     def test_switch_library_while_one_is_open(self):
         a, b = _library(self.sb / "Volumes/A"), _library(self.sb / "Volumes/B")

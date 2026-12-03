@@ -231,6 +231,53 @@ class Config(Base):
         self.assertEqual((c["sources"], c["handmade"], c["auto_organise"]), (["Phone"], ["Trips"], False))
 
 
+class NoLibraryUntilAsked(Base):
+    """Plain setup leaves the library to the app's first start; the downloads still land in ROOT (next to app/)."""
+
+    def test_plain_setup_makes_no_library(self):
+        with self.quiet() as out, mock.patch.dict(os.environ), mock.patch.object(install, "_run") as run:
+            os.environ.pop("PHOTOLIB_DATA", None)
+            install.main(["--clip", "none", "--no-faces", "--no-geo"])
+        run.assert_not_called()
+        self.assertFalse((self.root / "config.json").exists())
+        self.assertFalse((self.tmp / "Photos").exists())
+        self.assertIn("Library: none made", out.getvalue())
+
+    def test_what_makes_a_library(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("PHOTOLIB_DATA", None)
+            self.assertFalse(install.wants_library(self.s()))
+            self.assertFalse(install.wants_library(self.s("--clip", "none", "--background")))
+            for argv in (["--lib", "Pics"], ["--sources", "A"], ["--handmade", "B"], ["--all-dumps"], ["--no-auto"],
+                         ["--scan"], ["--interactive"]):
+                self.assertTrue(install.wants_library(self.s(*argv)), argv)
+            os.environ["PHOTOLIB_DATA"] = str(self.root)                         # --data
+            self.assertTrue(install.wants_library(self.s()))
+        with mock.patch.dict(os.environ):
+            os.environ.pop("PHOTOLIB_DATA", None)
+            (self.root / "setup.json").write_text("{}")
+            self.assertTrue(install.wants_library(self.s()))
+            (self.root / "setup.json").unlink()
+            (self.tmp / "Photos").mkdir()                                        # a library folder already there
+            self.assertTrue(install.wants_library(self.s()))
+
+    def test_downloads_and_bundles_use_the_data_folder_without_a_library(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("PHOTOLIB_DATA", None)
+            jobs = install.all_jobs(self.s("--clip", "clip-vit-b32"))
+        self.assertTrue(jobs)
+        self.assertTrue(all(self.root in j.dest.parents for j in jobs))
+        (self.root / "models/extra").mkdir(parents=True)
+        (self.root / "models/extra/m.onnx").write_text("x")                     # unpinned: bundle.json checks it
+        out = self.tmp / "b.zip"
+        with self.quiet():
+            install.pack_bundle(out)                                             # no config.json needed
+            shutil.rmtree(self.root / "models")
+            install.unpack_bundle(out)
+        self.assertEqual((self.root / "models/extra/m.onnx").read_text(), "x")
+        self.assertFalse((self.root / "config.json").exists())
+
+
 class UploadFirst(Base):
     def test_empty_library_setup_skips_scan_and_auto(self):
         with self.quiet(), mock.patch.object(install, "_run") as run:
@@ -530,7 +577,7 @@ class Background(Base):
         self.assertEqual(kw["env"]["PHOTOLIB_DATA"], str(self.root))
         self.assertEqual(Path(kw["stdout"].name), self.root / "setup-downloads.log")
         self.assertEqual((self.root / "setup-downloads.pid").read_text().strip(), "4242")
-        self.assertTrue((self.root / "config.json").is_file())                 # setup itself finished
+        self.assertFalse((self.root / "config.json").exists())                 # no library asked for: the app asks
 
     def test_setup_json_background_and_no_second_child(self):
         (self.root / "setup.json").write_text(json.dumps({"background_downloads": True, "geo": False}))

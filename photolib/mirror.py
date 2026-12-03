@@ -7,7 +7,8 @@
           the older copy as "<stem> (vault-<hash8>)<ext>". The Trash is left out, and each sync's database snapshot
           goes in its own timestamped folder.
 
-Both lay files out the same way: <target>/<lib_dir>/… and <target>/<data folder name>/snapshots/….
+Both lay files out the same way: <target>/<lib_dir>/… and <target>/<data folder name>/snapshots/…; a mirror also
+gets <target>/<data folder name>/config.json, so it can be opened as the library (storage.promote).
 A target folder holds `.photolib-target.json` ({id, kind}): a sync only writes where that marker matches.
 Targets live in config.json ("targets"); per-target sync state in <ROOT>/mirror_state/<id>.json. The legacy
 <ROOT>/mirror_state.json holds the lowest watermark across mirrors, which purge.py checks before emptying the Trash.
@@ -665,6 +666,18 @@ def sync(t, dry_run=False, con=None, progress=None, cancel_event=None):
         _run_lock.release()
 
 
+def _copy_config(dst_dir: Path):
+    """The library's config.json beside the snapshots, so a mirror opened as the library (storage.promote) keeps
+    the folder settings. Written whole (temp file, then replace); its "targets" are cleared when promoted."""
+    src = _db.ROOT / "config.json"
+    if not src.is_file():
+        return
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    tmp = dst_dir / ".config.json.mirror-tmp"
+    shutil.copyfile(src, tmp)
+    winfs.replace(tmp, dst_dir / "config.json")
+
+
 def _sync_mirror(t, root, con, st, max_move, dry_run, prog, cancel_event):
     lib = lib_dir()
     last = st.get("last_move_id") or 0
@@ -690,6 +703,7 @@ def _sync_mirror(t, root, con, st, max_move, dry_run, prog, cancel_event):
         base = done
         items = _sync_tree(s, d, cancel_event, dry_run=False, on_item=lambda n: prog("copying", base + n, total))
         done = base + len(items)
+    _copy_config(root / _db.ROOT.name)
     prog("verifying", total, total)
     rels = _db_sample(con)
     verified = _verify([(_db.VOLUME / r, root / r) for r in rels])

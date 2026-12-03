@@ -6,8 +6,8 @@ Everything runs on this Mac with onnxruntime, from the 320px thumbnails in cache
   ./run.command photolib.clip search "a cat on a sofa" [--model NAME] [-k 20]
   ./run.command photolib.clip models                              which models and indexes exist
 
-Models live in ROOT/models/<name>/ (Hugging Face layout: onnx/vision_model.onnx, onnx/text_model.onnx,
-tokenizer.json, preprocessor_config.json). Vectors live in ROOT/vectors/<name>/clip.f16.npy (N x D, L2-normalised)
+Models live in ROOT/models/<name>/, else next to the app in <app's folder>/models/<name>/ (db.asset_dir; Hugging
+Face layout: onnx/vision_model.onnx, onnx/text_model.onnx, tokenizer.json, preprocessor_config.json). Vectors live in ROOT/vectors/<name>/clip.f16.npy (N x D, L2-normalised)
 next to clip.ids.npy (the content_hash of each row).
 """
 import argparse
@@ -117,7 +117,7 @@ class Model:
 
     def __init__(self, name, models_dir=None):
         self.name = name
-        self.dir = Path(models_dir or MODELS_DIR) / name
+        self.dir = model_dir(name, models_dir)
         if not (self.dir / "onnx" / "vision_model.onnx").is_file():
             raise FileNotFoundError(f"CLIP model not found: {self.dir}")
         pp = json.loads((self.dir / "preprocessor_config.json").read_text())
@@ -429,6 +429,18 @@ def runtime_error():
     return _runtime_error
 
 
+def model_dir(name, models_dir=None):
+    """The folder of model `name`: under models_dir when given (tests), else in the library or next to the app
+    (db.asset_dir)."""
+    if models_dir:
+        return Path(models_dir) / name
+    return pdb.asset_dir("models", name, "onnx/vision_model.onnx")
+
+
+def has_model_files(name, models_dir=None):
+    return (model_dir(name, models_dir) / "onnx" / "vision_model.onnx").is_file()
+
+
 def available(models_dir=None, vectors_dir=None):
     """Names of models that have both the model files and an index, best first. None of them if onnxruntime
     can't be loaded (runtime_error())."""
@@ -436,7 +448,7 @@ def available(models_dir=None, vectors_dir=None):
         return []
     out = []
     for name in KNOWN:
-        md = Path(models_dir or MODELS_DIR) / name
+        md = model_dir(name, models_dir)
         _, vf, idf = _paths(name, vectors_dir)
         if (md / "onnx" / "text_model.onnx").is_file() and vf.is_file() and idf.is_file():
             out.append(name)
@@ -463,13 +475,13 @@ def main():
     a = ap.parse_args()
     if a.step == "models":
         for name in KNOWN:
-            has_model = (MODELS_DIR / name / "onnx" / "vision_model.onnx").is_file()
+            has_model = has_model_files(name)
             ids, _ = load_index(name)
             print(f"{name:16} model: {'yes' if has_model else 'no':3}  indexed: {len(ids)}")
         return
     db = pdb.connect()
     if a.step == "index":
-        names = [a.model] if a.model else [n for n in KNOWN if (MODELS_DIR / n / "onnx" / "vision_model.onnx").is_file()]
+        names = [a.model] if a.model else [n for n in KNOWN if has_model_files(n)]
         for name in names:
             added, failed = index(db, name, limit=a.limit)
             print(f"clip index [{name}]: added {added}, failed {failed}")

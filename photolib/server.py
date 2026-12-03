@@ -1222,12 +1222,15 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(storage.browse(q))
 
     def _storage_select(self, body):
-        """POST /api/storage/select {path, create}: open the library in the chosen folder (a fresh server, same port).
+        """POST /api/storage/select {path, create, promote}: open the library in the chosen folder (a fresh server,
+        same port). A mirror answers 409 {confirm: "promote", backup: {...}} until promote is true.
         Local only: PhoneHandler never routes here."""
         if self.SESSION != "local":
             return self.send_err(403, "forbidden")
         try:
-            r = storage.select(body.get("path"), body.get("create") is True)
+            r = storage.select(body.get("path"), body.get("create") is True, body.get("promote") is True)
+        except storage.NeedsConfirm as e:                # a mirror: the page asks, then sends promote: true
+            return self.send_json({"error": str(e), "confirm": "promote", "backup": e.info}, 409)
         except storage.StorageError as e:
             return self.send_json({"error": str(e)}, 400)
         self.send_json({"ok": True, **r})
@@ -2313,6 +2316,9 @@ def storage_state():
     return {"state": _storage["state"], "since": _storage["since"],
             "drive": _drive_name() if known else None, "path": str(ROOT) if known else None,
             "remembered": _db.remembered() is not None, "forced": bool(os.environ.get("PHOTOLIB_DATA")),
+            # No library yet and none remembered: the first start after setup. The page asks where it goes
+            # (a new library next to the app in `home`, or a drive or folder) instead of waiting for a drive.
+            "first": not known and not os.environ.get("PHOTOLIB_DATA"), "home": str(_db.APP.parent),
             "platform": platform_info()}
 
 

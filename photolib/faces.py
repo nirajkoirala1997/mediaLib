@@ -25,7 +25,19 @@ from . import db as pdb
 from .media import cache_paths
 from .organize import PRESENT
 
-MODEL_DIR = pdb.ROOT / "models" / "buffalo_l"
+MODEL_DIR = pdb.ROOT / "models" / "buffalo_l"         # the library's own copy; model_dir() also looks next to the app
+
+
+def model_dir():
+    """buffalo_l in the library, else next to the app (db.asset_dir). Looked up each time: a background download
+    may finish while the app runs."""
+    return pdb.asset_dir("models", "buffalo_l", "det_10g.onnx")
+
+
+def has_models():
+    d = model_dir()
+    return (d / "det_10g.onnx").is_file() and (d / "w600k_r50.onnx").is_file()
+
 VEC_DIR = pdb.ROOT / "vectors" / "faces"
 DET_SIZE = 640
 DET_THRESH = 0.5
@@ -48,7 +60,7 @@ class Detector:
     """SCRFD as shipped in buffalo_l: 3 strides, 2 anchors per cell, outputs scores / boxes / 5 points."""
 
     def __init__(self, path=None):
-        self.s = _session(path or MODEL_DIR / "det_10g.onnx")
+        self.s = _session(path or model_dir() / "det_10g.onnx")
         self.inp = self.s.get_inputs()[0].name
         self._centers = {}
 
@@ -125,7 +137,7 @@ def align(im, pts):
 
 class Embedder:
     def __init__(self, path=None):
-        self.s = _session(path or MODEL_DIR / "w600k_r50.onnx")
+        self.s = _session(path or model_dir() / "w600k_r50.onnx")
         self.inp = self.s.get_inputs()[0].name
 
     def __call__(self, crops):

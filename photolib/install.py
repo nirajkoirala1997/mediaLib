@@ -309,6 +309,18 @@ def make_config(s):
     return c
 
 
+def wants_library(s):
+    """Setup makes the library only when something says where or how: an existing config.json, a data folder given
+    (--data / PHOTOLIB_DATA), a setup.json or --config, library flags, --scan, --interactive, or a library folder
+    already next to the data folder. Otherwise the app's first start lets the user choose (web/storage.html).
+    The downloads go to ROOT either way: next to app/ when no data folder was given, where clip.py and faces.py
+    find them for any library."""
+    return ((ROOT / "config.json").is_file() or bool(os.environ.get("PHOTOLIB_DATA")) or s.file is not None
+            or s.lib is not None or s.sources is not None or s.handmade is not None or s.all_dumps
+            or s.auto_organise is False or bool(s.scan) or s.interactive
+            or (VOLUME / config.DEFAULTS["lib_dir"]).is_dir())
+
+
 def init_library(root, lib="Photos", inbox="Inbox"):
     """A new, empty library at the data folder `root`: root/config.json (defaults) and <root's parent>/lib/inbox.
     An existing config.json is kept. Used by the storage picker; setup's make_config asks the questions instead."""
@@ -908,7 +920,10 @@ def main(argv=None):
         return
     print(f"photolib setup\n  data folder: {ROOT}\n  volume:      {VOLUME}\n"
           f"  settings:    {s.file or 'defaults (upload-first)'}{' + questions' if s.interactive else ''}")
-    c = make_config(s)
+    c = make_config(s) if wants_library(s) else None
+    if c is None:
+        print("Library: none made. The first time the app starts it asks where the library goes: a drive, a "
+              "folder,\n  or a new library next to the app. (setup --data PATH, --lib or a setup.json make it now.)")
     pending = False
     if s.background:
         if [j for j in all_jobs(s) if not j.done()]:
@@ -921,7 +936,8 @@ def main(argv=None):
             print("Downloads: all there and checked.")
     else:
         downloads(s)
-    first_build(c, s, models_pending=pending)
+    if c is not None:
+        first_build(c, s, models_pending=pending)
     start = APP / ("run.bat" if sys.platform == "win32" else "run.command")
     print(f"\nDone. Start the app with {start} (http://127.0.0.1:8765).")
     if not opener.available():

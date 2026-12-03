@@ -2,7 +2,10 @@
 `setup.command` asks nothing and works step by step; run it again any time, every step skips what is already done.
 It makes a Python 3.12+ in `photolib/runtime/` (from PATH, or a standalone one via [uv](https://docs.astral.sh/uv/);
 never the system Python, never sudo), installs the packages from `requirements.txt` into `photolib/vendor/`, checks
-for `ffmpeg`, writes `photolib/config.json`, and does the downloads.
+for `ffmpeg`, and does the downloads. It makes the library (`photolib/config.json` and `Photos/`) only when told how:
+`--data PATH`, `--lib`, a `setup.json`, `--scan`, `--interactive`, or a `Photos/` folder already there. Otherwise the
+app's first start asks: a new library next to the app, or a drive or folder. The downloads stay next to `app/` and
+work for any library you open (each model is looked for in the library's `models/` first, then next to the app).
 
 ## What setup downloads
 Pinned versions, checked by sha256, resumable, into `photolib/models/` and `photolib/geo/`. Without them the app
@@ -97,6 +100,14 @@ a library next to `app/`; choosing that one again deletes the file. When the cho
 the app waits for it (with the picker) instead of opening another one. From the command line:
 `./setup.command --data <folder> --remember` or `setup.bat --data <folder> --remember`.
 `PHOTOLIB_DATA` fixes the folder for one run, and the picker can't change it then.
+
+**Opening a mirror as the library** (e.g. the original drive is lost): pick the mirror in the picker; it is marked
+*mirror backup*. After you confirm, its newest database snapshot becomes `library.db` and its `config.json` (copied
+by every sync, with its backup targets cleared) becomes the settings, in `<mirror>/photolib/`. The marker is renamed
+to `.photolib-target.promoted.json`, so it is no longer a backup and the old library can't sync over it. A mirror
+synced before any snapshot existed opens with an empty database, and the start-up rescan reads every photo again
+(albums and names aren't in it). Vaults can't be opened this way: they keep every version, so they aren't an exact
+copy. Startup never opens a backup by itself.
 
 ## Python
 `./run.command` uses the Python in `runtime/` + the packages in `vendor/` next to `app/` (both made by

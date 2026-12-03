@@ -65,13 +65,13 @@ def index_stages():
     out = []
     try:
         from . import clip
-        if any((clip.MODELS_DIR / n / "onnx" / "vision_model.onnx").is_file() for n in clip.KNOWN):
+        if any(clip.has_model_files(n) for n in clip.KNOWN):
             out.append("search_index")
     except Exception:
         pass
     try:
         from . import faces
-        if (faces.MODEL_DIR / "det_10g.onnx").is_file() and (faces.MODEL_DIR / "w600k_r50.onnx").is_file():
+        if faces.has_models():
             out.append("face_index")
     except Exception:
         pass
@@ -99,7 +99,7 @@ def _index(db, progress, step=None, stop=None):
             for name in clip.KNOWN:
                 if stop and stop():
                     break
-                if (clip.MODELS_DIR / name / "onnx" / "vision_model.onnx").is_file():
+                if clip.has_model_files(name):
                     _detail(step, "search_index", "Loading search model…")
                     added, failed = clip.index(db, name, progress=quiet, step=sub("search_index"), stop=stop)
                     out[f"clip:{name}"] = added
@@ -107,8 +107,7 @@ def _index(db, progress, step=None, stop=None):
             out["clip"] = f"skipped ({type(e).__name__}: {e})"
         try:
             from . import faces
-            if not (stop and stop()) and (faces.MODEL_DIR / "det_10g.onnx").is_file() \
-                    and (faces.MODEL_DIR / "w600k_r50.onnx").is_file():
+            if not (stop and stop()) and faces.has_models():
                 _detail(step, "face_index", "Loading face model…")
                 out["faces"] = faces.index(db, progress=quiet, step=sub("face_index"), stop=stop)
         except Exception as e:

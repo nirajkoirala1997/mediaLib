@@ -48,7 +48,9 @@ photolib\app\setup.bat
 photolib\app\run.bat
 ```
 
-Setup creates a `Photos/` folder next to `photolib/`. Upload in the app, or put an existing collection in `Photos/`.
+The first time the app starts it asks where your library goes: **Create library next to the app** makes a `Photos/`
+folder next to `photolib/`, or choose a drive or folder (an existing library opens as it is). Then upload in the app,
+or put an existing collection in `Photos/` and press Rescan.
 Format the drive as **exFAT** to use the same library on Mac, Windows and Linux.
 
 Optional downloads (AI search ~400 MB, faces ~290 MB, place names 12 MB) make search, People and place names work.

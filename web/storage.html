@@ -18,7 +18,7 @@
   .drive svg { width: 34px; height: 34px; }
   .drive::after { content: ""; position: absolute; right: -4px; bottom: -4px; width: 16px; height: 16px;
                   border-radius: 50%; background: var(--danger); border: 3px solid var(--paper); }
-  body.found .drive::after { background: var(--accent); }
+  body.found .drive::after, body.first .drive::after { background: var(--accent); }
   h1 { font-size: 21px; font-weight: 600; margin: 0 0 8px; letter-spacing: -0.01em; }
   p { margin: 0 0 6px; color: var(--ink-2); }
   .path { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--faint); word-break: break-all;
@@ -63,6 +63,7 @@
   <div class="path" id="path" hidden></div>
   <div class="wait" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="wait">Waiting for the drive…</span></div>
   <div class="actions">
+    <button class="mx-btn primary" id="here" type="button" hidden>Create library next to the app</button>
     <button class="mx-btn" id="choose" type="button">Choose storage folder…</button>
     <button class="mx-btn" id="quit" type="button">Quit Photos</button>
   </div>
@@ -96,8 +97,26 @@
   let stopped = false;
   const choosing = new URLSearchParams(location.search).has("choose");     // opened from the app: "Switch library…"
   let pickerShown = false;
+  let home = null, firstErr = "";
+  function first(st) {                                          // setup made no library: where should it go?
+    home = st.home;
+    document.body.classList.add("first");
+    $("title").textContent = "Where should your photo library live?";
+    $("line").textContent = "Make a new library next to the app, or choose a drive or folder. "
+      + "A folder that already holds a library opens as it is.";
+    $("line2").textContent = firstErr;
+    $("path").hidden = false; $("path").textContent = "Next to the app: " + st.home;
+    document.querySelector(".wait").hidden = true;
+    $("here").hidden = pickerShown;
+    if (!pickerShown) $("choose").hidden = false;
+    $("choose").classList.remove("primary");
+    $("choose").textContent = "Choose a drive or folder…";
+    $("hint").textContent = "You can switch to another library later with Library in the sidebar.";
+    document.title = "Photos · Choose where your library lives";
+  }
   function show(st) {
-    if (!st) return;
+    if (!st || switching) return;                               // a choice was made: the server is restarting
+    if (st.first && !choosing) return first(st);
     if (st.forced) $("choose").hidden = true;                  // PHOTOLIB_DATA fixes the folder
     else if (!st.remembered && !pickerShown) {                  // never had a library: choosing is the way in
       $("choose").classList.add("primary");
@@ -161,7 +180,7 @@
   // ---------- the picker ----------
   let here = null, switching = false;
   const err = m => { $("err").hidden = !m; $("err").textContent = m || ""; };
-  const tagOf = d => d.is_target ? ["backup copy", "warn"]
+  const tagOf = d => d.is_target ? [d.backup_kind === "mirror" ? "mirror backup" : "backup copy", "warn"]
     : (d.has_db || d.has_config) ? ["library", ""] : d.has_photolib_subdir ? ["holds a library", ""] : null;
   async function browse(path) {
     err("");
@@ -198,33 +217,65 @@
     const h = j.here;
     const v = $("verdict");
     v.className = "verdict";
-    $("use").disabled = true; $("create").hidden = true;
+    $("use").disabled = true; $("create").hidden = true; $("use").textContent = "Open this library";
     if (!h || j.error) v.textContent = j.path ? "" : "Choose the folder (or the drive) that holds your library.";
-    else if (h.is_target) v.textContent = "This is a backup copy made by Photos, not the library.";
+    else if (h.is_target && h.backup_kind === "mirror") {
+      v.textContent = "A mirror backup made by Photos. You can open it as your library, e.g. if the original is lost.";
+      $("use").textContent = "Open backup as library…"; $("use").disabled = false;
+    } else if (h.is_target) v.textContent = h.backup_kind === "vault"
+      ? "A vault backup: it keeps every version, so it can't be opened as the library."
+      : "This is a backup copy made by Photos, not the library.";
     else if (h.has_db || h.has_config || h.has_photolib_subdir) {
       v.textContent = "Existing library found."; v.className = "verdict ok"; $("use").disabled = false;
     } else {
       v.textContent = "No library here. You can create a new library here."; $("create").hidden = false;
     }
   }
-  async function select(create) {
-    if (!here) return;
-    err("");
-    $("use").disabled = $("create").disabled = true;
+  function promoteText(b) {
+    const when = b.snapshot_at ? new Date(b.snapshot_at * 1000).toLocaleString() : null;
+    return [
+      "Open this mirror backup as your library?", "",
+      `• From now on Photos uses ${b.root} as your library.`,
+      when ? `• Its database comes from the last backup (${when}). A rescan finds files changed since then, but albums, `
+             + "names and edits made after that backup aren't in it."
+           : "• It has no saved database yet, so Photos reads every photo again: albums, people names and other edits "
+             + "aren't in it.",
+      "• It stops being a backup: your current library no longer syncs to it.",
+      ...(b.current_open ? ["", "Your current library is connected right now. Usually you'd keep using it, and open a "
+                                + "mirror only when the original is lost or broken."] : []),
+    ].join("\n");
+  }
+  async function select(create, path, promote = false) {
+    if (!path && !here) return;
+    err(""); firstErr = "";
+    $("use").disabled = $("create").disabled = $("here").disabled = true;
     try {
       const r = await fetch("/api/storage/select", { method: "POST", headers: { "Content-Type": "application/json" },
-                                                     body: JSON.stringify({ path: here.path, create }) });
+                                                     body: JSON.stringify({ path: path || here.path, create, promote }) });
       const j = await r.json();
+      if (r.status === 409 && j.confirm === "promote" && !promote) {
+        if (confirm(promoteText(j.backup))) return select(create, path, true);
+        throw new Error("Not opened: the backup stays a backup.");
+      }
       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
       switching = true;
-      $("picker").hidden = true;
-      $("wait").textContent = create ? "New library made. Opening it…" : "Opening your library…";
+      $("picker").hidden = true; $("here").hidden = $("choose").hidden = true;
+      document.querySelector(".wait").hidden = false;
+      $("wait").textContent = create ? "New library made. Opening it…"
+        : promote ? "Opening the backup as your library…" : "Opening your library…";
       document.body.classList.add("found");
       if (choosing) { sessionStorage.removeItem("photolibReturn"); setTimeout(waitBack, 800); }
     } catch (e) {
-      err(e.message);
-      $("use").disabled = !(here.here && (here.here.has_db || here.here.has_config || here.here.has_photolib_subdir));
-    } finally { $("create").disabled = false; }
+      err(e.message);                                           // shown in the picker
+      if (path) {                                               // "next to the app" (no picker open): say it here
+        $("line2").textContent = firstErr = "Couldn't make the library there: " + e.message;
+        $("here").hidden = $("choose").hidden = false;
+        document.querySelector(".wait").hidden = true;
+        switching = false;
+      }
+      if (here) $("use").disabled = !(here.here && (here.here.has_db || here.here.has_config || here.here.has_photolib_subdir
+                                                    || (here.here.is_target && here.here.backup_kind === "mirror")));
+    } finally { $("create").disabled = $("here").disabled = false; }
   }
   async function waitBack() {                     // the server restarts with the chosen library: wait, then go home
     try {
@@ -236,9 +287,10 @@
   function openPicker() {
     pickerShown = true;
     $("picker").hidden = false;
-    $("choose").hidden = true;
+    $("choose").hidden = $("here").hidden = true;
     browse("");
   }
+  $("here").onclick = () => home && select(true, home);
   $("choose").onclick = openPicker;
   $("go").onclick = () => browse($("pathin").value.trim());
   $("pathin").onkeydown = e => { if (e.key === "Enter") browse($("pathin").value.trim()); };
@@ -247,6 +299,7 @@
   $("cancel").onclick = () => {
     if (choosing) return location.replace("/");
     $("picker").hidden = true; $("choose").hidden = false; pickerShown = false;
+    if (home) $("here").hidden = false;
   };
   if (choosing) {
     $("title").textContent = "Switch library";

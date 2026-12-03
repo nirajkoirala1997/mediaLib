@@ -229,6 +229,46 @@ class Replay(unittest.TestCase):
 
 
 class Mirror(Base):
+    def test_mirror_opened_as_the_library(self):
+        """storage.promote: config.json comes along (targets cleared), the newest snapshot becomes library.db in
+        <mirror>/photolib/, and the old library can never sync over it again."""
+        import sqlite3
+        import photolib.storage as S
+        M = P.mirror
+        root = self.fresh("promote")
+        t = M.add("Mirror", "mirror", str(root))
+        M.sync(t, con=self.db)
+        cfg = json.loads((root / "photolib/config.json").read_text())
+        self.assertEqual([x["id"] for x in cfg["targets"]], [t["id"]])            # a copy of the live settings
+        self.assertEqual(S.inspect(root)["backup_kind"], "mirror")
+        with self.assertRaises(S.NeedsConfirm) as e:
+            S.resolve(str(root))
+        info = e.exception.info
+        self.assertEqual((info["kind"], info["lib_dir"], Path(info["data"])), ("mirror", LIB, root / "photolib"))
+        self.assertTrue(info["snapshot_at"] and info["current_open"])
+        data, created = S.resolve(str(root / LIB), promote_ok=True)               # picked the photo folder inside
+        self.assertEqual((data, created), (root / "photolib", False))
+        self.assertEqual(json.loads((data / "config.json").read_text())["targets"], [])
+        n = sqlite3.connect(data / "library.db").execute("SELECT count(*) FROM media").fetchone()[0]
+        self.assertEqual(n, self.db.execute("SELECT count(*) FROM media").fetchone()[0])
+        self.assertFalse((root / M.MARKER).exists())
+        self.assertEqual(json.loads((root / S.PROMOTED).read_text())["id"], t["id"])
+        self.assertTrue(P.db.is_library(data))
+        self.assertIsNone(M.locate(t))                                              # no longer this library's backup
+        with self.assertRaises(M.Busy):
+            M.sync(t, con=self.db)
+
+    def test_vault_is_never_opened_as_the_library(self):
+        import photolib.storage as S
+        root = self.fresh("vault")
+        t = P.mirror.add("Vault", "vault", str(root))
+        P.mirror.sync(t, con=self.db)
+        with self.assertRaises(S.StorageError) as e:
+            S.resolve(str(root), promote_ok=True)
+        self.assertNotIsInstance(e.exception, S.NeedsConfirm)
+        self.assertIn("vault", str(e.exception))
+        self.assertTrue((root / P.mirror.MARKER).is_file())
+
     def test_mirror_follows_moves_trash_and_deletes(self):
         M, o = P.mirror, P.organize
         root = self.fresh("mirror")
