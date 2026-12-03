@@ -131,6 +131,45 @@ class RememberedFolder(Sandbox):
         self.assertEqual(db.find_root(), data)
 
 
+class ChoiceBeatsAppFolder(Sandbox):
+    """The app runs from <x>/photolib/app with a library next to it, and the user chose another one."""
+
+    def setUp(self):
+        super().setUp()
+        self.here = _library(self.tmp / "Volumes/Drive")                    # Drive/photolib, next to the app
+        mock.patch.object(db, "APP", self.here / "app").start()
+
+    def test_no_choice_opens_the_library_next_to_the_app(self):
+        self.assertEqual(db.find_root(), self.here)
+
+    def test_chosen_library_wins_and_sticks(self):
+        other = _library(self.tmp / "home/me/lib")
+        self.assertTrue(db.remember(other, force=True))
+        self.assertEqual(db.find_root(), other)
+
+    def test_chosen_library_missing_waits_instead_of_opening_the_app_copy(self):
+        other = _library(self.tmp / "Volumes/Other")
+        self.assertTrue(db.remember(other, force=True))
+        (self.tmp / "Volumes/Other").rename(self.tmp / "unplugged")
+        self.assertIsNone(db.find_root())
+
+    def test_choosing_the_app_copy_again_forgets_the_choice(self):
+        other = _library(self.tmp / "home/me/lib")
+        db.remember(other, force=True)
+        self.assertFalse(db.remember(self.here))                            # a plain start never deletes it
+        self.assertEqual(db.find_root(), other)
+        self.assertTrue(db.remember(self.here, force=True))
+        self.assertFalse(db.LOCATION.exists())
+        self.assertEqual(db.find_root(), self.here)
+
+    def test_server_found_root_is_not_forced(self):
+        os.environ[db.FOUND_ENV] = str(self.here)
+        self.assertEqual(db.find_root(), self.here.resolve())
+        self.assertFalse(storage._forced())
+        other = _library(self.tmp / "home/me/lib")
+        self.assertEqual(storage.resolve(str(other)), (other, False))
+
+
 class Resolve(Sandbox):
     def test_volume_holding_photolib(self):
         data = _library(self.tmp / "Volumes/Storage")
@@ -314,6 +353,20 @@ class PickerHTTP(test_storage.Storage):
             urllib.request.urlopen(req, timeout=3)
         self.assertIn(e.exception.code, (403, 503))
         self.assertFalse((self.sb / "mac/library-location.json").exists())
+
+    def test_switch_library_while_one_is_open(self):
+        a, b = _library(self.sb / "Volumes/A"), _library(self.sb / "Volumes/B")
+        self.start()
+        self.wait_for(lambda: self.get("/api/storage")[1]["state"] == "online", "library did not open")
+        st = self.get("/api/storage")[1]
+        self.assertEqual((Path(st["path"]).resolve(), st["forced"]), (a.resolve(), False))
+        self.assertFalse(self.get("/api/storage/browse?path=" + str(self.sb))[1]["forced"])
+        code, j = self.post("/api/storage/select", {"path": str(b.parent)})
+        self.assertEqual((code, Path(j["root"]).resolve()), (200, b.resolve()))
+        self.wait_for(lambda: (lambda s: s["state"] == "online" and Path(s["path"]).resolve() == b.resolve())(
+            self.get("/api/storage")[1] or {"state": None}), "did not switch to B")
+        self.assertEqual(Path(json.loads((self.sb / "mac/library-location.json").read_text())["data"]).resolve(),
+                         b.resolve())
 
     def test_forced_by_env(self):
         self.env["PHOTOLIB_DATA"] = str(self.data)                     # missing drive, fixed by the env

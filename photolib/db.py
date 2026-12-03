@@ -37,16 +37,30 @@ def _is_data(root: Path) -> bool:
     return root.parent.joinpath(lib).is_dir()
 
 
+FOUND_ENV = "PHOTOLIB_FOUND_ROOT"   # set by the server for its own worker processes; unlike PHOTOLIB_DATA it never
+                                    # means "the user fixed the folder", and a restart drops it (server._restart)
+
+
+def _same(a: Path, b: Path) -> bool:
+    try:
+        return a.resolve() == b.resolve()
+    except OSError:
+        return False
+
+
 def find_root(volumes=None):
     """The photolib data folder, or None if the drive isn't here. `volumes`: a folder whose subfolders stand for
     the plugged-in drives (tests); by default the drives this computer has mounted (drives.py)."""
-    env = os.environ.get("PHOTOLIB_DATA")
+    env = os.environ.get("PHOTOLIB_DATA") or os.environ.get(FOUND_ENV)
     if env:
         return Path(env).resolve()
     here = APP.parent                                   # running from the drive (or a test sandbox laid out like it)
-    if _is_data(here):
-        return here
     last = _location()
+    # The folder the user chose (library-location.json) wins over the library next to the app, so a switch away
+    # from it sticks across restarts. When that choice isn't reachable, the server waits for it (and offers the
+    # picker) instead of quietly opening the copy next to the app. Choosing that copy again deletes the file.
+    if not last and _is_data(here):
+        return here
     data = last.get("data")
     if isinstance(data, str) and data and Path(data).is_absolute():      # a folder the user chose, on any disk
         r = Path(data)
@@ -62,6 +76,8 @@ def find_root(volumes=None):
     for d in vols:
         root = d.path / (last.get("subpath") if d.name == last.get("volume") and last.get("subpath") else "photolib")
         for r in dict.fromkeys((root, d.path / "photolib")):
+            if last and _same(r, here):
+                continue                                # the copy next to the app was not the user's choice
             if d.path.joinpath(".photolib-target.json").is_file() or r.joinpath(".photolib-target.json").is_file():
                 continue
             if r.joinpath("library.db").is_file() and _is_data(r):
@@ -118,9 +134,20 @@ def remember(root, force=False):
     """Note where the library is, when the code runs from elsewhere (a computer's own folder): the drive's name
     and the folder on it, so it is found again wherever the drive is mounted. Never written next to the data
     itself (running from the drive) or for PHOTOLIB_DATA runs (tests, side servers). Best effort.
+    Choosing the library next to the app (force) deletes the file instead, so that library opens again.
     force: the user chose this folder (storage picker, setup --remember): written even if the same as before."""
     root = Path(root)
-    if os.environ.get("PHOTOLIB_DATA") or root == APP.parent or (remembered() == root and not force):
+    if os.environ.get("PHOTOLIB_DATA"):
+        return False
+    if _same(root, APP.parent):
+        if not force or not LOCATION.exists():
+            return False
+        try:                                            # the user chose the copy next to the app again: the
+            winfs.unlink(LOCATION, missing_ok=True)     # file would otherwise keep winning in find_root
+            return True
+        except OSError:
+            return False
+    if remembered() == root and not force:
         return False
     d, sub = drives.drive_of(root)
     entry = {"data": str(root), "drive": d.name if d else root.parent.name}

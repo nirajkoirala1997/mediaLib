@@ -222,9 +222,20 @@ Verified:
 - Connect Phone from a real phone: token, session cookie and the firewall prompt all work.
 - CI: unit tests and the setup/run scripts pass on windows-latest.
 
-Not yet verified on Windows: browsing and thumbnails on a real library, AI search, Memories, video thumbnails and
-playback, uploads from the phone, move/trash/undo with locked files, backup to a second drive, Rescan, Show in
-File Explorer, and the automatic Wi-Fi address on a real PC (the VM's address was set by hand, see below).
+Real library (2026-12-04, Windows 11 VM, library on the VM's own NTFS disk at `C:\Users\niraj\photolib`,
+on purpose: this tests Windows itself, not the shared exFAT drive): 1,449 files (9.8 GB) uploaded from Edge with
+0 errors. The library then held 1,533 items, all with thumbnails; all but 24 were organised out of `Inbox`; the
+search index covered all 1,533; face indexing found 1,141 faces in 596 photos before the server was quit.
+Found and fixed: empty-library and "no faces" messages told Windows users to run `./run.command`; they now name
+`run.bat` there, and the empty library points to Upload and Rescan.
+
+Also fixed (all OSes): **Switch library** was refused on a running app. The server put the library it found into
+`PHOTOLIB_DATA` for its workers, which the picker reads as "fixed by the user". The server now uses
+`PHOTOLIB_FOUND_ROOT`, and a restart drops it. `setup.bat` now takes `--data PATH --remember` like setup.command.
+
+Not yet verified on Windows: AI search and People in the browser, Memories, video playback, uploads from the
+phone, move/trash/undo with locked files, backup to a second drive, Rescan, Show in File Explorer, and the
+automatic Wi-Fi address on a real PC (the VM's address was set by hand, see below).
 
 Notes for testing:
 - **Moving the drive from Ubuntu:** run `sync` and unmount first. A drive pulled right after `git pull` once left

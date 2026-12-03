@@ -91,6 +91,13 @@ while the library stays on the drive. It then survives the drive going away:
 - Each switch restarts the server in place (same process, terminal and port), so nothing from the old mount is
   reused. A move that was cut off is in the journal and can be undone. Quit works from the waiting page too.
 
+**Choosing the library:** the **Library** button in the sidebar opens the picker on a running app too: pick
+another drive or folder, or make a new library there. The choice is kept in `library-location.json` and wins over
+a library next to `app/`; choosing that one again deletes the file. When the chosen library isn't plugged in,
+the app waits for it (with the picker) instead of opening another one. From the command line:
+`./setup.command --data <folder> --remember` or `setup.bat --data <folder> --remember`.
+`PHOTOLIB_DATA` fixes the folder for one run, and the picker can't change it then.
+
 ## Python
 `./run.command` uses the Python in `runtime/` + the packages in `vendor/` next to `app/` (both made by
 `setup.command`), so nothing is installed on the computer. Without a

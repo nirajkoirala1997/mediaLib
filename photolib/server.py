@@ -636,7 +636,8 @@ def search(con, q, model=None, k=300, under=None, place=None, t0=None, t1=None, 
     else:
         ix = index or clip.get(model)
         if ix is None:
-            raise LookupError("no CLIP index yet: run ./run.command photolib.clip index")
+            raise LookupError("no CLIP index yet: run "
+                              + ("run.bat" if os.name == "nt" else "./run.command") + " photolib.clip index")
         # Ask for extra: some hashes are only in the Trash and drop out below.
         hits = ix.search(q, k=k + 200, within=within) if within is None or within else []
     if ix is not None:
@@ -2361,7 +2362,8 @@ def _restart(reason):
         except Exception:
             pass
         os._exit(RESTART_CODE[reason])
-    os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]], {**os.environ, "PHOTOLIB_RESTART": reason})
+    env = {k: v for k, v in os.environ.items() if k != _db.FOUND_ENV}     # the next one looks again (a switch)
+    os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]], {**env, "PHOTOLIB_RESTART": reason})
 
 
 SWITCH_DELAY_S = 0.3
@@ -2427,7 +2429,9 @@ def main():
              "waiting for it")
     else:
         _db.remember(ROOT)                              # so a start without the drive can name it
-        os.environ["PHOTOLIB_DATA"] = str(ROOT)         # worker processes (spawned) skip looking for the drive again
+        # Worker processes (spawned) skip looking for the drive again. Not PHOTOLIB_DATA: that one means the user
+        # fixed the folder, which would hide the picker's "choose" and refuse Switch library.
+        os.environ[_db.FOUND_ENV] = str(ROOT)
         global IMPORTER
         upload.ensure_inbox()
         IMPORTER = upload.Importer(connect)

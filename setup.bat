@@ -1,5 +1,8 @@
 @echo off
 rem First-time setup on Windows: double-click in Explorer, or  setup.bat [--init] [--config FILE] [options of photolib.install]
+rem   --data PATH  the photolib data folder lives elsewhere (another drive, a local folder): sets PHOTOLIB_DATA.
+rem   --remember   with --data (or PHOTOLIB_DATA): also write library-location.json next to app\, so a plain run.bat
+rem                finds that library afterwards. runtime\ and vendor\ always stay next to app\.
 rem The same steps as setup.command on macOS/Linux:
 rem   0. layout   the app must be in <folder>\photolib\app (the data lives next to it in <folder>\photolib)
 rem   1. Python   photolib\runtime\windows-<arch> (3.12+): a venv of an installed Python (py -3.12, py -3.13, or
@@ -25,8 +28,46 @@ goto :fail
 echo Layout: app %APP%, data folder %BASE%
 if /i "%STOP_AFTER%"=="layout" exit /b 0
 
+rem ---------- --data PATH, --remember: taken out here; the rest goes to photolib.launch setup ----------
+rem cmd splits --data=PATH at the "=", so both spellings arrive as two arguments. %~f2 is the full path.
+set "DATA=%PHOTOLIB_DATA%"
+set "REMEMBER="
+set "INIT="
+set "PASS="
+:args
+if "%~1"=="" goto :args_done
+if /i "%~1"=="--data" goto :arg_data
+if /i "%~1"=="--remember" (set "REMEMBER=1" & shift & goto :args)
+if /i "%~1"=="--init" set "INIT=1"
+set PASS=%PASS% %1
+shift
+goto :args
+:arg_data
+if "%~2"=="" (echo photolib setup: --data needs a folder & goto :fail)
+set "DATA=%~f2"
+shift
+shift
+goto :args
+:args_done
+if not defined DATA goto :data_done
+rem No ( ) blocks around messages that hold a path: a ")" in it, like "Program Files (x86)", would end the block.
+for %%I in ("%DATA%") do set "DATA=%%~fI"
+for %%I in ("%DATA%\..") do set "DATA_PARENT=%%~fI"
+if exist "%DATA_PARENT%\" goto :data_parent_ok
+echo photolib setup: --data %DATA%: the folder holding it doesn't exist
+goto :fail
+:data_parent_ok
+set "PHOTOLIB_DATA=%DATA%"
+echo Data folder: %DATA% ^(PHOTOLIB_DATA^)
+:data_done
+if not defined REMEMBER goto :remember_args_ok
+if defined DATA goto :remember_args_ok
+echo photolib setup: --remember needs --data PATH ^(or PHOTOLIB_DATA^)
+goto :fail
+:remember_args_ok
+
 rem ---------- --init: no Python needed ----------
-for %%A in (%*) do if /i "%%~A"=="--init" goto :init
+if defined INIT goto :init
 
 rem ---------- 1. Python in photolib\runtime\windows-<arch> ----------
 set "ARCH=x64"
@@ -56,28 +97,62 @@ call :runtime_python
 if not defined PY goto :fail
 :python_ready
 "%PY%" -m pip --version >NUL 2>&1 || "%PY%" -m ensurepip --default-pip >NUL 2>&1
+
+rem ---------- --remember: library-location.json next to app\ ----------
+set "REMEMBERED="
+if not defined REMEMBER goto :remember_done
+if /i not "%DATA%"=="%BASE%" goto :remember_write
+echo Remember: %DATA% is next to app\ already; nothing to write
+goto :remember_done
+:remember_write
+rem db.remember refuses under PHOTOLIB_DATA (side servers, tests), so it is cleared for this one call.
+set "PHOTOLIB_DATA="
+set "PYTHONPATH=%APP%"
+"%PY%" -c "import sys; from photolib import db; sys.exit(0 if db.remember(sys.argv[1], force=True) else 1)" "%DATA%"
+set "RC=%ERRORLEVEL%"
+set "PHOTOLIB_DATA=%DATA%"
+if "%RC%"=="0" goto :remember_written
+echo photolib setup: could not write %BASE%\library-location.json
+goto :fail
+:remember_written
+echo Remember: wrote %BASE%\library-location.json -^> %DATA%
+set "REMEMBERED=1"
+:remember_done
 if /i "%STOP_AFTER%"=="runtime" exit /b 0
 
 rem ---------- 2-4. packages, ffmpeg, photolib.install: in Python, the same on every OS ----------
 set "PYTHONPATH=%APP%"
 set "PYTHONNOUSERSITE=1"
 set "PYTHONDONTWRITEBYTECODE=1"
-"%PY%" -m photolib.launch setup %*
+"%PY%" -m photolib.launch setup %PASS%
 if errorlevel 1 goto :fail
 echo.
-echo Done. Start the app with run.bat (in %APP%).
+if defined DATA goto :done_data
+echo Done. Start the app with run.bat ^(in %APP%^).
+goto :done
+:done_data
+if not defined REMEMBERED goto :done_env
+echo Done. Start the app with run.bat ^(in %APP%^); it finds %DATA% by itself.
+goto :done
+:done_env
+echo Done. Start the app with:  set "PHOTOLIB_DATA=%DATA%" ^& "%APP%\run.bat"
+echo   (or run setup again with --data "%DATA%" --remember, then run.bat needs nothing)
+:done
 if "%PHOTOLIB_SETUP_NO_PAUSE%"=="" pause
 exit /b 0
 
 rem ======================================================================
 
 :init
-if not exist "%BASE%\setup.json" goto :init_write
-echo setup.json already there, kept: %BASE%\setup.json
+set "SJDIR=%BASE%"
+if defined DATA set "SJDIR=%DATA%"
+if not exist "%SJDIR%\setup.json" goto :init_write
+echo setup.json already there, kept: %SJDIR%\setup.json
 exit /b 0
 :init_write
-copy /y "%APP%\setup.example.json" "%BASE%\setup.json" >NUL || goto :fail
-echo wrote %BASE%\setup.json
+if not exist "%SJDIR%" mkdir "%SJDIR%" || goto :fail
+copy /y "%APP%\setup.example.json" "%SJDIR%\setup.json" >NUL || goto :fail
+echo wrote %SJDIR%\setup.json
 echo Edit it (README "Setup"), then run setup.bat again.
 exit /b 0
 
