@@ -1,0 +1,80 @@
+""""Similar shots": near-duplicate sets inside one proposal, sharpest first. Temp DB only.
+
+Run:  ./run.command unittest discover -s app/tests -v
+"""
+import os
+import tempfile
+import unittest
+
+import numpy as np
+from PIL import Image
+
+from photolib import db as pdb, near_dupes as N, proposals as P, review as R
+
+
+def groups():
+    return [
+        {"key": "event:2024-11-03:1", "kind": "event", "path": "2024/2024-11-03 Kullu", "place": "Kullu",
+         "t0": 1000, "t1": 9000, "items": [(i, "gps") for i in (1, 2, 3, 4, 5)]},
+        {"key": "event:2024-11-04:1", "kind": "event", "path": "2024/2024-11-04 Manali", "place": "Manali",
+         "t0": 20000, "t1": 30000, "items": [(i, "gps") for i in (6, 7, 8, 9)]},
+    ]
+
+
+class Similar(unittest.TestCase):
+    def setUp(self):
+        fd, self.path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        self.assertNotEqual(os.path.realpath(self.path), os.path.realpath(pdb.DB_PATH))
+        self.db = pdb.connect(self.path)
+        kind = {5: "video", 9: "video"}
+        trash = {4}
+        with self.db:
+            self.db.executemany(
+                "INSERT INTO media(id, rel_path, content_hash, taken_ms, kind, thumb_ok, width, height) VALUES (?,?,?,?,?,1,?,?)",
+                [(i, f"Photos/{'.photolib-trash/b/' if i in trash else ''}dump/IMG_{i}.jpg", f"{i:064x}",
+                  i * 1000, kind.get(i, "image"), 4000, 3000) for i in range(1, 10)])
+        P.replace(self.db, groups())
+        # Near-dupe groups: {1..5} in Kullu (4 is trashed, 5 a video: both left out); {6,7} in Manali;
+        # {8,9} in Manali but 9 is a video, so 8 alone is no set.
+        sets = {1: [1, 2, 3, 4, 5], 2: [6, 7], 3: [8, 9]}
+        sharp = {1: 10.0, 2: 50.0, 3: 20.0, 4: 99.0, 5: 99.0, 6: 5.0, 7: 5.0, 8: 1.0, 9: 1.0}
+        with self.db:
+            for g, ids in sets.items():
+                self.db.execute("INSERT INTO near_dupe_group(id, kind, created_at) VALUES (?, 'image', 0)", (g,))
+                for i in ids:
+                    self.db.execute("INSERT INTO near_dupe_item(content_hash, group_id) VALUES (?,?)", (f"{i:064x}", g))
+                    self.db.execute("INSERT INTO near_dupe_hash(content_hash, phash, sharp) VALUES (?, '0', ?)",
+                                    (f"{i:064x}", sharp[i]))
+            self.db.execute("UPDATE media SET width=6000, height=4000 WHERE id=7")    # 6 & 7 tie on sharpness
+
+    def tearDown(self):
+        self.db.close()
+        for s in ("", "-wal", "-shm"):
+            if os.path.exists(self.path + s):
+                os.unlink(self.path + s)
+
+    def test_sets_inside_one_proposal_sharpest_first(self):
+        D = R.similar(self.db)
+        self.assertEqual([s["path"] for s in D["sets"]], ["2024/2024-11-03 Kullu", "2024/2024-11-04 Manali"])
+        self.assertEqual(D["id"], [2, 3, 1, 7, 6])           # no trashed 4, no video 5; 7 wins the tie on pixels
+        self.assertEqual(D["b"], [1, 0, 0, 1, 0])
+        self.assertEqual(D["p"], [0, 0, 0, 1, 1])
+        self.assertEqual(len({len(D[k]) for k in ("id", "h", "t", "v", "d", "ok", "l", "p", "b")}), 1)
+        self.assertEqual([s["n"] for s in D["sets"]], [3, 2])
+
+    def test_under_and_counts(self):
+        self.assertEqual(R.similar(self.db, under="2024/2024-11-04 Manali")["id"], [7, 6])
+        self.assertEqual(R.similar(self.db, under="2024/2024-11-04 Man")["id"], [])
+        pid = {r[0]: r[1] for r in self.db.execute("SELECT path, id FROM proposal")}
+        self.assertEqual(R.similar_counts(self.db), {pid["2024/2024-11-03 Kullu"]: 1, pid["2024/2024-11-04 Manali"]: 1})
+
+    def test_sharpness_prefers_detail(self):
+        rng = np.random.default_rng(1)
+        sharp = Image.fromarray(rng.integers(0, 255, (64, 64), dtype=np.uint8))
+        blurred = sharp.resize((8, 8)).resize((64, 64), Image.Resampling.BILINEAR)
+        self.assertGreater(N.sharpness_image(sharp), N.sharpness_image(blurred) * 5)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,3 @@
+# cmd.exe needs CRLF in batch files (labels and goto misbehave with LF)
+*.bat text eol=crlf
+*.command text eol=lf

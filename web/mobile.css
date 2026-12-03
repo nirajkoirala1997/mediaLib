@@ -1,0 +1,313 @@
+/* Mobile shell. Loaded after photos.css, only by mobile.html. Thumb-first: tabs at the bottom,
+   targets of at least 44 px, safe areas on notched phones, the grid edge to edge. */
+body.mobile {
+  --tabs: calc(56px + env(safe-area-inset-bottom));
+  --edge: max(10px, env(safe-area-inset-left));
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+/* ---------- header ---------- */
+.m-top { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 6px; border-bottom: 0;
+  padding: calc(env(safe-area-inset-top) + 4px) max(10px, env(safe-area-inset-right)) 8px var(--edge);
+  background: var(--bar-glass); backdrop-filter: saturate(1.4) blur(18px); -webkit-backdrop-filter: saturate(1.4) blur(18px);
+  border-bottom: 1px solid color-mix(in srgb, var(--hair) 60%, transparent); }
+body.mobile { --ctl: 40px; --ctl-lg: 44px; }
+/* photos.css @media (max-width: 1480px) injects ::after { flex-basis: 100% } and reorders #filters/#searchform for a row; cancel both in this column header. */
+header.m-top::after { content: none; display: none; }
+header.m-top > #filters, header.m-top > #searchform { order: 0; }
+.m-row { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.m-title { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; white-space: nowrap; }
+.m-row #count { height: 24px; padding: 0 9px; font-size: 11.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.m-row .mx-icon, .m-row .mx-icon:hover:not(:disabled) { width: 44px; height: 44px; border: 0; background: none; color: var(--ink-2); }
+.m-row .mx-icon .ic { width: 22px; height: 22px; }
+.m-row .mx-icon[aria-expanded="true"] { background: var(--hover); color: var(--ink); }
+.m-back { margin-left: -10px; }
+.m-back .ic { width: 26px !important; height: 26px !important; }
+
+.m-chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -10px; padding: 0 10px; }
+.m-chips::-webkit-scrollbar { display: none; }
+.m-chips button { height: 36px; padding: 0 15px; font-size: 14px; }
+.m-chips button[data-chip=fav], .m-chips button[data-chip=star] { width: 44px; padding: 0; justify-content: center; }
+.m-chips button .ic { width: 18px; height: 18px; }
+
+
+header.m-top > #searchform.m-search { display: flex; flex: none; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: stretch;
+  position: relative; max-width: none; min-width: 0; margin: 0; }   /* photos.css sizes it for a row; this header is a column */
+.m-search #search { flex: 1 1 160px; min-width: 0; max-width: none; height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--chip-border);
+  background: var(--surface); color: var(--ink); font-size: 16px; }   /* 16 px: iOS doesn't zoom into the field */
+.m-search #sdates, .m-search #smodel { height: 44px; font-size: 14px; }
+.m-search #spanel { position: absolute; top: calc(100% + 8px); left: 0; right: 0; z-index: 2; display: grid; gap: 10px; padding: 14px;
+  border-radius: 16px; background: var(--raised); border: 1px solid var(--border); box-shadow: var(--shadow-lift); }
+.m-search #spanel label { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.m-search #spanel input { font-size: 16px; height: 44px; }
+
+/* ---------- grid ---------- */
+body.mobile #scroller { bottom: var(--tabs); }
+body.mobile #space { margin: 0 2px; }
+body.mobile .head { padding-left: calc(var(--edge) - 2px); }
+body.mobile #fold { margin: 0 var(--edge); padding-top: 10px; }
+body.mobile .crumbs { font-size: 17px; }
+body.mobile:not(.m-sub) #fold .crumbs { display: none; }      /* at a view's top the title says it */
+/* …except Albums: its "+ New album" button lives in the crumbs. */
+body.mobile[data-view=albums]:not(.m-sub) #fold .crumbs { display: flex; margin-bottom: 14px; }
+body.mobile[data-view=albums]:not(.m-sub) #fold .crumbs > span { display: none; }
+body.mobile[data-view=albums]:not(.m-sub) #fold .crumbs .crumb-act { margin: 0; height: 40px; padding: 0 18px; font-size: 14px; }
+body.mobile .cards { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px 10px; }
+body.mobile #empty { padding: 40px var(--edge); }
+
+/* ---------- date scrubber: appears while scrolling, a handle on the right edge, bubble while dragging ---------- */
+body.mobile #scrub { top: calc(var(--top) + 6px); bottom: calc(var(--tabs) + 6px); width: 36px;
+  opacity: 0; pointer-events: none; transition: opacity var(--dur-2) ease; }
+body.mobile.m-scrolling #scrub { opacity: 1; pointer-events: auto; }
+body.mobile #scrub .marks { opacity: 0; transition: opacity var(--dur-2) ease; }
+body.mobile #scrub.drag .marks { opacity: 1; }
+body.mobile #scrub .pos { right: 4px; width: 6px; height: 44px; margin-top: -22px; border-radius: 3px; background: var(--ink-2);
+  box-shadow: 0 1px 6px #0006; }
+body.mobile #scrub.drag .pos { background: var(--accent); width: 8px; }
+body.mobile #scrub .marks span { right: 18px; font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--surface); }
+body.mobile #scrub .tip { right: 52px; padding: 9px 16px; font-size: 16px; box-shadow: 0 4px 18px #0007; }
+
+/* ---------- bottom tabs ---------- */
+.m-tabs { position: fixed; left: 0; right: 0; bottom: 0; height: var(--tabs); z-index: var(--z-nav); display: flex;
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); box-sizing: border-box;
+  background: var(--bar-glass); backdrop-filter: saturate(1.4) blur(18px); -webkit-backdrop-filter: saturate(1.4) blur(18px);
+  border-top: 1px solid color-mix(in srgb, var(--hair) 70%, transparent); }
+.m-tabs a { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 44px;
+  color: var(--faint); text-decoration: none; font-size: 11px; font-weight: 600; }
+.m-tabs a .ic { width: 24px; height: 24px; }
+.m-tabs a.on { color: var(--accent); }
+
+/* ---------- viewer: full screen, actions along the bottom ---------- */
+body.mobile .lightbox { grid-template-columns: 1fr; }
+body.mobile .lightbox .media { padding: env(safe-area-inset-top) 0 0; }
+body.mobile .lightbox .media img, body.mobile .lightbox .media video { max-height: calc(100dvh - var(--lbbar, 92px) - env(safe-area-inset-top));   /* --lbbar: mobile.js */
+  border-radius: 0; }
+body.mobile .lightbox { background: var(--lb-bg); }           /* solid: the header mustn't show through */
+body.mobile .lightbox .bar { flex-direction: column; align-items: stretch; gap: 6px;
+  padding: 8px 0 calc(8px + env(safe-area-inset-bottom)); }
+body.mobile .lightbox .bar > small { padding: 0 var(--edge); }
+/* The bar: a few equal slots that always fit the width (no sideways scrolling); the rest is in Options (•••). */
+.m-acts { display: flex; align-items: stretch; justify-content: space-around; gap: 2px; padding: 0 max(4px, env(safe-area-inset-left)); }
+.m-act { flex: 1 1 0; min-width: 0; max-width: 96px; min-height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 3px; padding: 4px 2px; border: 0; border-radius: 12px; background: none; color: var(--lb-fg); font: inherit; font-size: 11px; font-weight: 600; }
+.m-act .ic { width: 23px; height: 23px; }
+.m-act span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-act:active { background: var(--lb-surface); }
+.m-act[hidden] { display: none; }
+.m-act[data-act=fav].on { color: var(--fav); }
+.m-act[data-act=fav].on .ic { fill: currentColor; }
+.m-act[data-act=delete] { color: color-mix(in srgb, var(--danger) 70%, var(--lb-fg)); }
+.m-act[aria-expanded="true"] { background: var(--lb-surface); }
+.m-more { display: none; }                                         /* listed by the Options sheet (mobile.js) */
+.m-more.m-measure { display: flex; position: fixed; left: -9999px; top: 0; visibility: hidden; }
+body.mobile .lightbox .bar b { display: none; }                       /* the file name is in Info */
+body.mobile .lightbox .bar small { white-space: normal; }
+body.mobile .lightbox .bar .mx-btn { height: 44px; padding: 0 16px; font-size: 14px; }
+body.mobile .lightbox .bar .mx-btn.icon-only { width: 44px; padding: 0; }
+body.mobile .lightbox .bar .mx-btn .ic { width: 20px; height: 20px; }
+body.mobile .lightbox .nav { display: none; }
+body.mobile:has(.lightbox:not([hidden])) .m-tabs { visibility: hidden; }
+body.mobile .lightbox .close { top: calc(env(safe-area-inset-top) + 8px); left: var(--edge); right: auto; width: 44px; height: 44px; }
+body.mobile .lightbox .close .ic { width: 22px; height: 22px; }
+body.mobile .lightbox:has(.info:not([hidden])) .close { right: auto; }
+body.mobile .lightbox .info { position: fixed; left: 0; right: 0; bottom: var(--lbbar, 92px); width: auto; z-index: 2;
+  max-height: min(52dvh, calc(100dvh - var(--lbbar, 92px) - 90px)); padding: 18px var(--edge) 18px;
+  border: 0; border-radius: 18px 18px 0 0; box-shadow: 0 -12px 40px #0000004d; }   /* above the buttons, so Info closes it */
+
+/* ---------- sheets: dialogs come up from the bottom ---------- */
+body.mobile .fb-scrim, body.mobile #picker, body.mobile #evpicker, body.mobile #albpicker { padding: 0; place-items: end stretch; }
+body.mobile .fb-dialog { width: 100%; max-height: 92dvh; border-radius: 18px 18px 0 0; padding-bottom: env(safe-area-inset-bottom); }
+body.mobile .picker { max-height: 85dvh; }
+body.mobile .up-drop { padding: 18px 12px; }
+body.mobile .up-drop .mx-btn { font-size: 16px; padding: 0 22px; min-height: 44px; }
+body.mobile .mx-btn { height: 40px; }
+body.mobile .fb-foot .mx-btn { height: 44px; padding: 0 18px; font-size: 14px; }
+body.mobile .fb-dialog::before { content: ""; display: block; width: 36px; height: 5px; margin: 8px auto -2px; border-radius: 3px; background: var(--chip-border); }
+/* Toast: a pill on one line, a rounded card when a long message wraps (999px made a tall oval). */
+body.mobile #toast { bottom: calc(var(--tabs) + 12px); width: max-content; max-width: calc(100vw - 24px); box-sizing: border-box;
+  border-radius: 18px; padding: 10px 8px 10px 16px; line-height: 1.35; }
+body.mobile #toast span { min-width: 0; overflow-wrap: anywhere; }
+body.mobile #toast button { flex: none; min-height: 36px; }
+body.mobile:has(.lightbox:not([hidden])) #toast { bottom: calc(var(--lbbar, 92px) + 10px); }
+body.mobile:has(#uploader:not([hidden])) #toast { bottom: auto; top: calc(var(--top) + 10px); }   /* clear of the upload sheet */
+
+/* ---------- roles: hide what the phone listener would refuse. The server enforces it either way. ---------- */
+/* Never from a phone: Finder, export to the Mac, slideshow (no keyboard). */
+body.mobile [data-act=reveal], body.mobile [data-act=export], body.mobile [data-act=slide] { display: none !important; }
+/* Guest: no file changes, no review. Favourite, stars, rotate and albums stay. */
+body.guest .crumb-act, body.guest .org-only, body.guest .dupes-only, body.guest .undated-only,
+body.guest [data-act=move], body.guest [data-act=delete], body.guest [data-act=restore], body.guest [data-act=split],
+body.guest [data-act=hide], body.guest [data-act=unhide],
+body.guest .up-dest, body.guest .up-drop p, body.guest #uploader [data-act=folder] { display: none !important; }
+body.mobile [data-act=zoom] { display: none !important; }           /* pinch and double-tap instead */
+/* Selection (long-press a photo): the bar replaces the header; checkmarks only while selecting. */
+body.mobile .tile .chk, body.mobile .head .hchk { display: none; }
+body.mobile.selecting .tile .chk, body.mobile.selecting .head .hchk { display: block; opacity: 1; }
+/* Selection bar: × · count · one or two main actions (.m-pri, mobile.js mSelSync) · ••• for the rest. Never scrolls,
+   never clips: the count gives way (ellipsis) before any button does. */
+body.mobile #selbar { flex-wrap: nowrap; overflow: hidden; gap: 4px; box-sizing: border-box; width: 100%;
+  padding: calc(env(safe-area-inset-top) + 6px) max(6px, env(safe-area-inset-right)) 8px max(4px, env(safe-area-inset-left)); min-height: var(--top); }
+body.mobile #selbar .n { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; padding-left: 2px; }
+body.mobile #selbar .spacer { display: none; }
+body.mobile #selbar .mx-icon { flex: none; width: 44px; height: 44px; border: 0; background: none; }
+body.mobile #selbar:not(.m-measure) .mx-btn:not(.m-pri) { display: none !important; }
+body.mobile #selbar .mx-btn.m-pri { flex: none; order: 2; min-height: 40px; height: 40px; padding: 0 14px; font-size: 14px; max-width: 42vw;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.mobile #selbar .mx-btn.m-pri:has(.ic) { width: 44px; padding: 0; justify-content: center; font-size: 0; gap: 0; }   /* icon only; aria-label */
+body.mobile #selbar .mx-btn.m-pri .ic { width: 21px; height: 21px; }
+body.mobile #selbar .m-selmore { order: 3; display: grid; place-items: center; }
+body.mobile #selbar .m-selmore[hidden] { display: none; }
+
+/* Options sheet (photos.js openMenu): up from the bottom, thumb-sized rows. */
+.mx-menu-scrim { position: fixed; inset: 0; z-index: calc(var(--z-overlay) + 4); background: #0007; animation: m-fade var(--dur-2) ease; }
+body.mobile .mx-menu.sheet { left: 0; right: 0; bottom: 0; top: auto; width: auto; max-height: min(78dvh, 640px);
+  padding: 6px max(8px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  border-radius: 18px 18px 0 0; border-width: 1px 0 0; transform: translateY(16px); }
+body.mobile .mx-menu.sheet.on { transform: none; }
+body.mobile .mx-menu.sheet::before { content: ""; display: block; flex: none; width: 36px; height: 5px; margin: 4px auto 6px; border-radius: 3px; background: var(--chip-border); }
+body.mobile .mx-menu.sheet h3 { font-size: 13px; text-align: center; }
+body.mobile .mx-menu.sheet .mx-menu-list button { min-height: 50px; font-size: 16px; gap: 14px; padding: 4px 14px; }
+body.mobile .mx-menu.sheet .mx-menu-list button .ic { width: 22px; height: 22px; }
+body.mobile .mx-menu.sheet .mx-menu-q { height: 44px; font-size: 16px; }          /* 16 px: iOS doesn't zoom into it */
+body.mobile .mx-menu.sheet .mx-menu-img { width: 34px; height: 34px; }
+@keyframes m-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .mx-menu-scrim { animation: none; } }
+
+/* Folder header: the name, and one Options button for Delete folder (no pills; never Show in Finder). */
+body.mobile #fold .crumbs { flex-wrap: wrap; align-items: center; row-gap: 4px; min-width: 0; }
+body.mobile #fold .crumbs .crumb-del { display: none !important; }
+body.mobile #fold .crumbs .crumb-opt { display: grid; place-items: center; margin-left: auto; width: 44px; height: 44px; flex: none;
+  border: 0; background: none; color: var(--ink-2); }
+body.mobile #fold .crumbs .crumb-opt .ic { width: 22px; height: 22px; }
+body.guest #fold .crumbs .crumb-opt { display: none !important; }
+
+/* ---------- gestures ---------- */
+body.mobile #scroller { touch-action: pan-y; }                 /* the page doesn't zoom: two fingers resize the grid */
+body.mobile .tile, body.mobile .tile img { -webkit-user-drag: none; -webkit-touch-callout: none; user-select: none; }
+body.mobile #space { will-change: transform; }
+body.mobile .lightbox, body.mobile .lightbox .media { touch-action: none; }
+body.mobile .lightbox .media img { -webkit-touch-callout: none; user-select: none; will-change: transform; }
+/* Swipes and drag-down are ours (mobile.js); the player keeps its taps and its controls strip. */
+body.mobile .lightbox .media video { touch-action: none; }
+.m-ghost { position: absolute; box-sizing: border-box; display: grid; place-items: center; pointer-events: none; }
+.m-ghost img { max-width: 100%; max-height: calc(100dvh - var(--lbbar, 92px) - env(safe-area-inset-top));   /* --lbbar: mobile.js */ object-fit: contain; }
+body.mobile .lightbox .bar, body.mobile .lightbox .close, body.mobile .lightbox .info { transition: opacity var(--dur-2) ease; }
+body.mobile .lightbox.m-bare .bar, body.mobile .lightbox.m-bare .close,
+body.mobile .lightbox.m-dragging .bar, body.mobile .lightbox.m-dragging .close, body.mobile .lightbox.m-dragging .info,
+body.mobile .lightbox.m-zoomed .bar > small, body.mobile .lightbox.m-zoomed .m-acts > :not([data-act=original]) { opacity: 0; pointer-events: none; }
+/* Never from a phone in the viewer either: zoom, slideshow, Finder (pinch, no keyboard, no Mac). */
+body.mobile .lightbox.m-bare { cursor: none; }
+
+/* Stars: thumb-sized targets (a near miss set a new rating instead of clearing). Tap the lit top star again to clear. */
+body.mobile .lightbox .stars { height: 44px; padding: 0 4px; }
+body.mobile .lightbox .stars button { width: 34px; height: 44px; }
+body.mobile .lightbox .stars .ic { width: 21px; height: 21px; }
+
+/* Original sits in the top corner, opposite the close button, and loads in place (mobile.js). */
+body.mobile .lightbox .m-acts [data-act=original] { position: fixed; top: calc(env(safe-area-inset-top) + 8px);
+  right: var(--edge); z-index: 3; height: 44px; padding: 0 16px; max-width: calc(100vw - 44px - 3 * var(--edge));
+  overflow: hidden; text-overflow: ellipsis; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: opacity var(--dur-2) ease; }
+body.mobile .lightbox .close { backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+body.mobile .lightbox .m-acts [data-act=original].busy { opacity: 0.7; }
+body.mobile .lightbox.m-bare [data-act=original], body.mobile .lightbox.m-dragging [data-act=original] { opacity: 0; pointer-events: none; }
+body.mobile .lightbox .mx-btn:focus:not(:focus-visible) { outline: none; }
+/* The viewer's colours come from --lb-* (tokens.css) for every state, so a tap never leaves dark text on a dark fill. */
+@media (hover: none) {
+  body.mobile .lightbox .mx-btn:hover:not(.on) { background: var(--lb-surface); border-color: var(--lb-border); color: var(--lb-fg); }
+}
+
+/* ---------- Stories on the phone ---------- */
+body.mobile .st-home { margin: 0 var(--edge); padding: 12px 0 0; }
+body.mobile .st-card.compact { --w: 108px; border-radius: 12px; }
+body.mobile .st-card.compact .st-cap { left: 8px; right: 8px; }
+body.mobile .st-card.compact .st-cap b { font-size: 12.5px; }
+body.mobile .st-card.large { --w: 124px; }
+body.mobile .st-mem { margin-bottom: 20px; }
+body.mobile .st-still { animation-name: st-drift; }                   /* push-in: fine on a phone */
+body.mobile .st-mem .st-row, body.mobile .st-home .st-row { margin: -4px calc(-1 * var(--edge)) 0; padding: 4px var(--edge) 6px; scroll-padding: 0 var(--edge); }
+
+/* ---------- Library hub (#library): quick tiles, then rows that scroll sideways (mobile.js) ---------- */
+.m-hub { padding: 14px var(--edge) 32px; }
+.m-hub[hidden] { display: none; }
+body.mobile[data-view=library] #space, body.mobile[data-view=library] #scrub, body.mobile[data-view=library] #empty,
+body.mobile[data-view=library] #count, body.mobile[data-view=library] #filters, body.mobile[data-view=library] #stories { display: none !important; }
+body.guest .admin-only { display: none !important; }
+.hub-quick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.hub-tile { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 66px; padding: 10px 12px; box-sizing: border-box;
+  border-radius: 16px; border: 1px solid var(--hair); background: var(--surface); color: var(--ink); text-decoration: none; }
+.hub-tile:active { background: var(--hover); }
+.hub-ic { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--accent-tint); color: var(--accent); }
+.hub-ic .ic { width: 24px; height: 24px; }
+.hub-txt { display: grid; min-width: 0; gap: 1px; }
+.hub-txt b { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.hub-txt small, .hub-person small, .hub-create small, .hub-hint small { font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hub-sec { margin-top: 28px; }
+.hub-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.hub-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.02em; color: var(--ink); }
+.hub-all { padding: 10px 2px 10px 8px; font-size: 14px; font-weight: 600; color: var(--accent); text-decoration: none; white-space: nowrap; }
+.hub-new { display: inline-flex; align-items: center; gap: 4px; height: 34px; padding: 0 13px 0 9px; border-radius: 999px; border: 1px solid var(--chip-border);
+  background: var(--surface); color: var(--ink-2); font: inherit; font-size: 13px; font-weight: 600; }
+.hub-new .ic { width: 16px; height: 16px; }
+.hub-row { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none;
+  margin: 0 calc(-1 * var(--edge)); padding: 4px var(--edge) 6px; scroll-padding: 0 var(--edge); }
+.hub-row::-webkit-scrollbar { display: none; }
+.hub-cover { position: relative; flex: none; width: 132px; aspect-ratio: 4 / 5; border-radius: 14px; overflow: hidden; background: var(--hover);
+  color: #fff; text-decoration: none; scroll-snap-align: start; }
+.hub-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.hub-cover::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top, #000000b8, #00000000 55%); pointer-events: none; }
+.hub-cover.blank { background: var(--track); color: var(--ink); border: 1px solid var(--hair); box-sizing: border-box; }
+.hub-cover.blank::after { content: none; }
+.hub-cap { position: absolute; z-index: 1; left: 10px; right: 10px; bottom: 9px; display: grid; gap: 1px; }
+.hub-cap b { font-size: 14px; font-weight: 700; line-height: 1.2; letter-spacing: -0.01em;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.hub-cover:not(.blank) .hub-cap b { text-shadow: 0 1px 2px #0006; }
+.hub-cap small { font-size: 11.5px; opacity: 0.86; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hub-person { flex: none; width: 98px; box-sizing: border-box; display: grid; justify-items: center; align-content: start; gap: 2px; padding: 12px 6px 10px;
+  border-radius: 16px; border: 1px solid var(--hair); background: var(--surface); color: var(--ink); text-decoration: none; text-align: center; scroll-snap-align: start; }
+.hub-person b { max-width: 100%; font-size: 13px; font-weight: 600; line-height: 1.25;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.hub-person small { max-width: 100%; font-size: 11px; }
+.hub-face { width: 68px; height: 68px; margin-bottom: 6px; border-radius: 50%; overflow: hidden; background: var(--hover); }
+.hub-face img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.hub-create, .hub-hint { flex: 1 0 100%; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; align-items: center;
+  box-sizing: border-box; padding: 14px; border-radius: 16px; border: 1px dashed var(--chip-border); background: var(--surface);
+  color: var(--ink); font: inherit; text-align: left; text-decoration: none; }
+.hub-create .hub-ic, .hub-hint .hub-ic { grid-row: 1 / 3; }
+.hub-create b, .hub-hint b { font-size: 14.5px; font-weight: 600; }
+.hub-skel { flex: none; width: 132px; aspect-ratio: 4 / 5; border-radius: 14px; background: var(--hover); }
+.hub-people .hub-skel { width: 98px; aspect-ratio: 98 / 128; }
+.hub-row .st-card.hub { --w: 112px; }
+.hub-mem .hub-row { padding-top: 6px; }
+.head .hpurge { display: none; }   /* Empty trash is desktop-only */
+
+/* Move to Trash show: the bin sits above the tab bar. */
+body.mobile .tfx-stage { bottom: calc(var(--tabs) + 14px); width: 104px; height: 121px; }
+body.mobile .tfx.still .tfx-stage { width: 64px; height: 75px; }
+body.mobile .tfx-bar { top: calc(var(--top, 56px) + 6px); }
+
+/* Folders: long-press a folder to start selecting; checkmarks only while selecting. */
+body.mobile .fcard .chk { display: none; }
+body.mobile.selecting-folders .fcard .chk { display: block; opacity: 1; }
+body.mobile .fcard { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+/* Move show: the stage sits above the tab bar, sized to the phone. */
+/* Three columns (1 + 1.25 + 1) of --fw plus padding: at most ~80% of a 375 px iPhone, never edge to edge. */
+body.mobile .mfx-stage { --fw: min(96px, 22vw); bottom: calc(var(--tabs) + 12px); padding: 14px 12px 10px; border-radius: 20px; }
+body.mobile .mfx.still .mfx-stage { --fw: 60px; }
+body.mobile .mfx-bar { top: calc(var(--top, 56px) + 6px); }
+body.mobile .mfx-lbl { font-size: 12px; padding: 3px 9px; }
+
+/* The viewer's Options: a grid of icon tiles (four across), the rating as one row above them. */
+body.mobile .mx-menu.sheet .mx-menu-list.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 6px; padding: 4px 2px 6px; }
+body.mobile .mx-menu.sheet .mx-menu-list.grid > .mx-menu-stars { grid-column: 1 / -1; margin: 0 2px 6px; padding: 4px; border-radius: 14px; background: var(--surface);
+  border: 1px solid var(--hair); justify-content: space-evenly; }
+body.mobile .mx-menu.sheet .mx-menu-list.grid > button:not(.mx-menu-stars button) { flex-direction: column; justify-content: flex-start; gap: 7px; min-height: 0;
+  padding: 4px 2px; border-radius: 12px; font-size: 12px; font-weight: 500; line-height: 1.25; text-align: center; color: var(--ink-2); background: none; }
+body.mobile .mx-menu.sheet .mx-menu-list.grid > button .ic { box-sizing: content-box; width: 24px; height: 24px; padding: 15px; border-radius: 16px;
+  background: var(--surface); border: 1px solid var(--hair); color: var(--ink); }
+body.mobile .mx-menu.sheet .mx-menu-list.grid > button > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 100%; }
+body.mobile .mx-menu.sheet .mx-menu-list.grid > button:active .ic { background: var(--hover); }
+body.mobile .mx-menu.sheet .mx-menu-list.grid > button.on .ic { background: var(--accent-tint); border-color: color-mix(in srgb, var(--accent) 45%, var(--hair)); color: var(--accent); }
+body.mobile .mx-menu.sheet .mx-menu-list.grid > button:hover, body.mobile .mx-menu.sheet .mx-menu-list.grid > button:focus-visible { background: none; }
+body.mobile .mx-menu.sheet:has(.grid) h3 { margin: 2px 10px 12px; font-weight: 500; }

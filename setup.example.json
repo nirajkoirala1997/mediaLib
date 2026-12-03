@@ -1,0 +1,13 @@
+{
+  "lib_dir": "Photos",
+  "sources": [],
+  "handmade": [],
+  "inbox_dir": "Inbox",
+  "auto_organise": true,
+  "clip": "mobileclip-s2",
+  "faces": true,
+  "geo": true,
+  "bundle": null,
+  "background_downloads": false,
+  "scan": false
+}

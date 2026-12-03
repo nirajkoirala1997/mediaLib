@@ -1,0 +1,2475 @@
+"""Local web server: 127.0.0.1 only.
+
+  GET  /                      grid UI (web/index.html)
+  GET  /web/<file>            static assets
+  GET  /api/state             health + counts
+  GET  /api/storage           the library drive: {state online|missing|lost|found, drive, path}. Without the drive the
+                              server still runs ("Storage not found" page at /, 503 + {storage} on every other API);
+                              see "the library drive" near the end of this file.
+  GET  /api/timeline          every unique media item, columnar, newest first
+  GET  /api/timeline?folder=P files directly in folder P, oldest first
+  GET  /api/folders           folder tree with counts, date ranges, covers
+  GET  /api/item/<id>         details for the viewer's info panel
+  GET  /api/hidden            hidden photos (PLAN 3.5), columnar; POST /api/hide {ids, confirm?, preview?}, /api/unhide {ids}
+                              Mac and Admin phones only; undo a hide with /api/undo {batch}
+  GET  /api/organised         proposed organised/ tree: every proposal with counts and a cover
+  GET  /api/organised/items   ?under=PATH | ?check=1 | ?day=YYYY-MM-DD   proposed files, columnar, with proposal ids
+                              (check=1 adds cl/cp: CLIP's guess meme|document|screenshot|photo)
+  GET  /api/organised/tags    ?under=PATH   a few CLIP words that fit those photos, as name ideas
+  POST /api/organised/edit    {op, ...}   review edits, open proposals only, nothing moves on disk:
+                              rename {id, folder} · place {id, place} · move {ids, to} · leave_out {ids} ·
+                              put_back {ids} · merge {id, into} · split {id, at}
+  POST /api/organised/approve {ids | under | month, preview?}   make the folders and MOVE the originals
+                              in (journaled, one batch); preview=true only counts. Hand-made folders never move.
+  POST /api/organised/unapprove {batch}   put every file of that approval back; its proposals reopen
+  GET  /api/organised/approvals            recent approvals (for Undo)
+  GET  /api/organised/empty    dump folders that moves emptied (only Finder litter left)
+  POST /api/organised/empty/remove {paths?}   remove them (litter to Trash, journaled); /empty/undo {batch}
+  GET  /api/organised/undated  files without a date: proposed date and why, or none
+  POST /api/organised/undated  {op: accept|set|reset, ids, day?}  then regroup, so dated files join their events
+  GET  /api/organised/similar ?under=PATH   sets of similar photos inside one proposal, sharpest first
+  GET  /api/organised/dupes   dump copies already kept in a hand-made folder or organised/, columnar
+  POST /api/organised/dupes/trash {ids?}   move those spare copies (all, or ids) to Trash; re-checked server side
+  GET  /api/search            ?q=TEXT [&model=&k=&under=PATH&place=TEXT]   CLIP text search, best first
+  GET  /thumb/<hash>.webp     320px grid tier   (immutable, cached forever)
+  GET  /prev/<hash>.webp      1600px viewer tier
+  GET  /original/<id>         original file, with HTTP Range (video seeking); ?dl=1 as a download with its real name
+  GET  /video/<id>.mp4        browser-playable H.264/AAC MP4 copy of a video (made on first use via ffmpeg,
+                              cached in cache/video/), with HTTP Range; phones may fetch it (Guest and Admin)
+  GET  /share/<id>.jpg        a full-size JPEG copy of a photo (HEIC too), turned as shown, no GPS: for phones and
+                              WhatsApp. Cached in cache/share/; phones may fetch it (Guest and Admin)
+  POST /api/upload            ?dest=&name=&mtime=&taken=&lat=&lon=&confirm=  raw file body + header X-Photolib-Upload: 1
+  GET  /api/phone             Connect Phone status; POST /api/phone/connect, /api/phone/disconnect
+                              A phone talks to a second listener (phone.Phone, PhoneHandler below), never to this one.
+  POST /api/shutdown          {force?}  start Quit: stop background work, phone, backup; snapshot; exit. Answers with
+                              the live status at once (force: escalate a stop that is stuck)
+  GET  /api/shutdown/status   {stopping, stage idle|stopping|done, step, detail, warnings, done, phone_was_on,
+                              ready_to_close}: the page says "safe to close" only on ready_to_close
+  GET  /api/client?tab=ID     EventSource held by each open desktop tab; POST /api/client/bye {tab} on pagehide.
+                              When the last tab is gone for 5 s (closed, reloaded and not back, browser quit or
+                              crashed), Photos quits (Presence; off with --no-auto-quit). Mac only, like shutdown.
+  GET  /api/vaults            Vaults & Mirrors: backup targets with their status, the running job (photolib.mirror)
+  GET  /api/vaults/browse     ?path=  subfolders, for picking a target folder; /api/vaults/progress  the running job
+  POST /api/vaults/add        {name, kind, path, import_legacy_watermark?} · /edit {id, name?, path?} · /remove {id}
+  POST /api/vaults/sync       {id, dry_run}  Preview or Sync now in the background (409 if busy / not attached)
+  POST /api/vaults/cancel     stop it.  All /api/vaults* are Mac only, never from a phone.
+  POST /api/move              {ids, dest}  move originals on disk (journaled, never overwrites); progress streams as
+                              "move_job" on /api/state
+  POST /api/folders/move/preview {paths, dest, new_folder?}  what moving those folders would do (nothing touched)
+  POST /api/folders/move      {paths, dest, new_folder?}  move whole folders (every file journaled, emptied source
+                              trees removed, new folder made) as one batch; progress streams as "move_job"
+  POST /api/undo              {batch}      reverse one move or folder move (and bring back folders it emptied and removed)
+  POST /api/folders/remove-empty {batch, paths}  remove your own folders that move/trash batch emptied (joins its undo)
+  POST /api/folders/delete    {path, confirm?, preview?, expect?}  delete a folder: its files to the Trash and the folder tree
+                              removed, all one batch (Undo / restoring it from the Trash brings both back)
+  POST /api/mkdir             {parent, name}
+  GET  /api/trash             trashed files grouped by batch (the Trash view)
+  POST /api/trash             {ids, confirm?}  move to Trash (journaled; 409 + folders if a hand-made folder needs confirming)
+  POST /api/restore           {batch, ids?}    put a trash batch (or some of its photos) back
+  POST /api/trash/empty       {batches, files, preview?}  delete those Trash batches for good: `files`
+                              must equal their item count; progress streams as "trash_job"
+  POST /api/reveal            {id} | {folder}  show that file, or open that library folder, in Finder
+  POST /api/rate              {id, favourite?, rating?}  set heart / 0..5 stars
+  POST /api/rotate            {id, delta? | angle?}        store orientation override & re-render previews
+  POST /api/export            {ids, mode, folder?, max_px?}  export resized JPEGs
+  GET  /api/export/<token>    download exported zip
+  (POSTs only from our own page: Host/Origin checked, JSON body required)
+
+Adapted from kairothq/claude-photo-sorter scripts/server.py (MIT).
+"""
+import datetime
+import html as _html
+import json
+import mimetypes
+import os
+import re
+import shutil
+import signal
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from . import winfs
+from . import albums, approve, config, covers, drives, people, storage, cleanup, dupes, export, group, media, memories, mirror, opener, organize, phone, proposals, purge, review, scan, undated, upload
+from .organize import VISIBLE, live_paired
+from . import db as _db
+from .db import APP, DB_PATH, ROOT, VOLUME, connect
+from .paths import safe_rel, to_rel
+from .listen import ExclusiveHTTPServer
+
+HOST, PORT = "127.0.0.1", int(os.environ.get("PHOTOLIB_PORT", "8765"))
+WEB = APP / "web"
+CACHE = ROOT / "cache"
+SNAP = ROOT / "snapshots"
+PIDFILE = ROOT / "server.pid"
+HEX = re.compile(r"^[0-9a-f]{64}$")
+
+MIME = {"jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif", "webp": "image/webp",
+        "heic": "image/heic", "cr3": "image/x-canon-cr3", "mp4": "video/mp4",
+        "mov": "video/quicktime", "3gp": "video/3gpp", "avi": "video/x-msvideo",
+        "wmv": "video/x-ms-wmv"}
+
+_local = threading.local()
+IMPORTER = None                                         # upload.Importer, started by main()
+PHONE = None                                            # phone.Phone, made by main(); listens only after Connect
+_exports = {}
+_export_lock = threading.Lock()
+_trash_job = {"running": False, "done": 0, "total": 0, "bytes": 0, "error": None}
+_trash_job_lock = threading.Lock()
+
+
+def _trash_job_set(**kw):
+    with _trash_job_lock:
+        _trash_job.update(kw)
+
+
+def trash_job_state():
+    with _trash_job_lock:
+        return dict(_trash_job)
+
+
+def _run_trash_job(fn):
+    """Run a trash call while GET /api/state reports its live progress as "trash_job"."""
+    _trash_job_set(running=True, done=0, total=0, bytes=0, error=None)
+    try:
+        return fn(lambda done, total, nbytes: _trash_job_set(done=done, total=total, bytes=nbytes))
+    except Exception as e:
+        _trash_job_set(error=str(e))
+        raise
+    finally:
+        _trash_job_set(running=False)
+
+
+_move_job = {"running": False, "done": 0, "total": 0, "bytes": 0, "error": None}
+_move_job_lock = threading.Lock()
+
+
+def _move_job_set(**kw):
+    with _move_job_lock:
+        _move_job.update(kw)
+
+
+def move_job_state():
+    with _move_job_lock:
+        return dict(_move_job)
+
+
+def _run_move_job(fn):
+    """Run a move call while GET /api/state reports its live progress as "move_job"."""
+    _move_job_set(running=True, done=0, total=0, bytes=0, error=None)
+    try:
+        return fn(lambda done, total, nbytes: _move_job_set(done=done, total=total, bytes=nbytes))
+    except Exception as e:
+        _move_job_set(error=str(e))
+        raise
+    finally:
+        _move_job_set(running=False)
+
+
+def _prune_exports(now=None):
+    now = time.time() if now is None else now
+    stale = [k for k, (_, at) in _exports.items() if now - at > 900]
+    for k in stale:
+        p, _ = _exports.pop(k)
+        winfs.unlink(p, missing_ok=True)
+
+
+def _cleanup_exports(tmp_dir=None):
+    """Remove any tracked or leftover export ZIPs from temp on server start or shutdown."""
+    with _export_lock:
+        for _, (p, _) in list(_exports.items()):
+            winfs.unlink(p, missing_ok=True)
+        _exports.clear()
+    base = Path(tempfile.gettempdir() if tmp_dir is None else tmp_dir)
+    for p in base.glob("photolib-export-*.zip"):
+        winfs.unlink(p, missing_ok=True)
+
+
+def db():
+    """One connection per handler thread (sqlite3 objects aren't shareable across threads)."""
+    if not hasattr(_local, "con"):
+        _local.con = connect()
+    return _local.con
+
+
+def timeline(fav_only=False):
+    # One tile per unique content: many files exist at two or more paths. The
+    # representative is the alphabetically first path ("Photos from 2019" beats "...2026").
+    # Paired Live Photo .mov videos are hidden here and shown through their still tile.
+    extra = " AND favourite = 1" if fav_only else ""
+    rows = db().execute(f"""
+        SELECT id, content_hash, taken_ms, kind, duration_s, width, height, thumb_ok, error,
+               paired, favourite, rating, rotation FROM (
+          SELECT *, {live_paired()} AS paired,
+                 row_number() OVER (PARTITION BY content_hash ORDER BY rel_path) AS rn
+          FROM media
+          WHERE content_hash IS NOT NULL AND {VISIBLE}
+            AND NOT (kind = 'video' AND {live_paired()}){extra})
+        WHERE rn = 1
+        ORDER BY taken_ms IS NULL, taken_ms DESC, rel_path DESC""").fetchall()
+    # Columnar: ~4x smaller than a list of objects at 44k rows.
+    return {
+        "id": [r[0] for r in rows],
+        "h": [r[1] for r in rows],
+        "t": [r[2] // 1000 if r[2] is not None else None for r in rows],
+        "v": [1 if r[3] == "video" else 0 for r in rows],
+        "d": [round(r[4]) if r[4] else 0 for r in rows],
+        "ok": [1 if r[7] else (2 if r[8] else 0) for r in rows],   # 0 pending, 1 ready, 2 error
+        "l": [1 if r[9] else 0 for r in rows],
+        "f": [1 if r[10] else 0 for r in rows],
+        "r": [r[11] or 0 for r in rows],
+        "ro": [r[12] or 0 for r in rows],
+    }
+
+
+def hidden_items():
+    """The Hidden view (PLAN 3.5): hidden photos, one tile per content, newest first. Mac and Admin phones only."""
+    rows = db().execute(f"""
+        SELECT id, content_hash, taken_ms, kind, duration_s, thumb_ok, error, paired, favourite, rating, rotation FROM (
+          SELECT *, {live_paired()} AS paired,
+                 row_number() OVER (PARTITION BY content_hash ORDER BY rel_path) AS rn
+          FROM media WHERE content_hash IS NOT NULL AND {organize.HIDDEN_SQL}
+            AND NOT (kind = 'video' AND {live_paired()}))
+        WHERE rn = 1
+        ORDER BY taken_ms IS NULL, taken_ms DESC, rel_path DESC""").fetchall()
+    return {
+        "id": [r[0] for r in rows], "h": [r[1] for r in rows],
+        "t": [r[2] // 1000 if r[2] is not None else None for r in rows],
+        "v": [1 if r[3] == "video" else 0 for r in rows],
+        "d": [round(r[4]) if r[4] else 0 for r in rows],
+        "ok": [1 if r[5] else (2 if r[6] else 0) for r in rows],
+        "l": [1 if r[7] else 0 for r in rows],
+        "f": [1 if r[8] else 0 for r in rows],
+        "r": [r[9] or 0 for r in rows],
+        "ro": [r[10] or 0 for r in rows],
+    }
+
+
+def folder_items(folder):
+    """Files directly in one folder (not subfolders), oldest first. No cross-folder dedupe:
+    a photo filed in two of your folders belongs in both."""
+    rows = db().execute(f"""
+        SELECT id, content_hash, taken_ms, kind, duration_s, thumb_ok, error,
+               {live_paired()}, favourite, rating, rotation FROM media
+        WHERE content_hash IS NOT NULL AND {VISIBLE}
+          AND NOT (kind = 'video' AND {live_paired()})
+          AND rel_path LIKE ? ESCAPE '\\' AND instr(substr(rel_path, ?), '/') = 0
+        ORDER BY taken_ms IS NULL, taken_ms, rel_path""",
+        (folder.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%", len(folder) + 2)).fetchall()
+    return {
+        "id": [r[0] for r in rows], "h": [r[1] for r in rows],
+        "t": [r[2] // 1000 if r[2] is not None else None for r in rows],
+        "v": [1 if r[3] == "video" else 0 for r in rows],
+        "d": [round(r[4]) if r[4] else 0 for r in rows],
+        "ok": [1 if r[5] else (2 if r[6] else 0) for r in rows],
+        "l": [1 if r[7] else 0 for r in rows],
+        "f": [1 if r[8] else 0 for r in rows],
+        "r": [r[9] or 0 for r in rows],
+        "ro": [r[10] or 0 for r in rows],
+    }
+
+
+def folders():
+    """Every folder (including ones that only hold subfolders) with recursive counts, date range, and covers:
+    `covers` is a small pool of the subtree's best moments (smiles, faces, favourites; see covers.py) for the
+    page to pick from per visit, `cover` the best of them."""
+    out = {}
+    pools = covers.Pools(covers.library_signals(db()))
+    for rel, h, t, ok, kind, fav, rating, fmt, w, hh, make, model in db().execute(
+            f"SELECT rel_path, content_hash, taken_ms, thumb_ok, kind, favourite, rating, format, width, height, "
+            f"camera_make, camera_model FROM media "
+            f"WHERE content_hash IS NOT NULL AND {VISIBLE} AND NOT (kind = 'video' AND {live_paired()})"):
+        parts = rel.split("/")[:-1]
+        keys = []
+        for depth in range(1, len(parts) + 1):
+            key = "/".join(parts[:depth])
+            keys.append(key)
+            f = out.get(key)
+            if f is None:
+                f = out[key] = {"n": 0, "direct": 0, "t0": None, "t1": None, "cover": None, "covers": []}
+            f["n"] += 1
+            if depth == len(parts):
+                f["direct"] += 1
+            if t is not None:
+                f["t0"] = t if f["t0"] is None or t < f["t0"] else f["t0"]
+                f["t1"] = t if f["t1"] is None or t > f["t1"] else f["t1"]
+        if ok:
+            pools.add(keys, h, t, kind, fav, rating, covers.rule_junk(rel, kind, fmt, w, hh, make, model))
+    for key, pool in pools.result().items():
+        out[key]["covers"] = [h for _, h in pool]
+        out[key]["cover"] = pool[0][1] if pool else None
+    # Empty folders too (e.g. one just created as a move destination).
+    lib = VOLUME / organize.LIB
+    for d, dirs, _ in os.walk(lib):
+        dirs[:] = [x for x in dirs if not x.startswith(".")]
+        for x in dirs:
+            rel = to_rel(os.path.join(d, x), VOLUME)
+            out.setdefault(rel, {"n": 0, "direct": 0, "t0": None, "t1": None, "cover": None, "covers": []})
+    for f in out.values():
+        f["t0"] = f["t0"] // 1000 if f["t0"] else None
+        f["t1"] = f["t1"] // 1000 if f["t1"] else None
+    return out
+
+
+def item(mid):
+    r = db().execute("SELECT * FROM media WHERE id=?", (mid,)).fetchone()
+    if r is None:
+        return None
+    out = dict(r)
+    out["name"] = os.path.basename(r["rel_path"])
+    out["trashed"] = organize.in_trash(r["rel_path"])
+    out["hidden"] = organize.in_hidden(r["rel_path"])
+    if r["live_pair_id"] and not db().execute(
+            f"SELECT 1 FROM media WHERE id=? AND {organize.PRESENT}", (r["live_pair_id"],)).fetchone():
+        out["live_pair_id"] = None   # partner is in the Trash: no Live playback
+
+    # Copies as visible as the item: a visible photo never names a hidden path (D4 keeps them together anyway).
+    same = organize.HIDDEN_SQL if out["hidden"] else VISIBLE
+    out["copies"] = [p[0] for p in db().execute(
+        f"SELECT rel_path FROM media WHERE content_hash=? AND id<>? AND {same} ORDER BY rel_path",
+        (r["content_hash"], mid))]
+    out["people"] = [p[0] for p in db().execute("""
+        SELECT DISTINCT p.name FROM face f JOIN person p ON p.id = f.person_id
+        WHERE f.media_id IN (SELECT id FROM media WHERE content_hash = ?) AND p.name IS NOT NULL AND p.name <> ''
+        ORDER BY p.name""", (r["content_hash"],))] if r["content_hash"] else []
+    out["faces"] = item_faces(r["content_hash"])
+    out["proposal"] = review.of_media(db(), mid)
+    return out
+
+
+def item_faces(content_hash):
+    """Faces found on this photo (any copy of its content), for the viewer's "Who is this?": named, "Unnamed N"
+    groups (auto = 1) and unnamed ones; never the ones marked "not a face" (source 'rejected')."""
+    if not content_hash:
+        return []
+    return [{"id": f["id"], "x": f["x"], "y": f["y"], "w": f["w"], "h": f["h"], "person_id": f["person_id"],
+             "name": f["name"], "auto": int(f["auto"] or 0), "source": f["source"]}
+            for f in db().execute("""
+        SELECT f.id, f.x, f.y, f.w, f.h, f.person_id, f.source, p.name, p.auto FROM face f
+        LEFT JOIN person p ON p.id = f.person_id
+        WHERE f.media_id IN (SELECT id FROM media WHERE content_hash = ?) AND coalesce(f.source, '') <> 'rejected'
+        ORDER BY f.x, f.id""", (content_hash,))]
+
+
+DAILY_KEEP = 7
+WEEKLY_KEEP = 4
+_DAILY_RE = re.compile(r"^library-daily-(\d{4}-\d{2}-\d{2})\.db$")
+_WEEKLY_RE = re.compile(r"^library-weekly-(\d{4})-W(\d{2})\.db$")
+
+
+def _link_or_copy(src: Path, dst: Path):
+    """Hard-link src to dst (0 extra space on APFS) atomically, falling back to copy."""
+    tmp = dst.with_name(dst.name + ".tmp")
+    winfs.unlink(tmp, missing_ok=True)
+    try:
+        try:
+            os.link(src, tmp)
+        except OSError:
+            shutil.copy2(src, tmp)
+        winfs.replace(tmp, dst)
+    finally:
+        winfs.unlink(tmp, missing_ok=True)
+
+
+def _prune_snapshots(snap_dir: Path, pattern: re.Pattern, parse_key, keep: int):
+    """Keep the newest `keep` snapshots matching `pattern` by parsed date key."""
+    found = []
+    for p in snap_dir.iterdir():
+        if not p.is_file():
+            continue
+        m = pattern.match(p.name)
+        if not m:
+            continue
+        try:
+            key = parse_key(m)
+        except ValueError:
+            continue
+        found.append((key, p))
+    found.sort(key=lambda entry: entry[0], reverse=True)
+    for _, p in found[keep:]:
+        winfs.unlink(p, missing_ok=True)
+
+
+def vaults_listing(con):
+    return {"targets": [{**t, "status": mirror.status(t, con)} for t in mirror.targets()],
+            "progress": mirror.progress_state(), "legacy_state": mirror.legacy_path().exists(),
+            "lib_dir": config.LIB_DIR}
+
+
+def content_disposition(name):
+    """attachment with the real file name: a plain-ASCII fallback plus the exact UTF-8 name (RFC 6266 / 5987)."""
+    from urllib.parse import quote
+    fallback = "".join(c if 32 <= ord(c) < 127 and c not in '"\\' else "_" for c in name) or "download"
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(name, safe='')}"
+
+
+SHARE_KEEP = 200                                        # cache/share/ keeps the newest this many copies
+VIDEO_KEEP = 100                                        # cache/video/ keeps the newest this many transcoded clips
+_share_lock = threading.Lock()                          # one at a time: a 48 MP HEIC decode is a few hundred MB
+_video_sem = threading.Semaphore(2)
+_video_locks_guard = threading.Lock()
+_video_locks = {}
+
+
+def _prune_cache(base, pattern, keep):
+    try:
+        files = sorted(base.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        return
+    for p in files[keep:]:
+        winfs.unlink(p, missing_ok=True)
+
+
+def share_copy(con, mid, cache=None, volume=None):
+    """(path, download name) of the JPEG copy of photo `mid`, made on first use and cached by content
+    and rotation. LookupError: no such id; ValueError: a video (it downloads as it is)."""
+    r = con.execute("SELECT rel_path, format, kind, content_hash, rotation FROM media WHERE id=?", (mid,)).fetchone()
+    if r is None or not r["content_hash"]:
+        raise LookupError("not found")
+    if r["kind"] != "image":
+        raise ValueError("videos have no JPEG copy: download the original")
+    base = (CACHE if cache is None else Path(cache)) / "share"
+    h, rot = r["content_hash"], (r["rotation"] or 0) % 360
+    dest = base / h[:2] / f"{h}-{rot}.jpg"
+    name = os.path.splitext(os.path.basename(r["rel_path"]))[0] + ".jpg"
+    if dest.exists():
+        return dest, name
+    with _share_lock:
+        if not dest.exists():
+            media.share_jpeg((VOLUME if volume is None else Path(volume)) / r["rel_path"], r["format"], dest, rot)
+            _prune_share(base)
+    return dest, name
+
+
+def _prune_share(base, keep=None):
+    _prune_cache(base, "*/*.jpg", SHARE_KEEP if keep is None else keep)
+
+
+def play_video(con, mid, cache=None, volume=None):
+    """Path to a browser-playable H.264/AAC MP4 copy of video `mid`, transcoded on first use and cached by
+    content and rotation. LookupError: no such id; ValueError: not a video."""
+    r = con.execute("SELECT rel_path, kind, content_hash, rotation FROM media WHERE id=?", (mid,)).fetchone()
+    if r is None or not r["content_hash"]:
+        raise LookupError("not found")
+    if r["kind"] != "video":
+        raise ValueError("not a video")
+    base = (CACHE if cache is None else Path(cache)) / "video"
+    h, rot = r["content_hash"], (r["rotation"] or 0) % 360
+    dest = base / h[:2] / f"{h}-{rot}.mp4"
+    if dest.exists():
+        try:
+            os.utime(dest, None)
+        except OSError:
+            pass
+        return dest
+    key = (str(base), h, rot)
+    with _video_locks_guard:
+        entry = _video_locks.get(key)
+        if entry is None:
+            entry = [threading.Lock(), 0]
+            _video_locks[key] = entry
+        entry[1] += 1
+        lock = entry[0]
+    try:
+        with lock:
+            if not dest.exists():
+                with _video_sem:
+                    media.transcode_video((VOLUME if volume is None else Path(volume)) / r["rel_path"], dest, rot)
+                    _prune_cache(base, "*/*.mp4", VIDEO_KEEP)
+            else:
+                try:
+                    os.utime(dest, None)
+                except OSError:
+                    pass
+    finally:
+        with _video_locks_guard:
+            entry[1] -= 1
+            if entry[1] == 0:
+                _video_locks.pop(key, None)
+    return dest
+
+
+def browse_folders(path):
+    """Subfolders of `path` (or the starting places: mounted drives and home), hidden ones left out.
+    Never a 500: a missing or unreadable folder comes back with an error and no entries."""
+    home = Path.home()
+    roots = [{"name": "Home", "path": str(home)}]
+    try:
+        roots += [{"name": d.name, "path": str(d.path)} for d in mirror.mounted()]
+    except OSError:
+        pass
+    if not path:
+        return {"path": None, "parent": None, "dirs": roots, "roots": roots}
+    p = Path(os.path.expanduser(path))
+    out = {"path": str(p), "parent": str(p.parent) if p.parent != p else None, "dirs": [], "roots": roots}
+    if not p.is_absolute():
+        return {**out, "error": "not a full path"}
+    try:
+        out["dirs"] = [{"name": c.name, "path": str(c)} for c in sorted(p.iterdir(), key=lambda c: c.name.lower())
+                       if not c.name.startswith(".") and c.is_dir()]
+    except FileNotFoundError:
+        out["error"] = "that folder doesn't exist"
+    except NotADirectoryError:
+        out["error"] = "that's a file, not a folder"
+    except OSError as e:
+        out["error"] = e.strerror or "can't read that folder"
+    return out
+
+
+def snapshot(db_path=None, snap_dir=None, today=None):
+    """WAL checkpoint, then a consistent copy for the backup sync (HANDOFF trap #3), plus 7 daily and 4 weekly copies."""
+    db_path = DB_PATH if db_path is None else Path(db_path)
+    snap_dir = SNAP if snap_dir is None else Path(snap_dir)
+    day = datetime.date.today() if today is None else today
+    if isinstance(day, datetime.datetime):
+        day = day.date()
+
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    latest = snap_dir / "library.db"
+    tmp = snap_dir / "library.db.tmp"
+    winfs.unlink(tmp, missing_ok=True)
+    try:
+        con = sqlite3.connect(db_path)
+        try:
+            con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            con.execute("VACUUM INTO ?", (str(tmp),))
+        finally:
+            con.close()
+        winfs.replace(tmp, latest)
+    finally:
+        winfs.unlink(tmp, missing_ok=True)
+
+    iso_year, iso_week, _ = day.isocalendar()
+    daily = snap_dir / f"library-daily-{day.isoformat()}.db"
+    weekly = snap_dir / f"library-weekly-{iso_year:04d}-W{iso_week:02d}.db"
+    _link_or_copy(latest, daily)
+    _link_or_copy(latest, weekly)
+    _prune_snapshots(snap_dir, _DAILY_RE, lambda m: datetime.date.fromisoformat(m.group(1)), DAILY_KEEP)
+    _prune_snapshots(
+        snap_dir,
+        _WEEKLY_RE,
+        lambda m: datetime.date.fromisocalendar(int(m.group(1)), int(m.group(2)), 1),
+        WEEKLY_KEEP,
+    )
+    return latest
+
+
+def _tiles_for_hashes(con, hashes):
+    """{content_hash: row} with one visible tile per hash, chosen as the timeline does (first path,
+    not in the Trash, not a Live Photo video hidden behind its still)."""
+    out = {}
+    hs = list(hashes)
+    for k in range(0, len(hs), 900):
+        chunk = hs[k:k + 900]
+        for r in con.execute(f"""
+                SELECT id, content_hash, taken_ms, kind, duration_s, thumb_ok, error,
+                       {live_paired()} AS paired, favourite, rating, rotation FROM media
+                WHERE content_hash IN ({','.join('?' * len(chunk))}) AND {VISIBLE}
+                  AND NOT (kind = 'video' AND {live_paired()})
+                ORDER BY rel_path""", chunk):
+            out.setdefault(r["content_hash"], r)
+    return out
+
+
+def _proposal_hashes(con, under=None, place=None):
+    """Content hashes filed under an organised path and/or at a place (proposal.place contains it)."""
+    where, args = [], []
+    if under:
+        esc = under.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        where.append("(p.path = ? OR p.path LIKE ? ESCAPE '\\')")
+        args += [under, esc + "/%"]
+    if place:
+        where.append("instr(lower(coalesce(p.place, '')), lower(?)) > 0")
+        args.append(place)
+    return {r[0] for r in con.execute(f"""
+        SELECT DISTINCT m.content_hash FROM proposal_item i JOIN proposal p ON p.id = i.proposal_id
+        JOIN media m ON m.id = i.media_id WHERE m.content_hash IS NOT NULL AND {' AND '.join(where)}""", args)}
+
+
+def clip_models():
+    from . import clip
+    return clip.available()
+
+
+def _dated_hashes(con, t0=None, t1=None):
+    """Content hashes of visible files taken between t0 and t1 (epoch seconds, either may be None)."""
+    where, args = [], []
+    if t0 is not None:
+        where.append("taken_ms >= ?"); args.append(int(t0) * 1000)
+    if t1 is not None:
+        where.append("taken_ms <= ?"); args.append(int(t1) * 1000 + 999)
+    return {r[0] for r in con.execute(
+        f"SELECT DISTINCT content_hash FROM media WHERE content_hash IS NOT NULL AND {VISIBLE} AND {' AND '.join(where)}", args)}
+
+
+def search(con, q, model=None, k=300, under=None, place=None, t0=None, t1=None, index=None):
+    """CLIP text search. Columnar like /api/timeline, best match first, plus s = score.
+    With a date range (t0/t1, epoch seconds) only photos taken in it are ranked, so a narrow range still
+    gets its best matches. The type and star filters are applied in the page, as in the other views."""
+    from . import clip
+    q = (q or "").strip()
+    if not q:
+        raise ValueError("empty query")
+    if not isinstance(k, int) or not 1 <= k <= 2000:
+        raise ValueError("k must be 1..2000")
+    within = _proposal_hashes(con, under, place) if (under or place) else None
+    if t0 is not None or t1 is not None:
+        dated = _dated_hashes(con, t0, t1)
+        within = dated if within is None else within & dated
+    who, q = people.split_names(con, q)            # "Mira beach": only Mira's photos, ranked for "beach"
+    for pid in who:
+        mine = people.person_hashes(con, pid)
+        within = mine if within is None else within & mine
+    if who and not q:                              # just names: their photos, newest first
+        hs = within or set()
+        tiles = _tiles_for_hashes(con, list(hs))
+        hits = sorted(((h, 1.0) for h in hs if h in tiles), key=lambda x: -(tiles[x[0]]["taken_ms"] or 0))
+        ix = None
+    else:
+        ix = index or clip.get(model)
+        if ix is None:
+            raise LookupError("no CLIP index yet: run ./run.command photolib.clip index")
+        # Ask for extra: some hashes are only in the Trash and drop out below.
+        hits = ix.search(q, k=k + 200, within=within) if within is None or within else []
+    if ix is not None:
+        tiles = _tiles_for_hashes(con, [h for h, _ in hits])
+    rows = [(tiles[h], s) for h, s in hits if h in tiles][:k if ix is not None else None]
+    return {
+        "id": [r["id"] for r, _ in rows], "h": [r["content_hash"] for r, _ in rows],
+        "t": [r["taken_ms"] // 1000 if r["taken_ms"] is not None else None for r, _ in rows],
+        "v": [1 if r["kind"] == "video" else 0 for r, _ in rows],
+        "d": [round(r["duration_s"]) if r["duration_s"] else 0 for r, _ in rows],
+        "ok": [1 if r["thumb_ok"] else (2 if r["error"] else 0) for r, _ in rows],
+        "l": [1 if r["paired"] else 0 for r, _ in rows],
+        "f": [1 if r["favourite"] else 0 for r, _ in rows],
+        "r": [r["rating"] or 0 for r, _ in rows],
+        "ro": [r["rotation"] or 0 for r, _ in rows],
+        "s": [round(s, 4) for _, s in rows],
+        "model": ix.name if ix else None, "models": clip.available(),
+        "people": [r[0] for r in con.execute(f"SELECT name FROM person WHERE id IN ({','.join('?' * len(who))})", who)],
+    }
+
+
+def flag_labels(D, index=None):
+    """Add CLIP guesses to "Needs a look" items: cl = meme | document | screenshot | photo
+    (None if not indexed), cp = how sure (0..1). Unchanged when there is no index."""
+    from . import clip
+    ix = index or clip.get()
+    if ix is None or not D.get("h"):
+        return D
+    got = ix.classify(set(D["h"]), clip.FLAG_PROMPTS)
+    D["cl"] = [got[h][0] if h in got else None for h in D["h"]]
+    D["cp"] = [round(got[h][1], 3) if h in got else None for h in D["h"]]
+    return D
+
+
+def event_tags(con, under, index=None):
+    """A few words that fit the photos under an organised path, as name ideas."""
+    from . import clip
+    ix = index or clip.get()
+    if ix is None or not under:
+        return []
+    return [w.removeprefix("a ").removeprefix("an ") for w in ix.tags(_proposal_hashes(con, under=under), clip.TAGS)]
+
+
+def organised_edit(con, body):
+    """One review edit. Every op changes proposals only; files stay where they are."""
+    op = body.get("op")
+    if op == "rename":
+        return proposals.rename(con, body.get("id"), body.get("folder"))
+    if op == "place":
+        return proposals.set_place(con, body.get("id"), body.get("place"))
+    if op == "move":
+        return proposals.move(con, body.get("ids"), body.get("to"))
+    if op == "leave_out":
+        return proposals.leave_out(con, body.get("ids"))
+    if op == "put_back":
+        return proposals.put_back(con, body.get("ids"))
+    if op == "merge":
+        return proposals.merge(con, body.get("id"), body.get("into"))
+    if op == "split":
+        return proposals.split(con, body.get("id"), body.get("at"))
+    raise ValueError("unknown edit op")
+
+
+def reveal_folder(rel, volume=None):
+    """Open a library folder in Finder. Only folders inside the library, never the Trash."""
+    if not isinstance(rel, str) or not (rel == organize.LIB or rel.startswith(organize.LIB + "/")):
+        raise ValueError("folder must be inside the library")
+    try:
+        safe_rel(rel, allow_dot=False)
+    except ValueError:
+        raise ValueError("invalid folder path") from None
+    vol = (VOLUME if volume is None else Path(volume)).resolve()
+    target, lib = (vol / rel).resolve(), (vol / organize.LIB).resolve()
+    if target != lib and lib not in target.parents:
+        raise ValueError("path outside the library")
+    if not target.is_dir():
+        return False
+    opener.open_path(str(target))
+    return True
+
+
+def reveal(con, mid, volume=None):
+    """Show a media item in Finder / Explorer. Always looks up the path by id."""
+    if not isinstance(mid, int) or isinstance(mid, bool):
+        raise ValueError("bad id")
+    row = con.execute("SELECT rel_path FROM media WHERE id=?", (mid,)).fetchone()
+    if row is None:
+        return None
+    vol = (VOLUME if volume is None else Path(volume)).resolve()
+    target = (vol / row["rel_path"]).resolve()
+    try:
+        target.relative_to(vol)
+    except ValueError:
+        raise ValueError("path outside volume")
+    if not target.exists():
+        return False
+    opener.reveal(str(target))
+    return True
+
+
+def rate(con, mid, favourite=None, rating=None):
+    """Set heart (favourite 0/1) and/or star rating (0..5) on a media item and its exact duplicates."""
+    if not isinstance(mid, int) or isinstance(mid, bool):
+        raise ValueError("bad id")
+    if favourite is None and rating is None:
+        raise ValueError("favourite or rating required")
+    updates, args = [], []
+    if favourite is not None:
+        if not isinstance(favourite, (bool, int)) or int(favourite) not in (0, 1):
+            raise ValueError("bad favourite")
+        updates.append("favourite = ?")
+        args.append(int(bool(favourite)))
+    if rating is not None:
+        if isinstance(rating, bool) or not isinstance(rating, int) or not (0 <= rating <= 5):
+            raise ValueError("rating must be 0..5")
+        updates.append("rating = ?")
+        args.append(rating)
+
+    row = con.execute("SELECT id, content_hash, favourite, rating FROM media WHERE id=?", (mid,)).fetchone()
+    if row is None:
+        return None
+    with con:
+        if row["content_hash"]:
+            con.execute(f"UPDATE media SET {', '.join(updates)} WHERE content_hash = ?", args + [row["content_hash"]])
+        else:
+            con.execute(f"UPDATE media SET {', '.join(updates)} WHERE id = ?", args + [mid])
+    updated = con.execute("SELECT favourite, rating FROM media WHERE id=?", (mid,)).fetchone()
+    return {"ok": True, "id": mid, "favourite": int(updated["favourite"] or 0), "rating": int(updated["rating"] or 0)}
+
+
+def rotate(con, mid, delta=90, angle=None, volume=None):
+    """Store clockwise orientation override (0|90|180|270) in DB and re-render previews.
+    Originals are never re-encoded or modified."""
+    if not isinstance(mid, int) or isinstance(mid, bool):
+        raise ValueError("bad id")
+    row = con.execute("SELECT id, rel_path, content_hash, kind, format, rotation FROM media WHERE id=?", (mid,)).fetchone()
+    if row is None:
+        return None
+    if row["kind"] == "video":
+        raise ValueError("videos cannot be rotated")
+    if not row["content_hash"]:
+        raise ValueError("media has no content_hash")
+    if angle is not None:
+        if isinstance(angle, bool) or not isinstance(angle, int) or angle % 90 != 0:
+            raise ValueError("angle must be a multiple of 90")
+        new_rot = angle % 360
+    else:
+        if isinstance(delta, bool) or not isinstance(delta, int) or delta % 90 != 0:
+            raise ValueError("delta must be a multiple of 90")
+        new_rot = ((row["rotation"] or 0) + delta) % 360
+
+    vol = VOLUME if volume is None else Path(volume)
+    meta = media.render(vol / row["rel_path"], row["format"], row["content_hash"], rotation=new_rot)
+    if "error" in meta:
+        raise RuntimeError(meta["error"])
+    with con:
+        con.execute(
+            "UPDATE media SET rotation = ?, thumb_ok = 1, prev_ok = 1, "
+            "width = coalesce(?, width), height = coalesce(?, height) WHERE content_hash = ?",
+            (new_rot, meta.get("width"), meta.get("height"), row["content_hash"]),
+        )
+        from . import faces
+        faces.rotate_boxes(con, row["content_hash"], new_rot - (row["rotation"] or 0))   # face boxes turn too (3.4)
+    out = con.execute("SELECT width, height FROM media WHERE id=?", (mid,)).fetchone()
+    return {"ok": True, "id": mid, "rotation": new_rot, "width": out["width"], "height": out["height"]}
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "photolib"
+    SESSION = "local"                                   # PhoneHandler: "phone"
+
+    def _hosts(self):
+        return {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+
+    def _role(self):
+        return None                                     # the Mac itself: no phone role
+
+    def _secret(self, mid=None, face=None):
+        """A hidden item (or one trashed while hidden) asked for by a Guest phone: answer as if it did not exist.
+        The Mac and Admin phones may open hidden items (the Hidden view, PLAN 3.5 D1)."""
+        if self._role() != phone.GUEST:
+            return False
+        if face is not None:
+            r = db().execute("SELECT media_id FROM face WHERE id = ?", (face,)).fetchone()
+            mid = r[0] if r else None
+        return mid is not None and organize.is_secret(db(), mid)
+
+    def _same_site(self):
+        """Host is us and Origin, if sent, is us too: blocks other websites and DNS rebinding."""
+        origin, ok = self.headers.get("Origin"), self._hosts()
+        return self.headers.get("Host") in ok and (origin is None or origin.removeprefix("http://") in ok)
+
+    def log_message(self, fmt, *args):
+        if os.environ.get("PHOTOLIB_DEBUG"):
+            super().log_message(fmt, *args)
+
+    # ---- responses ----
+    def send_json(self, obj, code=200):
+        body = json.dumps(obj, separators=(",", ":")).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_page(self, name):
+        """An HTML page from web/, with the library settings the scripts need before their first route
+        (`<meta name="photolib-lib">`), so a deep link like #folders/Trips resolves against the right root."""
+        try:
+            html = (WEB / name).read_text(encoding="utf-8")
+        except OSError:
+            return self.send_err(404)
+        meta = ('<meta charset="utf-8">\n<meta name="photolib-lib" content="%s">\n<meta name="photolib-inbox" content="%s">'
+                % (_html.escape(organize.LIB, quote=True), _html.escape(config.INBOX_DIR, quote=True)))
+        body = html.replace('<meta charset="utf-8">', meta, 1).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_err(self, code, msg=""):
+        body = msg.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_file(self, path, ctype=None, cache="no-cache", ranges=False, download=None):
+        """download: a file name, to save the file under that name instead of showing it (Content-Disposition)."""
+        try:
+            f = open(path, "rb")
+        except OSError:
+            return self.send_err(404)
+        with f:
+            size = os.fstat(f.fileno()).st_size
+            start, end = 0, size - 1
+            rng = self.headers.get("Range") if ranges else None
+            m = re.match(r"bytes=(\d*)-(\d*)$", rng or "")
+            if m and (m[1] or m[2]):
+                if m[1]:
+                    start, end = int(m[1]), (int(m[2]) if m[2] else size - 1)
+                else:                                   # suffix range: last N bytes
+                    start = max(0, size - int(m[2]))
+                end = min(end, size - 1)
+                if start > end:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    return self.end_headers()
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            else:
+                self.send_response(200)
+            length = end - start + 1
+            self.send_header("Content-Type", ctype or mimetypes.guess_type(str(path))[0] or "application/octet-stream")
+            self.send_header("Content-Length", str(length))
+            self.send_header("Cache-Control", cache)
+            if download:
+                self.send_header("Content-Disposition", content_disposition(download))
+            if ranges:
+                self.send_header("Accept-Ranges", "bytes")
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            f.seek(start)
+            remaining = length
+            try:
+                while remaining > 0:
+                    chunk = f.read(min(1 << 20, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass                                    # browser cancelled (normal while seeking)
+
+    # ---- routing ----
+    def do_HEAD(self):
+        self.do_GET()
+
+    def _offline(self, path, post=False):
+        """The library drive isn't connected (or just went): answer what needs no drive and return True. False lets
+        the request through: only routes that never touch the drive (static files, Quit, the tab stream)."""
+        if _storage["state"] == "online":
+            return False
+        if path in (("/api/shutdown", "/api/client/bye") if post else ("/api/shutdown/status", "/api/client")):
+            return False
+        if not post:
+            if path in ("/", "/index.html") or (path.startswith("/web/") and path.endswith(".html")):
+                if self.SESSION == "local":
+                    PRESENCE.nudge()
+                self.send_page("storage.html")
+                return True
+            if path.startswith("/web/"):
+                return False
+            if path == "/api/storage":
+                self.send_json(storage_state())
+                return True
+            if path == "/api/storage/browse" and self.SESSION == "local":
+                self._storage_browse()
+                return True
+        elif path == "/api/storage/select" and self.SESSION == "local":
+            return False                                # do_POST answers it (no drive needed)
+        self.close_connection = True                    # a POST body may be left unread
+        self.send_json({"error": "The library drive isn't connected.", "storage": storage_state()}, 503)
+        return True
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        parts = path.strip("/").split("/")
+        if self._offline(path):
+            return
+        try:
+            if path == "/api/storage":
+                return self.send_json(storage_state())
+            if path == "/api/storage/browse" and self.SESSION == "local":
+                return self._storage_browse()
+            if path in ("/", "/index.html"):
+                if self.SESSION == "local":
+                    PRESENCE.nudge()                    # a reload's tab is on its way: hold the tabs-closed countdown
+                return self.send_page("index.html")
+            if path == "/api/shutdown/status":
+                st = shutdown_status()
+                _status_watched.set()
+                self.send_json(st)
+                if st["ready_to_close"]:
+                    _ready_seen.set()                   # sent: the listener may close now
+                return
+            if path == "/api/client":
+                return self._client_stream()
+            if parts[0] == "web" and len(parts) == 2 and not parts[1].startswith("."):
+                if parts[1].endswith(".html"):
+                    return self.send_page(parts[1])
+                return self.send_file(WEB / parts[1])
+            if parts[0] in ("thumb", "prev") and len(parts) == 2:
+                h = parts[1].removesuffix(".webp")
+                if not HEX.match(h):
+                    return self.send_err(400)
+                return self.send_file(CACHE / parts[0] / h[:2] / f"{h}.webp", "image/webp",
+                                      "public, max-age=31536000, immutable")
+            if parts[0] == "face" and len(parts) == 2 and parts[1].removesuffix(".webp").isdigit():
+                import io
+                if self._secret(face=int(parts[1].removesuffix(".webp"))):
+                    return self.send_err(404)
+                try:
+                    im = people.face_crop(db(), int(parts[1].removesuffix(".webp")), lambda h: CACHE / "prev" / h[:2] / f"{h}.webp")
+                except LookupError:
+                    return self.send_err(404)
+                except OSError:
+                    return self.send_err(404, "no preview")
+                buf = io.BytesIO()
+                im.save(buf, "WEBP", quality=80)
+                data = buf.getvalue()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/webp")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "private, max-age=86400")
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(data)
+                return
+            if parts[0] == "original" and len(parts) == 2 and parts[1].isdigit():
+                if self._secret(int(parts[1])):
+                    return self.send_err(404)
+                r = db().execute("SELECT rel_path, format FROM media WHERE id=?", (int(parts[1]),)).fetchone()
+                if r is None:
+                    return self.send_err(404)
+                dl = parse_qs(urlparse(self.path).query).get("dl", [""])[0] == "1"
+                return self.send_file(VOLUME / r["rel_path"], MIME.get(r["format"]), "private, max-age=3600",
+                                      ranges=True, download=os.path.basename(r["rel_path"]) if dl else None)
+            if parts[0] == "video" and len(parts) == 2 and re.fullmatch(r"\d+\.mp4", parts[1]):
+                if self._secret(int(parts[1][:-4])):
+                    return self.send_err(404)
+                try:
+                    path = play_video(db(), int(parts[1][:-4]))
+                except LookupError:
+                    return self.send_err(404)
+                except ValueError as e:
+                    return self.send_err(400, str(e))
+                except Exception as e:
+                    return self.send_err(422, f"can't play video: {type(e).__name__}: {e}"[:300])
+                return self.send_file(path, "video/mp4", "private, max-age=86400", ranges=True)
+            if parts[0] == "share" and len(parts) == 2 and re.fullmatch(r"\d+\.jpg", parts[1]):
+                if self._secret(int(parts[1][:-4])):
+                    return self.send_err(404)
+                try:
+                    path, name = share_copy(db(), int(parts[1][:-4]))
+                except LookupError:
+                    return self.send_err(404)
+                except ValueError as e:
+                    return self.send_err(400, str(e))
+                except Exception as e:                      # unreadable / unsupported file: say so, don't 500
+                    return self.send_err(422, f"can't make a JPEG copy: {type(e).__name__}: {e}"[:300])
+                return self.send_file(path, "image/jpeg", "private, max-age=86400", download=name)
+            if path == "/api/vaults":
+                return self.send_json(vaults_listing(db()))
+            if path == "/api/vaults/progress":
+                return self.send_json(mirror.progress_state())
+            if path == "/api/vaults/browse":
+                return self.send_json(browse_folders((parse_qs(urlparse(self.path).query).get("path") or [""])[0]))
+            if path == "/api/state":
+                q = lambda s: db().execute(s).fetchone()[0]
+                return self.send_json({
+                    "ok": True, "pid": _terminal_pid(),
+                    "media": q(f"SELECT count(*) FROM media WHERE {VISIBLE}"),
+                    "ready": q(f"SELECT count(*) FROM media WHERE thumb_ok=1 AND {VISIBLE}"),
+                    "errors": q(f"SELECT count(*) FROM media WHERE error IS NOT NULL AND {VISIBLE}"),
+                    "trash": q(f"SELECT count(*) FROM media WHERE {organize.TRASHED} AND content_hash IS NOT NULL"),
+                    "trash_job": trash_job_state(),
+                    "move_job": move_job_state(),
+                    "favourites": q(f"SELECT count(DISTINCT content_hash) FROM media WHERE favourite=1 AND content_hash IS NOT NULL AND {VISIBLE}"),
+                    # The Hidden view's count (as hidden_items() lists it); a Guest phone never learns there are any.
+                    "hidden": None if self._role() == phone.GUEST else q(
+                        f"SELECT count(DISTINCT content_hash) FROM media WHERE content_hash IS NOT NULL AND {organize.HIDDEN_SQL} "
+                        f"AND NOT (kind = 'video' AND {live_paired()})"),
+                    "clip": clip_models(),
+                    "rescan": rescan_status(),
+                    "import": IMPORTER.state if IMPORTER else None,
+                    "handmade": sorted(organize.HANDMADE),
+                    "lib_dir": organize.LIB,
+                    "sources": config.current()["sources"],
+                    "inbox_dir": config.INBOX_DIR,
+                    "session": self.SESSION,
+                    "platform": platform_info(),
+                    "role": self._role(),                         # phone sessions: "guest" / "admin"
+                })
+            if path == "/api/timeline":
+                qs = parse_qs(urlparse(self.path).query)
+                folder = qs.get("folder", [None])[0]
+                fav_only = qs.get("fav", ["0"])[0] == "1"
+                return self.send_json(folder_items(folder) if folder else timeline(fav_only=fav_only))
+            if path == "/api/albums":
+                return self.send_json(albums.list_albums(db()))
+            if parts[:2] == ["api", "albums"] and len(parts) == 3 and parts[2].isdigit():
+                try:
+                    return self.send_json(albums.get_album(db(), int(parts[2])))
+                except LookupError as e:
+                    return self.send_err(404, str(e))
+            if path == "/api/people":
+                return self.send_json(people.list_people(db()))
+            if parts[:2] == ["api", "people"] and len(parts) == 3 and parts[2].isdigit():
+                try:
+                    return self.send_json(people.get_person(db(), int(parts[2])))
+                except LookupError as e:
+                    return self.send_err(404, str(e))
+            if path == "/api/memories":
+                q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                try:
+                    ev = int(q["event"]) if q.get("event") else None
+                except ValueError:
+                    return self.send_err(400, "bad event id")
+                try:
+                    return self.send_json(memories.memories(db(), today=q.get("day") or None, event_id=ev))
+                except ValueError as e:
+                    return self.send_err(400, str(e))
+                except LookupError as e:
+                    return self.send_err(404, str(e))
+            if path == "/api/folders":
+                return self.send_json(folders())
+            if path == "/api/trash":
+                return self.send_json(organize.trash_list(db()))
+            if path == "/api/hidden":
+                return self.send_json(hidden_items())
+            if path == "/api/organised":
+                return self.send_json({**review.tree(db()), "dupes": dupes.summary(db()),
+                                       "empty": len(cleanup.empty_folders(db())),
+                                       "similar": review.similar_counts(db())})
+            if path == "/api/organised/items":
+                q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                try:
+                    D = review.items(db(), under=q.get("under"), check=q.get("check") == "1", day=q.get("day"))
+                except ValueError as e:
+                    return self.send_err(400, str(e))
+                return self.send_json(flag_labels(D) if q.get("check") == "1" else D)
+            if path == "/api/phone":
+                return self.send_json(PHONE.status() if PHONE else {"on": False})
+            if path == "/api/organised/empty":
+                return self.send_json({"folders": cleanup.empty_folders(db())})
+            if path == "/api/organised/undated":
+                return self.send_json(undated.listing(db()))
+            if path == "/api/organised/similar":
+                q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                return self.send_json(review.similar(db(), under=q.get("under")))
+            if path == "/api/organised/dupes":
+                return self.send_json(dupes.listing(db()))
+            if path == "/api/organised/approvals":
+                return self.send_json({"approvals": approve.recent(db())})
+            if path == "/api/organised/tags":
+                q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                return self.send_json({"tags": event_tags(db(), q.get("under"))})
+            if path == "/api/search":
+                q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                try:
+                    k = int(q.get("k", "300"))
+                    t0, t1 = (int(q[x]) if q.get(x) else None for x in ("from", "to"))
+                    return self.send_json(search(db(), q.get("q"), model=q.get("model") or None, k=k,
+                                                 under=q.get("under") or None, place=q.get("place") or None,
+                                                 t0=t0, t1=t1))
+                except ValueError as e:
+                    return self.send_err(400, str(e))
+                except LookupError as e:
+                    return self.send_json({"error": str(e)}, 503)
+            if parts[:2] == ["api", "item"] and len(parts) == 3 and parts[2].isdigit():
+                if self._secret(int(parts[2])):
+                    return self.send_err(404)
+                it = item(int(parts[2]))
+                return self.send_json(it) if it else self.send_err(404)
+            if parts[:2] == ["api", "export"] and len(parts) == 3:
+                with _export_lock:
+                    _prune_exports()
+                    entry = _exports.pop(parts[2], None)
+                if entry is None:
+                    return self.send_err(404)
+                zpath, _ = entry
+                try:
+                    data = zpath.read_bytes()
+                except OSError:
+                    return self.send_err(404)
+                finally:
+                    winfs.unlink(zpath, missing_ok=True)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Content-Disposition", 'attachment; filename="photolib-export.zip"')
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(data)
+                return
+            self.send_err(404)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _client_stream(self):
+        """GET /api/client?tab=ID: one per open desktop tab (photos.js), held open as an EventSource. Its closing
+        (tab closed, browser quit or crashed) is how Presence knows the page is gone. It also tells the page when a
+        shutdown starts elsewhere (Ctrl-C, another tab's Quit), so every tab shows the live shutdown screen."""
+        tab = (parse_qs(urlparse(self.path).query).get("tab") or [""])[0]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{6,64}", tab) or not self._same_site():
+            return self.send_err(400 if self._same_site() else 403)
+        self.close_connection = True                    # the stream ends with the connection
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        sock = self.connection
+        PRESENCE.open(tab)
+        try:
+            self.wfile.write(b"retry: 1000\n\n")
+            sock.settimeout(1.0)
+            told, last, told_storage = False, time.time(), False
+            while True:
+                if _storage["state"] != "online" and not told_storage:
+                    # The drive is gone (or was never here): the page swaps itself for the Storage not found page.
+                    self.wfile.write(b"event: storage\ndata: " + json.dumps(storage_state()).encode() + b"\n\n")
+                    told_storage = True
+                try:
+                    data = sock.recv(64, socket.MSG_PEEK)
+                    if not data:
+                        break                           # the browser closed the connection
+                    sock.recv(len(data))                # nothing is expected from the page: discard it
+                except (TimeoutError, socket.timeout):
+                    pass
+                if _stopping.is_set() and not told:
+                    self.wfile.write(b"event: stopping\ndata: {}\n\n")
+                    told = True
+                if time.time() - last >= 5:             # a dead peer (no FIN) shows up as a failed write
+                    self.wfile.write(b": ping\n\n")
+                    last = time.time()
+        except OSError:
+            pass                                        # reset / broken pipe: gone all the same
+        finally:
+            PRESENCE.close(tab)
+
+    def _storage_browse(self):
+        q = (parse_qs(urlparse(self.path).query).get("path") or [""])[0]
+        self.send_json(storage.browse(q))
+
+    def _storage_select(self, body):
+        """POST /api/storage/select {path, create}: open the library in the chosen folder (a fresh server, same port).
+        Local only: PhoneHandler never routes here."""
+        if self.SESSION != "local":
+            return self.send_err(403, "forbidden")
+        try:
+            r = storage.select(body.get("path"), body.get("create") is True)
+        except storage.StorageError as e:
+            return self.send_json({"error": str(e)}, 400)
+        self.send_json({"ok": True, **r})
+        threading.Thread(target=_switch_storage, daemon=True).start()
+
+    def _trusted(self):
+        """Only our own page may POST. Blocks other websites (CSRF) and DNS-rebinding:
+        Host must be us, Origin (if sent) must be us, body must be JSON (forces a CORS
+        preflight from browsers, which we never approve)."""
+        return self._same_site() and (self.headers.get("Content-Type") or "").startswith("application/json")
+
+    def _upload(self):
+        """POST /api/upload. The body is the raw file, so the JSON rule can't protect it: instead the
+        custom header X-Photolib-Upload makes a browser ask first (CORS preflight), which we never approve."""
+        if not self._same_site() or self.headers.get("X-Photolib-Upload") != "1":
+            self.close_connection = True                # the body was not read
+            return self.send_err(403, "forbidden")
+        q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            mtime = int(q["mtime"]) if q.get("mtime") else None
+            taken = int(q["taken"]) if q.get("taken") else None
+            lat = float(q["lat"]) if q.get("lat") else None
+            lon = float(q["lon"]) if q.get("lon") else None
+        except ValueError:
+            self.close_connection = True
+            return self.send_json({"error": "bad Content-Length, mtime, taken or lat/lon"}, 400)
+        if IMPORTER:
+            IMPORTER.begin()                    # a body is streaming in: the finishing batch waits for it
+        try:
+            r = upload.receive(db(), self.rfile, length, dest=q.get("dest"), name=q.get("name"), mtime_ms=mtime,
+                               taken_ms=taken, lat=lat, lon=lon, confirm=[c for c in q.get("confirm", "").split(",") if c])
+        except organize.NeedsConfirm as e:
+            self.close_connection = True
+            return self.send_json({"error": str(e), "confirm": e.folders}, 409)
+        except upload.UploadError as e:
+            self.close_connection = True
+            return self.send_json({"error": str(e)}, e.code)
+        except (organize.MoveError, OSError) as e:
+            self.close_connection = True
+            return self.send_json({"error": str(e)}, 500 if isinstance(e, OSError) else 400)
+        finally:
+            if IMPORTER:
+                IMPORTER.end()
+        if IMPORTER and r["status"] == "uploaded" and r["id"]:
+            IMPORTER.add(r["id"])
+        self.send_json(r)
+
+    def _vaults(self, path, body):
+        try:
+            if path == "/api/vaults/add":
+                t = mirror.add(body.get("name"), body.get("kind"), body.get("path"),
+                               bool(body.get("import_legacy_watermark")), con=db())
+                return self.send_json({"target": t})
+            if path == "/api/vaults/edit":
+                return self.send_json({"target": mirror.edit(body.get("id"), body.get("name"), body.get("path"))})
+            if path == "/api/vaults/remove":
+                return self.send_json(mirror.remove(body.get("id")))
+            if path == "/api/vaults/sync":
+                return self.send_json(mirror.start(body.get("id"), bool(body.get("dry_run"))))
+            if path == "/api/vaults/cancel":
+                return self.send_json(mirror.cancel())
+            return self.send_err(404)
+        except mirror.Busy as e:
+            return self.send_json({"error": str(e)}, 409)
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        if self._offline(path, post=True):
+            return
+        if path == "/api/upload":
+            return self._upload()
+        if not self._trusted():
+            return self.send_err(403, "forbidden")
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(n) or b"{}") if 0 <= n <= 1 << 20 else None
+        except (ValueError, json.JSONDecodeError):
+            body = None
+        if not isinstance(body, dict):
+            return self.send_err(400, "bad json")
+        if path == "/api/storage/select":
+            return self._storage_select(body)
+        try:
+            if path == "/api/shutdown":
+                # Starts stop() and answers at once with its live status: the page polls /api/shutdown/status
+                # until ready_to_close. {"force": true} escalates a stop that is stuck.
+                self.send_json(request_shutdown(force=body.get("force") is True, reason="Quit"))
+            elif path == "/api/client/bye":
+                tab = body.get("tab")
+                if isinstance(tab, str):
+                    PRESENCE.bye(tab)
+                self.send_json({"ok": True})
+            elif path.startswith("/api/vaults/"):
+                self._vaults(path, body)
+            elif path == "/api/move/preview":
+                self.send_json(organize.move_preview(db(), body.get("ids") or [], body.get("dest"), body.get("new_folder")))
+            elif path == "/api/move":
+                r = _run_move_job(lambda p: organize.move(db(), body.get("ids") or [], body.get("dest"), progress=p))
+                self.send_json({**r, **cleanup.tidy_after(db(), r["batch"])} if r["moved"] else r)
+            elif path == "/api/folders/move/preview":
+                self.send_json(organize.move_folders_preview(db(), body.get("paths") or [], body.get("dest"),
+                                                             body.get("new_folder")))
+            elif path == "/api/folders/move":
+                r = _run_move_job(lambda p: organize.move_folders(db(), body.get("paths") or [], body.get("dest"),
+                                                                  body.get("new_folder"), progress=p))
+                self.send_json({**r, **cleanup.tidy_after(db(), r["batch"])})
+            elif path == "/api/undo":
+                batch = str(body.get("batch") or "")
+                if db().execute("SELECT 1 FROM folder_move WHERE batch = ? AND state = 'done'", (batch,)).fetchone():
+                    return self.send_json(organize.undo_folder_move(db(), batch))
+                n = cleanup.restore_dirs(db(), batch)          # folders the batch emptied and removed, if any
+                if n and not db().execute("SELECT 1 FROM move_log WHERE batch = ? AND state = 'done'", (batch,)).fetchone():
+                    return self.send_json({"undone": 0, "failed": [], "folders": n})   # an empty folder, deleted
+                self.send_json(organize.undo(db(), batch))
+            elif path == "/api/folders/remove-empty":
+                self.send_json(cleanup.remove_own(db(), str(body.get("batch") or ""), body.get("paths")))
+            elif path == "/api/folders/delete":
+                confirm = body.get("confirm") or []
+                confirm = [c for c in confirm if isinstance(c, str)] if isinstance(confirm, list) else []
+                if body.get("preview"):
+                    return self.send_json(cleanup.delete_folder(db(), body.get("path"), confirm, preview=True))
+                self.send_json(_run_trash_job(lambda p: cleanup.delete_folder(db(), body.get("path"), confirm, progress=p,
+                                                                         expect=body.get("expect"))))
+            elif path == "/api/mkdir":
+                self.send_json({"path": organize.make_folder(body.get("parent"), body.get("name"))})
+            elif path == "/api/trash":
+                confirm = body.get("confirm") or []
+                confirm = [c for c in confirm if isinstance(c, str)] if isinstance(confirm, list) else []
+                if body.get("preview"):
+                    return self.send_json(organize.trash(db(), body.get("ids") or [], confirm, preview=True))
+                r = _run_trash_job(lambda p: organize.trash(db(), body.get("ids") or [], confirm, progress=p))
+                self.send_json({**r, **cleanup.tidy_after(db(), r["batch"])} if r["trashed"] else r)
+            elif path == "/api/hide":
+                confirm = body.get("confirm") or []
+                confirm = [c for c in confirm if isinstance(c, str)] if isinstance(confirm, list) else []
+                if body.get("preview"):
+                    return self.send_json(organize.hide(db(), body.get("ids") or [], confirm, preview=True))
+                r = organize.hide(db(), body.get("ids") or [], confirm)
+                self.send_json({**r, **cleanup.tidy_after(db(), r["batch"])} if r["hidden"] else r)
+            elif path == "/api/unhide":
+                self.send_json(organize.unhide(db(), body.get("ids") or []))
+            elif path == "/api/trash/empty":
+                if body.get("preview"):
+                    self.send_json(purge.preview(db(), body.get("batches")))
+                else:
+                    self.send_json(_run_trash_job(lambda p: purge.empty(db(), body.get("batches"), body.get("files"), progress=p)))
+            elif path == "/api/restore":
+                ids = body.get("ids")
+                if not isinstance(ids, list):
+                    cleanup.restore_dirs(db(), str(body.get("batch") or ""))   # a deleted folder's empty subfolders too
+                self.send_json(organize.undo(db(), str(body.get("batch") or ""), ids if isinstance(ids, list) else None))
+            elif path == "/api/organised/approve":
+                pids = approve.scope(db(), ids=body.get("ids"), under=body.get("under"), month=body.get("month"))
+                if not pids:
+                    raise approve.ApproveError("nothing open to approve there")
+                self.send_json(approve.preview(db(), pids) if body.get("preview") else approve.approve(db(), pids))
+            elif path == "/api/organised/unapprove":
+                self.send_json(approve.undo(db(), body.get("batch")))
+            elif path == "/api/organised/dupes/trash":
+                ids = body.get("ids")
+                if ids is not None and not isinstance(ids, list):
+                    raise ValueError("ids must be a list")
+                self.send_json(_run_trash_job(lambda p: dupes.trash(db(), ids, progress=p)))
+            elif path == "/api/phone/connect":
+                try:
+                    st = PHONE.connect()
+                except phone.PortBusy as e:
+                    return self.send_json({"error": str(e)}, 409)
+                try:
+                    st = PHONE.code(body.get("role") or phone.GUEST)
+                except phone.NotPrivate as e:
+                    st = {**PHONE.status(), "error": str(e)}
+                self.send_json(st)
+            elif path == "/api/phone/code":                      # a QR code for a role, nobody disconnected
+                try:
+                    self.send_json(PHONE.code(body.get("role")))
+                except phone.NotOn as e:
+                    self.send_json({"error": str(e)}, 409)
+                except (phone.NotPrivate, ValueError) as e:
+                    self.send_json({**PHONE.status(), "error": str(e)}, 400)
+            elif path == "/api/phone/disconnect":
+                PHONE.disconnect()
+                self.send_json(PHONE.status())
+            elif path == "/api/organised/empty/remove":
+                self.send_json(cleanup.remove(db(), body.get("paths")))
+            elif path == "/api/organised/empty/undo":
+                self.send_json(cleanup.undo(db(), str(body.get("batch") or "")))
+            elif path == "/api/organised/undated":
+                ids = body.get("ids")
+                if not isinstance(ids, list):
+                    raise ValueError("ids must be a list")
+                n = undated.edit(db(), body.get("op"), ids, day=body.get("day"))
+                stats, _, _ = group.run(db())                 # ~3 s: the files join (or leave) their events
+                self.send_json({"changed": n, "events": stats["events"]})
+            elif path == "/api/organised/edit":
+                self.send_json(organised_edit(db(), body))
+            elif path == "/api/reveal":
+                try:
+                    res = reveal_folder(body["folder"]) if "folder" in body else reveal(db(), body.get("id"))
+                except (OSError, subprocess.SubprocessError) as e:
+                    return self.send_json({"error": f"no {opener.file_manager()} window can be opened here "
+                                                    f"({getattr(e, 'strerror', None) or e})"}, 409)
+                if res is None:
+                    self.send_json({"error": "not found"}, 404)
+                elif res is False:
+                    self.send_json({"error": "file missing on disk"}, 404)
+                else:
+                    self.send_json({"ok": True})
+            elif path in ("/api/rate", "/api/rotate") and self._secret(body.get("id")):
+                self.send_json({"error": "not found"}, 404)
+            elif path == "/api/rate":
+                res = rate(db(), body.get("id"), favourite=body.get("favourite"), rating=body.get("rating"))
+                if res is None:
+                    self.send_json({"error": "not found"}, 404)
+                else:
+                    self.send_json(res)
+            elif path == "/api/rotate":
+                res = rotate(db(), body.get("id"), delta=body.get("delta", 90), angle=body.get("angle"))
+                if res is None:
+                    self.send_json({"error": "not found"}, 404)
+                else:
+                    self.send_json(res)
+            elif path == "/api/export":
+                max_px = body.get("max_px", 1600)
+                quality = body.get("quality", 85)
+                if isinstance(max_px, bool) or not isinstance(max_px, int) or not (200 <= max_px <= 8000):
+                    raise ValueError("max_px must be 200..8000")
+                if isinstance(quality, bool) or not isinstance(quality, int) or not (40 <= quality <= 98):
+                    raise ValueError("quality must be 40..98")
+                mode = body.get("mode", "zip")
+                if mode == "folder":
+                    self.send_json(export.export_to_folder(
+                        db(), body.get("ids") or [], body.get("folder"), max_px=max_px, quality=quality, volume=VOLUME))
+                elif mode == "zip":
+                    zpath, info = export.export_to_zip(
+                        db(), body.get("ids") or [], max_px=max_px, quality=quality, volume=VOLUME)
+                    tok = uuid.uuid4().hex
+                    with _export_lock:
+                        _prune_exports()
+                        _exports[tok] = (zpath, time.time())
+                    self.send_json({"ok": True, **info, "download": f"/api/export/{tok}"})
+                else:
+                    raise ValueError("bad export mode")
+            elif path == "/api/albums/create":
+                self.send_json(albums.create_album(db(), body.get("name"), body.get("ids")))
+            elif path == "/api/albums/rename":
+                self.send_json(albums.rename_album(db(), body.get("id"), body.get("name")))
+            elif path == "/api/albums/add":
+                self.send_json(albums.add_items(db(), body.get("id"), body.get("ids")))
+            elif path == "/api/albums/remove":
+                self.send_json(albums.remove_items(db(), body.get("id"), body.get("ids")))
+            elif path == "/api/albums/delete":
+                self.send_json(albums.delete_album(db(), body.get("id")))
+            elif path == "/api/people/name":
+                self.send_json(people.name_faces(db(), body.get("faces"), name=body.get("name"),
+                                                 person_id=body.get("person")))
+            elif path == "/api/people/reject":
+                self.send_json(people.reject_faces(db(), body.get("faces")))
+            elif path == "/api/people/restore":
+                self.send_json(people.restore_faces(db(), body.get("undo")))
+            elif path == "/api/people/rename":
+                self.send_json(people.rename(db(), body.get("id"), body.get("name")))
+            elif path == "/api/people/merge":
+                self.send_json(people.merge(db(), body.get("from"), body.get("into")))
+            elif path == "/api/people/group":
+                self.send_json(people.save_groups(db()))
+            elif path == "/api/rescan":
+                self.send_json(start_rescan(wait_for_lock=False))
+            else:
+                self.send_err(404)
+        except RescanBusyError as e:
+            self.send_json({"error": str(e)}, 409)
+        except LookupError as e:
+            self.send_json({"error": str(e)}, 404)
+        except organize.NeedsConfirm as e:
+            self.send_json({"error": str(e), "confirm": e.folders}, 409)
+        except (organize.MoveError, export.ExportError, proposals.ProposalError, approve.ApproveError, ValueError) as e:
+            self.send_json({"error": str(e)}, 400)
+        except (subprocess.SubprocessError, OSError, RuntimeError) as e:
+            self.send_json({"error": str(e)}, 500)
+
+
+# ---------- Connect Phone ----------
+# What a phone may GET: the page, its assets, and read-only browsing. Everything else is a 403.
+# What each phone role may do. Anything not listed is a 403. GETs are read only.
+# People, search and face crops were added for the mobile UI's tabs.
+PHONE_GET = re.compile(r"^/(|index\.html|web/[^/.][^/]*|api/(state|timeline|folders|memories|albums|people|search)"
+                       r"|api/(item|albums|people)/\d+|face/\d+\.webp|(thumb|prev)/[0-9a-f]{64}(\.webp)?|original/\d+|video/\d+\.mp4|share/\d+\.jpg)$")
+PHONE_GET_ADMIN = re.compile(r"^/api/(trash|hidden|organised|organised/(items|empty|undated|similar|dupes|approvals|tags))$")
+# Database only (ratings, rotation overrides, virtual albums): no file changes.
+PHONE_POST_GUEST = frozenset({"/api/rate", "/api/rotate", "/api/albums/create", "/api/albums/rename", "/api/albums/add",
+                              "/api/albums/remove", "/api/albums/delete"})
+# Couch organizing: every one of these is journaled and can be undone (move_log, trash batches, approvals).
+PHONE_POST_ADMIN = PHONE_POST_GUEST | frozenset({
+    "/api/move", "/api/move/preview", "/api/undo", "/api/folders/remove-empty", "/api/folders/delete", "/api/mkdir",
+    "/api/folders/move", "/api/folders/move/preview", "/api/trash", "/api/restore",
+    "/api/hide", "/api/unhide",
+    "/api/organised/approve", "/api/organised/unapprove", "/api/organised/edit", "/api/organised/undated",
+    "/api/organised/dupes/trash", "/api/organised/empty/remove", "/api/organised/empty/undo",
+    "/api/people/name", "/api/people/reject", "/api/people/restore", "/api/people/rename", "/api/people/merge", "/api/people/group"})
+# Never from a phone, whatever the role: /api/shutdown, /api/shutdown/status, /api/client (+ /bye), /api/rescan,
+# /api/reveal, /api/export, /api/phone/*.
+PHONE_PAGE = ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+              "<title>Photos</title><body style='font:17px -apple-system,system-ui,sans-serif;padding:32px;"
+              "background:#111;color:#eee'><h2>Photos</h2><p>{}</p>")
+
+
+def _in_inbox(p):
+    if not isinstance(p, str) or not (p == upload.INBOX or p.startswith(upload.INBOX + "/")):
+        return False
+    try:
+        safe_rel(p, allow_dot=False)
+    except ValueError:
+        return False
+    return True
+
+
+class PhoneHandler(Handler):
+    """The phone listener: every request needs a session from a QR code, then passes its role's allowlist. Guest: browse, ratings / rotation / albums, uploads and new folders only inside Inbox/.
+    Admin: also moves, Trash, restore and review, and only from a private address. Shutdown, rescan, Finder,
+    export and Connect stay on 127.0.0.1."""
+    SESSION = "phone"
+
+    def _hosts(self):
+        h = PHONE.host() if PHONE else None
+        return {h} if h else set()
+
+    def _sid(self):
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == phone.COOKIE:
+                return v
+        return None
+
+    def _role(self):
+        role = PHONE.role(self._sid())
+        if role == phone.ADMIN and not phone.is_private(self.client_address[0]):
+            return None                                 # an Admin session never works from a public address
+        return role
+
+    def _deny(self, page=None):
+        self.close_connection = True                    # a refused POST's body was not read
+        if page is None:
+            return self.send_err(403, "forbidden")
+        body = PHONE_PAGE.format(page).encode()
+        self.send_response(403)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        PHONE.touch()
+        u = urlparse(self.path)
+        if self.headers.get("Host") not in self._hosts():
+            return self._deny()
+        q = parse_qs(u.query)
+        if u.path == "/" and "t" in q:
+            sid = PHONE.trade(q["t"][0], self.client_address[0])
+            if not sid:
+                return self._deny("This code has expired or was already used. On the Mac, press Connect Phone "
+                                  "and scan the new code.")
+            # Not a 303: Android Chrome treats a scan from the camera as coming from another site and then won't send
+            # a SameSite=Strict cookie on the redirect. A page that moves itself is a same-site navigation, so it does.
+            body = (PHONE_PAGE.format("Connecting…") + "<meta http-equiv=refresh content='0;url=/'>"
+                    "<script>location.replace('/')</script>").encode()
+            self.send_response(200)
+            self.send_header("Set-Cookie", f"{phone.COOKIE}={sid}; HttpOnly; SameSite=Strict; Path=/")
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")       # the token stays out of later requests
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        role = self._role()
+        if not role:
+            return self._deny("Not connected. On the Mac, press Connect Phone and scan the code."
+                              if u.path in ("/", "/index.html") else None)
+        if not (PHONE_GET.match(u.path) or (role == phone.ADMIN and PHONE_GET_ADMIN.match(u.path))):
+            return self._deny()
+        if u.path in ("/", "/index.html"):                  # the phone gets the mobile shell
+            return self.send_page("mobile.html")
+        return super().do_GET()
+
+    def do_POST(self):
+        PHONE.touch()
+        u = urlparse(self.path)
+        role = self._role() if self._same_site() else None
+        if not role:
+            return self._deny()
+        if u.path == "/api/upload":
+            dest = parse_qs(u.query).get("dest", [upload.INBOX])[0]
+            return self._upload() if role == phone.ADMIN or _in_inbox(dest) else self._deny()
+        if u.path == "/api/mkdir" and role == phone.GUEST:
+            if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                return self._deny()
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n) or b"{}") if 0 <= n <= 1 << 16 else None
+            except (ValueError, json.JSONDecodeError):
+                body = None
+            if not isinstance(body, dict) or not _in_inbox(body.get("parent")):
+                return self._deny()
+            try:
+                return self.send_json({"path": organize.make_folder(body["parent"], body.get("name"))})
+            except organize.MoveError as e:
+                return self.send_json({"error": str(e)}, 400)
+        if u.path in (PHONE_POST_ADMIN if role == phone.ADMIN else PHONE_POST_GUEST):
+            return super().do_POST()                        # same handlers as the Mac, same journal
+        return self._deny()
+
+
+_server = None
+_stopping = threading.Event()
+_rescan_lock = threading.Lock()
+_rescan_state = {
+    "running": False, "phase": "idle", "added": 0, "missing": 0,
+    "done": 0, "errors": 0, "error": None, "last_at": None, "runs": 0,
+    "phase_done": 0, "phase_total": 0,
+}
+_rescan_thread = None
+
+
+class RescanBusyError(Exception):
+    pass
+
+
+def rescan_status():
+    with _rescan_lock:
+        return dict(_rescan_state)
+
+
+def _acquire_organize_lock(timeout=0.1):
+    while not _stopping.is_set():
+        if organize._lock.acquire(timeout=timeout):
+            return True
+    return False
+
+
+def _wait_for_importer():
+    """Rescan's derive and the upload Importer would render the same thumb_ok=0 rows: let the Importer finish."""
+    while IMPORTER and IMPORTER.busy() and not _stopping.is_set():
+        time.sleep(0.5)
+
+
+def _rescan_worker():
+    """Run incremental ingest, Live pairing, and derive in a background thread, yielding between batches."""
+    con = None
+    try:
+        con = connect()
+        if not _acquire_organize_lock():
+            return
+        try:
+            if _stopping.is_set():
+                return
+            with _rescan_lock:
+                _rescan_state["phase"] = "ingest"
+            ing = scan.ingest(con, organize.LIB, workers=1, stop=_stopping.is_set) or {}
+            if _stopping.is_set():
+                return
+            scan.pair_live(con)
+            with _rescan_lock:
+                _rescan_state["added"] = ing.get("added", 0)
+                _rescan_state["missing"] = ing.get("missing", 0)
+                _rescan_state["phase"] = "derive"
+        finally:
+            organize._lock.release()
+        todo = con.execute("SELECT count(DISTINCT content_hash) FROM media WHERE content_hash IS NOT NULL "
+                           "AND error IS NULL AND (thumb_ok = 0 OR prev_ok = 0)").fetchone()[0]
+        with _rescan_lock:
+            _rescan_state.update(phase_done=0, phase_total=todo)
+        _wait_for_importer()
+        if not _acquire_organize_lock():
+            return
+        try:
+            drv = scan.derive(con, limit=8, workers=1, stop=_stopping.is_set) or {}
+            with _rescan_lock:
+                _rescan_state["done"] += drv.get("done", 0)
+                _rescan_state["errors"] += drv.get("errors", 0)
+                _rescan_state["phase_done"] = min(_rescan_state["done"] + _rescan_state["errors"],
+                                                  max(_rescan_state["phase_total"], 1))
+            more = drv.get("total", 0) == 8
+        finally:
+            organize._lock.release()
+
+        while more and not _stopping.is_set():
+            time.sleep(0.01)
+            _wait_for_importer()
+            if not _acquire_organize_lock():
+                return
+            try:
+                if _stopping.is_set():
+                    return
+                drv = scan.derive(con, limit=8, workers=1, stop=_stopping.is_set) or {}
+                with _rescan_lock:
+                    _rescan_state["done"] += drv.get("done", 0)
+                    _rescan_state["errors"] += drv.get("errors", 0)
+                _rescan_state["phase_done"] = min(_rescan_state["done"] + _rescan_state["errors"],
+                                                  max(_rescan_state["phase_total"], 1))
+                more = drv.get("total", 0) == 8
+            finally:
+                organize._lock.release()
+
+        _wait_for_importer()
+        if not _stopping.is_set():
+            _rescan_index(con)
+        if _stopping.is_set():
+            return
+        with _rescan_lock:
+            _rescan_state["runs"] += 1
+            _rescan_state["last_at"] = int(time.time())
+        if config.AUTO and IMPORTER and not _stopping.is_set():    # files copied into Inbox: organise them (photolib.auto)
+            for (mid,) in con.execute("SELECT id FROM media WHERE rel_path LIKE ? AND error IS NULL",
+                                      (upload.INBOX + "/%",)):
+                if not IMPORTER.handling(mid):
+                    IMPORTER.add(mid)
+    except Exception as e:
+        with _rescan_lock:
+            _rescan_state["error"] = str(e)
+    finally:
+        if con is not None:
+            con.close()
+        with _rescan_lock:
+            _rescan_state["running"] = False
+            _rescan_state["phase"] = "idle"
+
+
+def _rescan_index(con):
+    """Finish search and face indexing a cancelled upload, a crash or a restart left behind (only stages whose
+    models are installed; a stage with nothing to do loads no model)."""
+    from . import auto
+    if not (config.AUTO or auto.index_stages()):
+        return
+
+    def step(stage, done, total, detail=None):
+        with _rescan_lock:
+            _rescan_state.update(phase=stage, phase_done=done, phase_total=total)
+    with _rescan_lock:
+        _rescan_state.update(phase="index", phase_done=0, phase_total=0)
+    try:
+        auto._index(con, None, step=step, stop=_stopping.is_set)
+    except Exception as e:                               # indexing is a bonus: the rescan itself succeeded
+        with _rescan_lock:
+            _rescan_state["error"] = f"indexing: {e}"
+
+
+def start_rescan(wait_for_lock=False):
+    """Trigger an incremental background rescan unless one is already running or organize._lock is held."""
+    global _rescan_thread
+    with _rescan_lock:
+        if _rescan_state["running"]:
+            return {"ok": True, "started": False, "rescan": dict(_rescan_state)}
+        if not wait_for_lock and organize._lock.locked():
+            raise RescanBusyError("busy with move, approve, or trash")
+        _rescan_state.update({
+            "running": True, "phase": "waiting" if wait_for_lock else "scan",
+            "added": 0, "missing": 0, "done": 0, "errors": 0, "error": None, "phase_done": 0, "phase_total": 0,
+        })
+        _rescan_thread = threading.Thread(target=_rescan_worker, name="photolib-rescan", daemon=True)
+        _rescan_thread.start()
+        return {"ok": True, "started": True, "rescan": dict(_rescan_state)}
+
+
+# ---------- Quit / shutdown ----------
+# stop() runs in its own thread (Quit, Ctrl-C, SIGTERM/SIGHUP, the last browser tab closing) while the listener keeps
+# answering GET /api/shutdown/status, so the page can show each step live and say "safe to close" only once every
+# step has finished. Every step is fenced: one that fails or hangs is recorded as a warning, never skips the rest.
+
+GRACE_S = 10.0              # graceful teardown: background threads get this long in total before escalation
+FORCE_S = 2.0               # after "Force stop now" / a second Ctrl-C
+SNAPSHOT_S = 30.0           # the snapshot's own budget (a large library takes a few seconds)
+READY_WAIT_S = 1.0          # once done: how long to wait for a watching page to see ready_to_close
+STUCK_EXIT_S = 15.0         # watchdog slack past the step budgets (they can add up to ~47 s) before os._exit
+
+_shutdown_lock = threading.Lock()
+_shutdown = {}
+_force = threading.Event()
+_stop_done = threading.Event()
+_ready_seen = threading.Event()       # a page has received ready_to_close = True
+_status_watched = threading.Event()   # a page is polling /api/shutdown/status
+_stop_thread = None
+_stop_t0 = 0.0
+_force_at = None
+
+
+def _reset_shutdown():
+    global _stop_thread, _stop_t0, _force_at
+    with _shutdown_lock:
+        _shutdown.clear()
+        _shutdown.update(stopping=False, stage="idle", step="", detail=None, warnings=[], done=[],
+                         phone_was_on=False, ready_to_close=False, forced=False, reason=None, elapsed=0.0)
+        _stop_thread, _stop_t0, _force_at = None, 0.0, None
+    for e in (_stopping, _force, _stop_done, _ready_seen, _status_watched):
+        e.clear()
+
+
+def _say(msg):
+    """Print to the terminal; a closed terminal window (SIGHUP) must not break the shutdown."""
+    try:
+        print(f"photolib: {msg}", flush=True)
+    except (OSError, ValueError):
+        pass
+
+
+def shutdown_status():
+    with _shutdown_lock:
+        st = {**_shutdown, "warnings": list(_shutdown["warnings"]), "done": list(_shutdown["done"]), "ok": True}
+        if _stop_t0:
+            st["elapsed"] = round(time.time() - _stop_t0, 1)
+        return st
+
+
+def _set_step(step, detail=None, say=True):
+    with _shutdown_lock:
+        changed = _shutdown["step"] != step
+        _shutdown.update(step=step, detail=detail)
+    if say and changed:
+        _say(step[:1].lower() + step[1:])
+
+
+def _set_detail(detail):
+    with _shutdown_lock:
+        _shutdown["detail"] = detail
+
+
+def _warn(msg):
+    with _shutdown_lock:
+        _shutdown["warnings"].append(msg)
+    _say(f"WARNING: {msg}")
+
+
+def _did(msg):
+    with _shutdown_lock:
+        _shutdown["done"].append(msg)
+
+
+def _deadline():
+    """When waiting on background work must end: GRACE_S after stop() began, or FORCE_S after a force."""
+    d = _stop_t0 + GRACE_S
+    return min(d, _force_at + FORCE_S) if _force_at is not None else d
+
+
+def _left():
+    return _deadline() - time.time()
+
+
+def _budget(seconds, floor=0.5):
+    """A countdown for one bounded step: `seconds` from now, cut to FORCE_S after a force (but at least `floor`
+    from the step's start, so a forced step still gets one short try)."""
+    start = time.time()
+    end = start + seconds
+
+    def left():
+        e = end
+        if _force_at is not None:
+            e = min(e, max(_force_at + FORCE_S, start + floor))
+        return e - time.time()
+    return left
+
+
+def _guard(label, fn, *a, **kw):
+    """One teardown step: an exception becomes a warning (terminal + page), never an aborted shutdown."""
+    try:
+        return fn(*a, **kw)
+    except Exception as e:
+        _warn(f"{label}: {type(e).__name__}: {e}")
+        return None
+
+
+def _bounded(label, fn, budget):
+    """Run fn in a helper thread while budget() (a _budget countdown) is above 0; re-read as it waits, so a force
+    shortens it.
+    (finished, result). A step that overruns is left behind and recorded as a warning."""
+    box = {}
+
+    def run():
+        try:
+            box["r"] = fn()
+        except Exception as e:
+            box["e"] = e
+    t = threading.Thread(target=run, daemon=True, name=f"photolib-stop-{label}")
+    t.start()
+    while t.is_alive() and budget() > 0:
+        t.join(min(0.1, max(0.01, budget())))
+    if t.is_alive():
+        _warn(f"{label} didn't finish in time and was left behind")
+        return False, None
+    if "e" in box:
+        _warn(f"{label}: {type(box['e']).__name__}: {box['e']}")
+        return False, None
+    return True, box.get("r")
+
+
+def _join(t, detail=None):
+    """Wait for a background thread until the shared deadline, updating the step detail as it goes."""
+    while t is not None and t.is_alive() and t is not threading.current_thread() and _left() > 0:
+        if detail:
+            _guard("progress", lambda: _set_detail(detail()))
+        t.join(min(0.25, max(0.01, _left())))
+    return t is None or not t.is_alive() or t is threading.current_thread()
+
+
+def _rescan_detail():
+    rs = rescan_status()
+    if rs["phase_total"]:
+        return f"{rs['phase_done']}/{rs['phase_total']}"
+    return rs["phase"] if rs["phase"] not in ("idle", "scan") else None
+
+
+def _importer_detail():
+    st = IMPORTER.state if IMPORTER else {}
+    if st.get("stage_total"):
+        return f"{st.get('stage_done', 0)}/{st['stage_total']}"
+    return st.get("stage_detail") or None
+
+
+def _backup_detail():
+    j = mirror.progress_state()
+    return f"{j['done']}/{j['total']}" if j.get("total") else (j.get("step") or None)
+
+
+def request_shutdown(force=False, reason=None):
+    """Start stop() in its own thread (idempotent) and return the live status. force: escalate now (also when
+    a stop is already running): short waits, workers SIGKILLed, a stuck step left behind."""
+    global _stop_thread, _force_at
+    start = False
+    with _shutdown_lock:
+        if _stop_thread is None and not _stopping.is_set():
+            _shutdown.update(stopping=True, stage="stopping", step="Stopping Photos…", reason=reason)
+            _stop_thread = threading.Thread(target=stop, name="photolib-stop", daemon=True)
+            start = True
+        if force and not _force.is_set():
+            _force_at = time.time()
+            _shutdown["forced"] = True
+            _force.set()
+    if force:
+        _say("force stop requested")
+    if start:
+        _stop_thread.start()
+        threading.Thread(target=_watchdog, name="photolib-stop-watchdog", daemon=True).start()
+    elif force:
+        threading.Thread(target=_guard, args=("stopping workers", scan.kill_workers, True), daemon=True).start()
+    return shutdown_status()
+
+
+def _on_signal(signum, frame=None):
+    """Ctrl-C / SIGTERM / closing the terminal window: stop gracefully; a second one forces; a third exits now."""
+    if not _stopping.is_set() and _stop_thread is None:
+        request_shutdown(reason="signal")
+    elif not _force.is_set():
+        _say("stopping now (press Ctrl-C again to quit immediately)")
+        request_shutdown(force=True)
+    else:
+        _force_exit()
+
+
+_console_handler = None                 # Windows: kept here so the ctypes callback is never garbage-collected
+CONSOLE_CLOSE_WAIT_S = 4.5              # Windows ends the process ~5 s after a console close event
+
+
+def _install_signals():
+    """SIGINT/SIGTERM everywhere; SIGHUP (terminal window closed) where it exists. Windows has no SIGHUP: Ctrl-Break
+    is SIGBREAK, and closing the console window, logging off or shutting down arrive as console control events."""
+    for name in ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"):
+        sig = getattr(signal, name, None)
+        if sig is not None:
+            signal.signal(sig, _on_signal)
+    if sys.platform == "win32":
+        _install_console_handler()
+
+
+def _install_console_handler():
+    global _console_handler
+    import ctypes
+    from ctypes import wintypes
+    CLOSE_EVENTS = (2, 5, 6)            # CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
+    def handler(event):
+        if event not in CLOSE_EVENTS:
+            return False                # Ctrl-C / Ctrl-Break: Python's own handler turns them into signals
+        try:
+            if not _stopping.is_set():
+                request_shutdown(reason="signal")
+            _stop_done.wait(CONSOLE_CLOSE_WAIT_S)       # the snapshot gets written before Windows ends the process
+        except Exception:
+            pass
+        return True
+
+    _console_handler = handler
+    try:
+        ctypes.windll.kernel32.SetConsoleCtrlHandler(handler, True)
+    except Exception as e:
+        _say(f"console close handler not installed: {e}")
+
+
+def _force_exit(code=130):
+    _say("stopping now")
+    try:
+        scan.kill_workers(force=True)
+    except Exception:
+        pass
+    finally:
+        os._exit(code)
+
+
+def _watchdog():
+    """If a teardown step hangs past every deadline (stuck C call, wedged lock), end the process anyway."""
+    while not _stop_done.wait(0.1):
+        hard = _stop_t0 + GRACE_S + SNAPSHOT_S + STUCK_EXIT_S if _stop_t0 else time.time() + 1
+        if _force_at is not None:
+            hard = min(hard, _force_at + FORCE_S + STUCK_EXIT_S / 2)
+        if time.time() > hard:
+            break
+    else:
+        return
+    _warn("shutdown was stuck; the process was ended without finishing every step")
+    _guard("stopping workers", scan.kill_workers, True)
+    _finish_and_close(code=1)
+
+
+def _finish_and_close(code=None):
+    """Tell the page it's done, give it a moment to hear that, then stop the listener (and exit if `code`)."""
+    with _shutdown_lock:
+        _shutdown.update(stage="done", ready_to_close=True, stopping=False, detail=None,
+                         step="Photos has stopped — safe to close this browser tab.")
+        _shutdown["elapsed"] = round(time.time() - _stop_t0, 1) if _stop_t0 else 0.0
+    _stop_done.set()
+    _ready_seen.wait(READY_WAIT_S if _status_watched.is_set() else 0.4)
+    srv = _server
+    if code is not None:
+        if srv is not None:
+            try:
+                srv.server_close()
+            except Exception:
+                pass
+        _say("stopped")
+        os._exit(code)
+    if srv is not None:
+        threading.Thread(target=srv.shutdown, daemon=True, name="photolib-server-stop").start()
+
+
+def stop(*sig):
+    """Stop background work, disconnect the phone, end a running backup, snapshot the database, then close the
+    listener. Runs once; normally in the thread request_shutdown() starts. Called as a signal handler (old
+    callers), it hands over to _on_signal instead."""
+    global _stop_t0
+    if sig:
+        return _on_signal(*sig)
+    with _shutdown_lock:
+        if _stopping.is_set():
+            return
+        _stopping.set()                                  # every loop that checks it winds down from here
+        _stop_t0 = time.time()
+        _shutdown.update(stopping=True, stage="stopping")
+    _say("stopping…")
+    writers = []                                         # threads that might still be writing SQLite
+
+    # 1. Ask everything to stop at once, so the waits below overlap.
+    _set_step("Stopping background work…")
+    _guard("stopping workers", scan.kill_workers, _force.is_set())   # a running pool: its children go now
+    if IMPORTER:
+        _guard("stopping imports", IMPORTER.stop)
+    backup_running = bool(_guard("backup status", lambda: mirror.progress_state()["running"]))
+    if backup_running:
+        _guard("cancelling backup", mirror.cancel)
+
+    # 2. Wait for the rescan, then the importer, within the shared deadline; escalate if they don't stop.
+    for name, t, detail in (("rescan", _rescan_thread, _rescan_detail),
+                            ("import", IMPORTER.thread if IMPORTER else None, _importer_detail)):
+        if t is None or not t.is_alive():
+            continue
+        _set_step(f"Stopping {name}…", _guard("progress", detail))
+        if not _join(t, detail):
+            _warn(f"{name} didn't stop within {GRACE_S if not _force.is_set() else FORCE_S:g} s; "
+                  "stopping its worker processes")
+            _guard("stopping workers", scan.kill_workers, True)
+            if t.is_alive():
+                t.join(0.5)
+        if t.is_alive():
+            writers.append(name)
+        else:
+            _did(f"{name.capitalize()} stopped")
+
+    # 3. A running backup: cancelled between file chunks, its thread joined.
+    if backup_running or _guard("backup status", lambda: mirror._thread is not None and mirror._thread.is_alive()):
+        _set_step("Stopping active backup…", _guard("progress", _backup_detail))
+        ok, stopped = _bounded("stopping the backup",
+                               lambda: mirror.shutdown(timeout=max(0.1, min(5.0, _left()))),
+                               _budget(max(0.1, min(5.0, _left())) + 1.5))
+        if ok and stopped:
+            _did("Backup stopped")
+        else:
+            if ok:
+                _warn("the backup didn't stop in time")
+            writers.append("backup")
+
+    # 4. The phone: its listener closed, its connections and sessions ended.
+    if PHONE and PHONE.on:
+        with _shutdown_lock:
+            _shutdown["phone_was_on"] = True
+        _set_step("Disconnecting phone…")
+        ok, clean = _bounded("disconnecting the phone", PHONE.disconnect, _budget(phone.STOP_TIMEOUT_S + 1.0))
+        if ok:
+            _did("Phone disconnected")
+            if not clean:
+                _warn("the phone listener was slow to stop; its port was freed anyway")
+
+    # 5. Temporary export ZIPs.
+    _set_step("Cleaning up exports…", say=False)
+    _guard("cleaning up exports", _cleanup_exports)
+
+    # 6. The snapshot, only once nothing else writes the database. A move / trash / approve still running in a
+    #    request finishes first (it holds organize._lock); holding the lock also keeps a new one from starting.
+    held = False
+    if not writers:
+        if organize._lock.locked():
+            _set_step("Waiting for a move or trash to finish…")
+        held = bool(_guard("waiting for a move or trash", organize._lock.acquire, timeout=max(0.5, _left())))
+        if not held:
+            writers.append("a move or trash")
+    if not _db.online():
+        _did("No library drive connected: no database snapshot needed")
+    elif writers:
+        _warn(f"database snapshot skipped: {', '.join(writers)} was still running. The database itself is safe; "
+              "the previous snapshot was kept")
+    elif _force.is_set() and _left() <= 0:
+        _warn("database snapshot skipped (force stop). The database itself is safe; the previous snapshot was kept")
+    else:
+        _set_step("Saving database snapshot…")
+        ok, _ = _bounded("the database snapshot", snapshot, _budget(SNAPSHOT_S))
+        if ok:
+            _say("snapshot written to snapshots/library.db")
+            _did("Database snapshot saved")
+    if held:
+        _guard("releasing the organize lock", organize._lock.release)
+
+    # 7. Our pid file (only our own: a second server on another port must not remove the main one's record).
+    def unlink_pid():
+        try:
+            if PIDFILE.read_text().split()[0] == str(os.getpid()):
+                winfs.unlink(PIDFILE)
+        except (OSError, IndexError):
+            pass
+    _guard("removing the pid file", unlink_pid)
+
+    if _force.is_set():
+        _guard("stopping workers", scan.kill_workers, True)
+    _say("done" + (f", with {len(_shutdown['warnings'])} warning(s)" if _shutdown["warnings"] else ""))
+    _finish_and_close()
+
+
+# ---------- desktop tabs: closing the last one quits ----------
+
+class Presence:
+    """Which desktop tabs have the page open: each holds an EventSource on GET /api/client. When the last one goes
+    (its pagehide beacon, or its stream closing: a closed tab, a crashed or force-quit browser), a short grace
+    period starts; a tab coming back in time (a reload) cancels it, else on_empty() runs (server: Quit).
+    Only armed once a tab has connected, and only when enabled (main(), unless --no-auto-quit): tests and runs
+    without a browser are never affected."""
+
+    def __init__(self, grace=5.0, on_empty=None, enabled=False):
+        self.grace, self.on_empty, self.enabled = grace, on_empty, enabled
+        self.armed = False
+        self._tabs = {}                                  # tab id -> open streams
+        self._lock = threading.Lock()
+        self._deadline = None
+        self._gen = 0
+
+    def open(self, tab):
+        with self._lock:
+            self._tabs[tab] = self._tabs.get(tab, 0) + 1
+            self.armed = True
+            self._deadline = None
+            self._gen += 1
+
+    def close(self, tab):
+        with self._lock:
+            if tab in self._tabs:
+                self._tabs[tab] -= 1
+                if self._tabs[tab] <= 0:
+                    del self._tabs[tab]
+            self._maybe_count_down()
+
+    def bye(self, tab):
+        """pagehide: this tab is going (closing, reloading, navigating away). Its stream may close a bit later."""
+        with self._lock:
+            self._tabs.pop(tab, None)
+            self._maybe_count_down()
+
+    def nudge(self):
+        """A page is loading (GET /): a reload's tab is on its way, so give it the full grace period."""
+        with self._lock:
+            if self._deadline is not None:
+                self._deadline = time.time() + self.grace
+
+    def _maybe_count_down(self):
+        if self._tabs or not self.armed or self._deadline is not None:
+            return
+        self._deadline = time.time() + self.grace
+        self._gen += 1
+        threading.Thread(target=self._count_down, args=(self._gen,), daemon=True, name="photolib-tabs").start()
+
+    def _count_down(self, gen):
+        while True:
+            with self._lock:
+                if gen != self._gen or self._tabs or self._deadline is None:
+                    return                               # a tab came back
+                left = self._deadline - time.time()
+                if left <= 0:
+                    self._deadline = None
+                    fire = self.enabled and self.on_empty
+                    break
+            time.sleep(min(0.1, left))
+        if fire:
+            self.on_empty()
+
+    def state(self):
+        with self._lock:
+            return {"tabs": len(self._tabs), "armed": self.armed, "enabled": self.enabled,
+                    "closing_in": None if self._deadline is None else max(0.0, round(self._deadline - time.time(), 1))}
+
+
+def _tabs_gone():
+    _say("every Photos browser tab was closed: quitting")
+    request_shutdown(reason="browser closed")
+
+
+PRESENCE = Presence(on_empty=_tabs_gone)
+_reset_shutdown()
+
+
+def _stuck_threads():
+    """Threads that would make interpreter exit hang: non-daemon ones, and process-pool managers (joined at exit)."""
+    try:
+        from concurrent.futures import process as _cfp
+        mgr = getattr(_cfp, "_ExecutorManagerThread", ())
+    except Exception:
+        mgr = ()
+    me = threading.current_thread()
+    return [t for t in threading.enumerate()
+            if t is not me and t.is_alive() and (not t.daemon or (mgr and isinstance(t, mgr)))]
+
+
+# ---------- the library drive: missing at start, or pulled out while running ----------
+# The code may run from the Mac while the library lives on an external drive. Without the drive the server still
+# starts ("waiting": a Storage not found page, nothing on the drive touched, no snapshot) and opens the library by
+# itself once the drive is back. Pulled out while running: background work stops and the process restarts into
+# the same waiting mode. Every change of drive state is a fresh process (os.execve, same terminal, same port), so
+# no connection, setting or path from the old drive is ever reused.
+STORAGE_POLL_S = 1.0
+STORAGE_MISSES = 3                  # consecutive failed checks before the drive counts as gone: no restart on a blip
+_storage = {"state": "online", "since": time.time()}
+
+
+def platform_info():
+    """For the pages' wording: {os, file_manager, can_reveal}."""
+    return {"os": sys.platform if sys.platform in ("darwin", "win32") else "linux",
+            "file_manager": opener.file_manager(), "can_reveal": opener.available()}
+
+
+_drive_name_cache = []
+
+
+def _drive_name():
+    """The library drive's name (volume label). Not VOLUME.name: on Windows VOLUME is 'F:\\', whose name is ''.
+    Looked up once it is found (ROOT doesn't change in a process; the server restarts for another one)."""
+    if not _drive_name_cache:
+        try:
+            d, _ = drives.drive_of(ROOT)
+        except OSError:
+            d = None
+        if d is None:
+            return VOLUME.name or None
+        _drive_name_cache.append(d.name)
+    return _drive_name_cache[0]
+
+
+def storage_state():
+    known = _db.FOUND or _db.remembered() is not None
+    return {"state": _storage["state"], "since": _storage["since"],
+            "drive": _drive_name() if known else None, "path": str(ROOT) if known else None,
+            "remembered": _db.remembered() is not None, "forced": bool(os.environ.get("PHOTOLIB_DATA")),
+            "platform": platform_info()}
+
+
+def _set_storage(state):
+    _storage.update(state=state, since=time.time())
+
+
+def _quietly(label, fn, *a):
+    try:
+        fn(*a)
+    except Exception as e:
+        _say(f"{label}: {type(e).__name__}: {e}")
+
+
+def _storage_lost():
+    """The drive went away under a running library: stop what would keep failing (or orphan child processes)."""
+    _quietly("stopping workers", scan.kill_workers, True)
+    if IMPORTER:
+        _quietly("stopping imports", IMPORTER.stop, 2.0)
+    _quietly("cancelling backup", mirror.cancel)
+    if PHONE and PHONE.on:
+        _quietly("disconnecting the phone", PHONE.disconnect)
+
+
+def _terminal_pid():
+    """The process the terminal runs: the launcher (photolib.launch) when there is one. It stays the same across
+    restarts; the server under it is a new process each time."""
+    return int(os.environ.get("PHOTOLIB_LAUNCHER_PID") or os.getpid())
+
+
+def _restart(reason):
+    """Start a fresh server: same Python, arguments, terminal and port. The new one reads PHOTOLIB_RESTART (so it
+    neither opens another browser tab nor forgets the drive was lost). Under the launcher this process exits with a
+    restart code and the launcher starts the next one; that is the only way on Windows, where execve would start a
+    second process while this one still holds the port. Without a launcher (macOS/Linux) it replaces itself."""
+    _say(f"restarting ({reason})")
+    for f in (sys.stdout, sys.stderr):
+        try:
+            f.flush()
+        except Exception:
+            pass
+    if os.environ.get("PHOTOLIB_LAUNCHER_PID") or sys.platform == "win32":
+        from .launch import RESTART_CODE
+        try:
+            if _server is not None:
+                _server.server_close()                  # the port is free before the launcher starts the next one
+        except Exception:
+            pass
+        os._exit(RESTART_CODE[reason])
+    os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]], {**os.environ, "PHOTOLIB_RESTART": reason})
+
+
+SWITCH_DELAY_S = 0.3
+
+
+def _switch_storage(restart=None):
+    """The user chose a library folder: stop background work, then restart so the new process opens it."""
+    time.sleep(SWITCH_DELAY_S)                          # let the answer reach the page first
+    if _storage["state"] == "online":
+        _storage_lost()
+    (restart or _restart)("found")
+
+
+def _drive_back():
+    r = _db.find_root()
+    try:
+        return r is not None and r.joinpath("library.db").is_file()
+    except OSError:
+        return False
+
+
+def storage_watch(restart=_restart, poll=STORAGE_POLL_S, misses=STORAGE_MISSES):
+    """Online: restart into waiting mode once the library has been unreachable for `misses` checks in a row.
+    Waiting: restart into the full library once the drive is found (it may come back under another name, like
+    "Storage-1 1"). Ends quietly when Quit starts."""
+    if _storage["state"] == "online":
+        bad = 0
+        while bad < misses:
+            if _stopping.wait(poll):
+                return
+            bad = 0 if _db.online() else bad + 1
+        _set_storage("lost")
+        _say(f"the library drive is gone ({ROOT}): stopping background work; plug it back in to continue")
+        _storage_lost()
+        time.sleep(0.5)                                  # the open tabs' streams hear "storage" before the restart
+        if not _stopping.is_set():
+            restart("lost")
+    else:
+        while not _stopping.wait(poll):
+            if _drive_back():
+                _set_storage("found")
+                _say("library drive found: opening it")
+                restart("found")
+                return
+
+
+def main():
+    global _server
+    _reset_shutdown()
+    _cleanup_exports()
+    restarted = os.environ.pop("PHOTOLIB_RESTART", None)
+    waiting = not _db.FOUND or not ROOT.is_dir()
+    if restarted == "lost" and not _db.online():         # a stray folder where the drive was is not the library
+        waiting = True
+    if not waiting:
+        try:
+            connect().close()                           # create/upgrade schema up front
+        except _db.NoLibrary:                           # pulled out in the moment between finding it and here
+            waiting = True
+    if waiting:
+        _set_storage("lost" if restarted == "lost" else "missing")
+        _say(f"the library drive isn't connected (expected {ROOT if storage_state()['path'] else 'photolib/ on ' + drives.where()}); "
+             "waiting for it")
+    else:
+        _db.remember(ROOT)                              # so a start without the drive can name it
+        os.environ["PHOTOLIB_DATA"] = str(ROOT)         # worker processes (spawned) skip looking for the drive again
+        global IMPORTER
+        upload.ensure_inbox()
+        IMPORTER = upload.Importer(connect)
+        global PHONE
+        PHONE = phone.Phone(PhoneHandler)
+        with connect() as c:                            # uploads the last run didn't finish rendering
+            for (mid,) in c.execute("SELECT id FROM media WHERE rel_path LIKE ? AND (thumb_ok = 0 OR prev_ok = 0) "
+                                    "AND error IS NULL", (upload.INBOX + "/%",)):
+                IMPORTER.add(mid)
+        people.BACKGROUND = True                           # People never waits on a recompute (served, then refreshed)
+        people.warm()
+    _server = ExclusiveHTTPServer((HOST, PORT), Handler)
+    _server.daemon_threads = True
+    if not waiting and (PORT == 8765 or not PIDFILE.exists()):   # a side server (tests, PHOTOLIB_PORT) doesn't take it over
+        PIDFILE.write_text(str(os.getpid()))
+    _install_signals()
+    # Closing every Photos tab quits too (Presence), unless asked not to.
+    PRESENCE.enabled = "--no-auto-quit" not in sys.argv and not os.environ.get("PHOTOLIB_NO_AUTO_QUIT")
+    url = f"http://{HOST}:{PORT}/"
+    print(f"photolib: serving {url}  (Quit in the page, Ctrl-C, or close this window to stop"
+          + ("; closing the last Photos tab stops it too)" if PRESENCE.enabled else ")"), flush=True)
+    if "--no-browser" not in sys.argv and not restarted:  # after a restart the open tab reloads by itself
+        if not opener.open_url(url):
+            _say(f"open {url} in a browser")
+    threading.Thread(target=storage_watch, daemon=True, name="photolib-storage").start()
+    if not waiting:
+        start_rescan(wait_for_lock=True)
+    try:
+        _server.serve_forever()
+    finally:
+        _server.server_close()                          # the port is free from here
+    _stop_done.wait(2.0)
+    stuck = _stuck_threads()
+    if stuck:                                           # a wedged library thread must not keep the terminal open
+        _say(f"exiting past {len(stuck)} thread(s) that didn't stop: {', '.join(t.name for t in stuck)}")
+        for f in (sys.stdout, sys.stderr):
+            try:
+                f.flush()
+            except Exception:
+                pass
+        os._exit(0)
+
+
+if __name__ == "__main__":
+    main()

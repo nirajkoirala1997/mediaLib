@@ -1,0 +1,1839 @@
+"use strict";
+/* photolib grid + viewer.
+   The grid is windowed: only rows within ~1 screen of the viewport exist in the DOM, and row
+   elements are recycled. 44k items cost the same as 400. */
+
+const $ = (s, r = document) => r.querySelector(s);
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+};
+const fmtN = n => n.toLocaleString();
+const MONTH = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
+const WHEN = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
+const dur = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+const fmtBytes = b => b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${(b / 1e6).toFixed(b >= 1e8 ? 0 : 1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`;
+
+const ZOOM = [96, 132, 180, 240, 320];   // target tile size, px
+const GAP = 3, HEAD = 58, SEC_PAD = 10;
+
+const S = { D: null, n: 0, secs: [], rows: [], rowOf: null, height: 0, cols: 0, cell: 0,
+            zoom: Math.min(ZOOM.length - 1, Math.max(0, +(localStorage.zoom ?? 2))) };
+const scroller = $("#scroller"), space = $("#space"), scrub = $("#scrub");
+const SEL = new Set();                 // selected media ids (organize.js drives selection UI)
+const FSEL = new Set();                // selected folder paths (Folders view only; never together with SEL)
+// Media ids flying off the grid in a Move / Trash show (organize.js trashLift): id -> "tfx-gone" | "mfx-gone".
+// setTile reads it, so a recycled tile never keeps a stale hidden state and a fresh one never misses it.
+const LEAVING = new Map();
+const topHeader = $("header.topbar");
+if (topHeader) new ResizeObserver(() => {
+  const h = Math.round(topHeader.getBoundingClientRect().height);
+  if (h > 0) document.documentElement.style.setProperty("--top", `${h}px`);
+}).observe(topHeader);
+
+/* ---------- routing: #  = all photos, #folders[/path] = folder browser, #trash,
+   #organised[/path] | #organised-check | #organised-day[/YYYY-MM-DD] | #organised-dupes | #organised-similar[/path] | #organised-undated | #organised-empty = proposed organised/ (organised.js) ---------- */
+// Library root and upload folder: the server writes them into the page (config.json "lib_dir", "inbox_dir"),
+// so they are known before the first route().
+const ROOT_DIR = document.querySelector('meta[name="photolib-lib"]')?.content || "Photos";
+const INBOX_DIR = document.querySelector('meta[name="photolib-inbox"]')?.content || "Inbox";
+let FOLDERS = null, loadSeq = 0;
+// Folder covers rotate: each time a card is drawn it takes a random cover from the pool the server sends (the
+// folder's best moments: smiles, faces, favourites; see covers.py), never the one it showed last time. Drawn
+// covers are not swapped on refresh, so nothing flickers while you look.
+const COVER_SHOWN = new Map();
+function pickCover(key, pool, fallback) {
+  pool = pool?.length ? pool : fallback ? [fallback] : [];
+  if (!pool.length) return null;
+  const last = COVER_SHOWN.get(key), opts = pool.length > 1 ? pool.filter(h => h !== last) : pool;
+  const h = opts[Math.floor(Math.random() * opts.length)];
+  COVER_SHOWN.set(key, h);
+  return h;
+}
+
+function route() {
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (h === "favourites") return { view: "favourites" };
+  if (h === "library") return { view: "library" };                     // the phone's Library hub (mobile.js)
+  if (h === "memories") return { view: "memories", eventId: null, folder: "MEM" };
+  if (h.startsWith("memories/")) return { view: "memories", eventId: Number(h.slice(9)) || null, folder: h };
+  if (h === "albums") return { view: "albums", albumId: null, folder: "ALB" };
+  if (h.startsWith("albums/")) return { view: "albums", albumId: Number(h.slice(7)) || null, folder: h };
+  if (h === "people") return { view: "people", personId: null, folder: "PPL" };
+  if (h.startsWith("people/")) return { view: "people", personId: Number(h.slice(7)) || null, folder: h };
+  if (h.startsWith("search/")) return { view: "search", q: h.slice(7) };
+  if (h === "folders" || h.startsWith("folders/")) return { view: "folders", folder: h.slice(8) ? `${ROOT_DIR}/${h.slice(8)}` : ROOT_DIR };
+  if (h === "trash") return { view: "trash" };
+  if (h === "hidden") return { view: "hidden" };                       // hidden photos (hidden.js), Mac + Admin
+  if (h === "vaults") return { view: "vaults", folder: "VLT" };        // Vaults & Mirrors (vaults.js, desktop only)
+  if (h === "organised" || h.startsWith("organised/")) return { view: "organised", mode: "tree", opath: h.slice(10), folder: ORG_ROOT + (h.length > 10 ? h.slice(9) : "") };
+  if (h === "organised-check") return { view: "organised", mode: "check", folder: ORG_ROOT + ":check" };
+  if (h === "organised-empty") return { view: "organised", mode: "empty", folder: ORG_ROOT + ":empty" };
+  if (h === "organised-undated") return { view: "organised", mode: "undated", folder: ORG_ROOT + ":undated" };
+  if (h === "organised-dupes") return { view: "organised", mode: "dupes", folder: ORG_ROOT + ":dupes" };
+  if (h === "organised-similar" || h.startsWith("organised-similar/"))
+    return { view: "organised", mode: "similar", spath: h.slice(18), folder: ORG_ROOT + ":similar" + (h.length > 18 ? "/" + h.slice(18) : "") };
+  if (h === "organised-day" || h.startsWith("organised-day/")) return { view: "organised", mode: "day", day: h.slice(14) || null, folder: ORG_ROOT + ":day" };
+  return { view: "photos" };
+}
+const dataURL = r => r.view === "folders" ? `/api/timeline?folder=${encodeURIComponent(r.folder)}`
+  : r.view === "favourites" ? "/api/timeline?fav=1"
+  : r.view === "memories" ? `/api/memories${r.eventId ? "?event=" + encodeURIComponent(r.eventId) : ""}`
+  : r.view === "albums" ? (r.albumId ? `/api/albums/${encodeURIComponent(r.albumId)}` : "/api/albums")
+  : r.view === "people" ? (r.personId ? `/api/people/${encodeURIComponent(r.personId)}` : "/api/people")
+  : r.view === "search" ? `/api/search?q=${encodeURIComponent(r.q)}${localStorage.clipModel ? "&model=" + encodeURIComponent(localStorage.clipModel) : ""}${dateQuery()}`
+  : r.view === "vaults" ? "/api/vaults"
+  : r.view === "hidden" ? "/api/hidden"
+  : r.view === "trash" ? "/api/trash" : r.view === "organised" ? orgDataURL(r) : r.view === "library" ? null : "/api/timeline";
+// A view with nothing to show in the grid (e.g. a year in Organised: cards only) has no URL.
+const NO_ITEMS = () => ({ id: [], h: [], t: [], v: [], d: [], ok: [], l: [], f: [], r: [], ro: [], p: [] });
+const imgBust = new Map();
+const imgQuery = i => {
+  const b = imgBust.get(S.D.h[i]) || S.D.ro?.[i] || 0;
+  return b ? `?r=${b}` : "";
+};
+const thumbURL = i => `/thumb/${S.D.h[i]}.webp${imgQuery(i)}`;
+const prevURL = i => `/prev/${S.D.h[i]}.webp${imgQuery(i)}`;
+const fetchData = async r => {
+  const u = dataURL(r);
+  if (!u) return NO_ITEMS();
+  const res = await fetch(u);
+  if (r.view === "search" && !res.ok) {
+    const msg = res.status === 503 ? (await res.json()).error : await res.text();
+    return Object.assign(NO_ITEMS(), { error: msg });
+  }
+  const j = await res.json();
+  return (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId) || r.view === "vaults"
+    ? Object.assign(NO_ITEMS(), j) : j;
+};
+
+function countLabel(r, D) {
+  if (r.view === "library") return "";
+  if (r.view === "vaults") return `${fmtN(D.targets?.length || 0)} backup${(D.targets?.length || 0) === 1 ? "" : "s"}`;
+  if (r.view === "trash") {
+    const bytes = (D.batches || []).reduce((a, b) => a + b.bytes, 0);
+    const others = (D.batches || []).reduce((a, b) => a + (b.others || 0), 0);   // deleted folders without photos
+    const parts = [D.id.length && `${fmtN(D.id.length)} items`, others && `${fmtN(others)} other file${others === 1 ? "" : "s"}`];
+    return parts.some(Boolean) ? [...parts, fmtBytes(bytes)].filter(Boolean).join(" · ") : "Empty";
+  }
+  if (r.view === "organised") return orgCountLabel(r, D);
+  if (r.view === "hidden") return D.id.length ? `${fmtN(D.id.length)} hidden` : "Nothing hidden";
+  if (r.view === "albums") return r.albumId ? `${fmtN(D.id.length)} items`
+    : `${fmtN(D.albums?.length || 0)} album${(D.albums?.length || 0) === 1 ? "" : "s"}`;
+  if (r.view === "people") return r.personId ? `${fmtN(D.id.length)} photos`
+    : `${fmtN(D.people?.length || 0)} ${(D.people?.length || 0) === 1 ? "person" : "people"}`;
+  if (r.view === "memories") return r.eventId ? `${fmtN(D.id.length)} items`
+    : `${fmtN(D.id.length)} on this day${D.events?.length ? ` · ${fmtN(D.events.length)} past events` : ""}`;
+  if (r.view === "search") return D.error ? "Search unavailable"
+    : D.people?.length ? `${D.people.join(" & ")}${D.model ? " · best matches" : ""} · ${fmtN(D.id.length)}`
+    : `${fmtN(D.id.length)} best matches`;
+  return `${fmtN(r.view === "folders" ? FOLDERS[r.folder]?.n ?? 0 : D.id.length)} items`;
+}
+const folderHref = p => "#folders" + (p === ROOT_DIR ? "" : "/" + p.slice(ROOT_DIR.length + 1).split("/").map(encodeURIComponent).join("/"));
+
+/* ---------- motion: View Transitions, skipped if unsupported or "Reduce motion" is on ---------- */
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+function transition(kind, fn) {
+  if (!document.startViewTransition || reduceMotion.matches || document.hidden) {
+    const r = fn();
+    return { finished: Promise.resolve(r), updateCallbackDone: Promise.resolve(r) };
+  }
+  document.documentElement.dataset.nav = kind;           // picks the CSS animation set
+  const t = document.startViewTransition(fn);
+  t.finished.finally(() => { if (document.documentElement.dataset.nav === kind) delete document.documentElement.dataset.nav; });
+  return t;
+}
+
+/* ---------- data ---------- */
+const scrollMem = new Map();          // route -> scrollTop, so "back" lands where you were
+let curKey = null, curFolder = null;
+
+function direction(r) {
+  if (curKey === null) return null;                                    // first paint: no animation
+  if (r.folder && curFolder) {
+    if (r.folder.startsWith(curFolder + "/")) return "in";
+    if (curFolder.startsWith(r.folder + "/")) return "out";
+  }
+  return "swap";
+}
+
+const fType = $("#ftype"), fStars = $("#fstars"), fFrom = $("#ffrom"), fTo = $("#fto"), fClear = $("#fclear");
+const fFav = $("#ffav");                // only in mobile.html (the ♡ chip); the desktop has the Favourites view
+// Search ranks only photos inside the date range (server side), so a narrow range still gets its best matches.
+function dateQuery() {
+  const t0 = fFrom?.value ? Math.floor(new Date(fFrom.value + "T00:00:00").getTime() / 1000) : null;
+  const t1 = fTo?.value ? Math.floor(new Date(fTo.value + "T23:59:59").getTime() / 1000) : null;
+  return (t0 != null ? `&from=${t0}` : "") + (t1 != null ? `&to=${t1}` : "");
+}
+function hasFilter() {
+  return (fType && fType.value !== "all") || (fStars && fStars.value !== "0") || Boolean(fFav?.checked) || Boolean(fFrom?.value) || Boolean(fTo?.value);
+}
+function filterData(raw) {
+  if (raw && S.view === "organised") return orgFilter(raw);
+  if (!raw || !hasFilter() || S.view === "trash" || S.view === "memories") return raw;
+  const tp = fType.value, stars = +(fStars?.value || 0);
+  const t0 = fFrom.value ? Math.floor(new Date(fFrom.value + "T00:00:00").getTime() / 1000) : null;
+  const t1 = fTo.value ? Math.floor(new Date(fTo.value + "T23:59:59").getTime() / 1000) : null;
+  const keys = Object.keys(raw).filter(k => Array.isArray(raw[k]) && raw[k].length === raw.id.length);
+  const out = Object.assign({}, raw);
+  for (const k of keys) out[k] = [];
+  for (let i = 0; i < raw.id.length; i++) {
+    if (tp === "photo" && raw.v[i]) continue;
+    if (tp === "video" && !raw.v[i]) continue;
+    if (stars && !((raw.r?.[i] || 0) >= stars)) continue;
+    if (fFav?.checked && !raw.f?.[i]) continue;
+    if ((t0 != null || t1 != null) && raw.t[i] == null) continue;
+    if (t0 != null && raw.t[i] < t0) continue;
+    if (t1 != null && raw.t[i] > t1) continue;
+    for (const k of keys) out[k].push(raw[k][i]);
+  }
+  return out;
+}
+function applyFilters() {
+  syncDates();
+  if (!S.rawD) return;
+  const r = route();
+  const D = filterData(S.rawD);
+  if (fClear) fClear.hidden = !hasFilter();
+  S.D = D;
+  S.n = D.id.length;
+  $("#count").textContent = hasFilter() && S.view !== "trash" && S.view !== "organised"
+    ? `${fmtN(S.n)} of ${fmtN(S.rawD.id.length)} items`
+    : countLabel(r, D);
+  $("#empty").hidden = S.n > 0 || r.view === "folders" || r.view === "organised" || r.view === "library";
+  storiesSync(true);                                     // a filter hides today's stories; clearing it brings them back
+  buildSections();
+  relayout(true);
+}
+for (const c of [fType, fStars, fFav]) c?.addEventListener("change", applyFilters);
+// Dates: in search they change which photos are ranked, so fetch again; elsewhere they filter in the page.
+for (const c of [fFrom, fTo]) c?.addEventListener("change", () => S.view === "search" ? (syncDates(), load()) : applyFilters());
+fClear?.addEventListener("click", () => {
+  const hadDates = Boolean(fFrom.value || fTo.value);
+  fType.value = "all"; fStars.value = "0"; fFrom.value = ""; fTo.value = "";
+  if (fFav) fFav.checked = false;
+  if (S.view === "search" && hadDates) { syncDates(); return load(); }
+  applyFilters();
+});
+
+async function load() {
+  const seq = ++loadSeq, r = route(), key = location.hash || "#";
+  if (curKey !== null) scrollMem.set(curKey, scroller.scrollTop);
+  let D;
+  // Fetch first, while the old view stays on screen; then swap the DOM inside one transition.
+  if (r.view === "folders" && !FOLDERS) FOLDERS = await (await fetch("/api/folders")).json();
+  if (r.view === "organised") {
+    await loadOrg(curKey === null || !String(curKey).startsWith("#organised"));   // fresh on entering the tab
+    if (orgNormalise(r)) return;                                                   // e.g. #organised-day → latest day
+  }
+  D = await fetchData(r);
+  if (seq !== loadSeq) return;
+  const dir = direction(r);
+  const leaving = curFolder;
+  const apply = () => {
+    if (!LB.el.hidden) closeLB(true);
+    if (key !== curKey) { SEL.clear(); FSEL.clear(); selChanged(); }   // selection belongs to one view
+    for (const a of document.querySelectorAll("#views a")) a.classList.toggle("on", a.dataset.view === r.view);
+    $("#fold").hidden = r.view !== "folders" && r.view !== "organised" && r.view !== "memories" && r.view !== "albums" && r.view !== "people" && r.view !== "vaults";
+    $("#fold .cards").classList.toggle("vlt-cards", r.view === "vaults");
+    $("#filters").hidden = r.view === "vaults" || r.view === "trash" || r.view === "organised" || r.view === "memories" || r.view === "library" || (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId);
+    sDates.hidden = r.view === "vaults" || r.view === "trash" || r.view === "organised" || r.view === "memories" || r.view === "library" || (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId);   // date filter doesn't apply there
+    if (sDates.hidden) closeDates();
+    syncDates();
+    if (fClear) fClear.hidden = !hasFilter();
+    fold.querySelector(".st-mem")?.remove();            // the Memories story strip belongs to that view only
+    if (r.view === "folders") drawFolder(r.folder, D.id.length);
+    if (r.view === "organised") drawOrg(r, D);
+    if (r.view === "memories") drawMemories(r, D);
+    if (r.view === "albums") drawAlbums(r, D);
+    if (r.view === "people") drawPeople(r, D);
+    if (r.view === "vaults" && typeof drawVaults === "function") drawVaults(r, D);   // not loaded on the phone
+    S.view = r.view;
+    S.rawD = D;
+    const FD = filterData(D);
+    $("#count").textContent = hasFilter() && !$("#filters").hidden
+      ? `${fmtN(FD.id.length)} of ${fmtN(D.id.length)} items`
+      : countLabel(r, FD);
+    S.D = FD;
+    S.n = FD.id.length;
+    document.body.classList.toggle("in-trash", r.view === "trash");
+    document.body.classList.toggle("in-hidden", r.view === "hidden");
+    document.body.classList.toggle("in-org", r.view === "organised");
+    document.body.classList.toggle("in-memories", r.view === "memories");
+    document.body.classList.toggle("in-albums", r.view === "albums");
+    document.body.classList.toggle("in-album", r.view === "albums" && !!r.albumId);
+    document.body.classList.toggle("in-undated", r.view === "organised" && r.mode === "undated");
+    document.body.classList.toggle("in-dupes", r.view === "organised" && (r.mode === "dupes" || r.mode === "similar"));
+    $("#empty").textContent = r.view === "trash" ? "Trash is empty. Deleted photos wait here until you restore them."
+      : r.view === "hidden" ? "Nothing hidden. Select photos, or press H in the viewer, and choose Hide."
+      : r.view === "favourites" ? "No favourites yet. Click the heart in the viewer to mark photos."
+      : r.view === "memories" ? "No memories on this day in past years yet."
+      : r.view === "albums" ? (r.albumId ? "This album is empty. Select photos anywhere in your library to add them."
+        : "No albums yet. Click + New album, or select photos and choose Add to album…")
+      : r.view === "people" ? (r.personId ? "No photos of this person yet." : "No people yet. The face scan finds them: ./run.command photolib.faces index")
+      : r.view === "search" ? (D.error || "Nothing matched. Try other words, or clear the date and type filters.") : EMPTY_MSG;
+    if (r.view === "search") syncSearch(r, D);
+    else if (document.activeElement !== searchBox) searchBox.value = "";
+    $("#empty").hidden = S.n > 0 || r.view === "vaults" || r.view === "folders" || r.view === "organised" || r.view === "library"
+      || (r.view === "memories" && ((D.on_this_day?.length || 0) + (D.events?.length || 0) > 0))
+      || (r.view === "albums" && !r.albumId && (D.albums?.length || 0) > 0)
+      || (r.view === "people" && !r.personId && ((D.people?.length || 0) + (D.groups?.length || 0)) > 0);
+    storiesSync(true);                                   // today's stories above the grid (stories.js), before layout
+    buildSections();
+    scroller.scrollTop = 0;
+    relayout(true);
+    scroller.scrollTop = dir === "in" ? 0 : (scrollMem.get(key) ?? 0);   // going in starts at top
+    render();
+    curKey = key;
+    curFolder = r.folder ?? null;
+  };
+  const opened = pendingOpen;
+  pendingOpen = null;
+  if ((dir === "in" || dir === "out") && !reduceMotion.matches && !document.hidden) {
+    if (dir === "in") {
+      // Fan out from the card that was clicked (or the viewport centre if we got here another way).
+      const from = opened && opened.path === r.folder ? opened : null;
+      const ghost = from && ghostAt(from.rect, from.src);
+      apply();
+      fanOut(from?.rect, ghost);
+    } else {
+      // Converge into the card of the folder we just left (the child of the new folder on that path).
+      const target = leaving.split("/").slice(0, r.folder.split("/").length + 1).join("/");
+      const lifted = liftVisible();
+      apply();
+      converge(lifted, target);
+    }
+    return;
+  }
+  // The swap runs inside the transition's callback, which the browser calls later: wait for it, so whoever awaits
+  // load() (a reload after a move or delete) sees the new grid.
+  if (dir) await transition(dir, apply).updateCallbackDone.catch(() => {}); else apply();
+}
+
+/* ---------- spatial folder motion (FLIP on on-screen nodes only) ---------- */
+const EASE_OUT = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+let pendingOpen = null;               // {path, rect, src} of the folder card just clicked
+
+$("#fold .cards").addEventListener("click", e => {
+  const a = e.target.closest(".fcard");
+  if (!a) return;
+  if (typeof folderClick === "function" && folderClick(e, a)) return;   // selecting folders (organize.js)
+  const cv = a.querySelector(".cv");
+  pendingOpen = { path: a.dataset.path, rect: cv.getBoundingClientRect(), src: cv.querySelector("img")?.getAttribute("src") };
+});
+
+function visibleNodes(max = 90) {
+  const vr = scroller.getBoundingClientRect(), out = [];
+  for (const n of document.querySelectorAll("#fold .fcard, #space .tile")) {
+    const box = (n.classList.contains("fcard") ? n.querySelector(".cv") : n).getBoundingClientRect();
+    if (box.bottom > vr.top && box.top < vr.bottom && box.right > vr.left && box.left < vr.right) {
+      out.push([n, box]);
+      if (out.length >= max) break;
+    }
+  }
+  return out;
+}
+
+const centre = b => [b.left + b.width / 2, b.top + b.height / 2];
+function fallbackRect() {
+  const vr = scroller.getBoundingClientRect();
+  return new DOMRect(vr.left + vr.width / 2 - 50, vr.top + vr.height / 2 - 50, 100, 100);
+}
+
+let layer = null;                     // fixed overlay for ghosts; below the top bar
+function flipLayer() {
+  if (!layer) { layer = el("div", "flip-layer"); document.body.append(layer); }
+  return layer;
+}
+
+function ghostAt(rect, src) {
+  const g = el("div", "flip-ghost");
+  Object.assign(g.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+  if (src) { const img = el("img"); img.alt = ""; img.src = src; g.append(img); }
+  flipLayer().append(g);
+  return g;
+}
+
+function fanOut(rect, ghost) {
+  rect = rect || fallbackRect();
+  const [cx, cy] = centre(rect), nodes = visibleNodes();
+  const far = Math.max(1, ...nodes.map(([, b]) => Math.hypot(centre(b)[0] - cx, centre(b)[1] - cy)));
+  for (const [n, b] of nodes) {
+    const [x, y] = centre(b), s = Math.min(1, rect.width / b.width) * 0.5;
+    n.animate(
+      [{ transform: `translate(${cx - x}px, ${cy - y}px) scale(${s})`, opacity: 0 }, { transform: "none", opacity: 1 }],
+      { duration: 270, delay: Math.hypot(x - cx, y - cy) / far * 50, easing: EASE_OUT, fill: "backwards" });
+  }
+  $("#fold .crumbs").animate([{ opacity: 0, transform: "translateY(-4px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: EASE_OUT });
+  if (ghost) {
+    ghost.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(1.18)" }], { duration: 220, easing: EASE_OUT })
+      .finished.finally(() => ghost.remove());
+  }
+}
+
+function liftVisible() {
+  // Copy what's on screen into the overlay so it can fly into the parent's card after the swap.
+  return visibleNodes(80).map(([n, b]) => {
+    const src = (n.classList.contains("fcard") ? n.querySelector(".cv img") : n.querySelector("img"))?.getAttribute("src");
+    return [ghostAt(b, n.classList.contains("pending") || n.classList.contains("err") ? null : src), b];
+  });
+}
+
+function converge(lifted, targetPath) {
+  const vr = scroller.getBoundingClientRect();
+  const card = [...document.querySelectorAll("#fold .fcard")].find(a => a.dataset.path === targetPath);
+  let rect = card?.querySelector(".cv").getBoundingClientRect();
+  if (rect && (rect.top < vr.top || rect.bottom > vr.bottom)) {     // bring the card on screen first
+    scroller.scrollTop += rect.top - vr.top - (vr.height - rect.height) / 2;
+    render();
+    rect = card.querySelector(".cv").getBoundingClientRect();
+  }
+  rect = rect || fallbackRect();
+  const [cx, cy] = centre(rect);
+  const far = Math.max(1, ...lifted.map(([, b]) => Math.hypot(centre(b)[0] - cx, centre(b)[1] - cy)));
+  const done = lifted.map(([g, b]) => {
+    const [x, y] = centre(b), s = Math.min(1, rect.width / b.width) * 0.35;
+    const d = Math.hypot(x - cx, y - cy) / far;
+    return g.animate(
+      [{ transform: "none", opacity: 1 }, { transform: `translate(${cx - x}px, ${cy - y}px) scale(${s})`, opacity: 0 }],
+      { duration: 280, delay: (1 - d) * 40, easing: "cubic-bezier(0.4, 0, 0.6, 1)", fill: "forwards" }).finished;
+  });
+  scroller.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: EASE_OUT });
+  card?.querySelector(".cv").animate([{ transform: "scale(0.94)" }, { transform: "scale(1.02)", offset: 0.6 }, { transform: "none" }],
+                                     { duration: 260, delay: 160, easing: EASE_OUT });
+  const cleanup = () => lifted.forEach(([g]) => g.remove());
+  Promise.allSettled(done).then(cleanup);
+  setTimeout(cleanup, 800);            // belt and braces if an animation is interrupted
+}
+let loadDone = Promise.resolve();        // the load() a hash change started, for goHash
+window.addEventListener("hashchange", () => { loadDone = load(); });
+/* Go to `hash` and resolve once that view is on screen (location.hash alone only queues a hashchange). */
+function goHash(hash) {
+  if (hash === location.hash) return (loadDone = load());
+  return new Promise(res => {
+    addEventListener("hashchange", () => res(loadDone.catch(() => {})), { once: true });   // runs after the listener above
+    location.hash = hash;
+  });
+}
+
+/* On the phone, the Library hub (#library) is the level above Favourites, Memories, Albums, People, Review and Trash. */
+const HUB_KIDS = new Set(["favourites", "memories", "albums", "people", "organised", "trash", "hidden"]);
+function goUp() {
+  if (goUpView()) return true;
+  if (!document.body.classList.contains("mobile") || !HUB_KIDS.has(S.view)) return false;
+  location.hash = "#library";
+  return true;
+}
+function goUpView() {
+  if (S.view === "organised") return orgUp();
+  if (S.view === "memories") { if (!route().eventId) return false; location.hash = "#memories"; return true; }
+  if (S.view === "albums") { if (!route().albumId) return false; location.hash = "#albums"; return true; }
+  if (S.view === "people") { if (!route().personId) return false; location.hash = "#people"; return true; }
+  if (S.view === "search") { searchBox.value = ""; location.hash = searchFrom || "#"; return true; }
+  if (S.view !== "folders" || !curFolder || curFolder === ROOT_DIR) return false;
+  location.hash = folderHref(curFolder.slice(0, curFolder.lastIndexOf("/")));
+  return true;
+}
+
+const RANGE = new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric" });
+function span(f) {
+  if (!f.t0) return "";
+  const a = RANGE.format(new Date(f.t0 * 1000)), b = RANGE.format(new Date(f.t1 * 1000));
+  return a === b ? a : `${a} – ${b}`;
+}
+
+const FOLDERS_GOING = new Set();       // folders on their way to the Trash: drawn as gone already
+function drawFolder(path, direct) {
+  // Breadcrumb
+  const crumbs = $("#fold .crumbs");
+  crumbs.replaceChildren();
+  const parts = path.split("/");
+  parts.forEach((name, k) => {
+    const p = parts.slice(0, k + 1).join("/");
+    if (k) crumbs.append(el("i", null, "›"));
+    const label = k === 0 ? "Folders" : name;
+    if (k === parts.length - 1) crumbs.append(el("span", null, label));
+    else { const a = el("a", null, label); a.href = folderHref(p); a.dataset.path = p; crumbs.append(a); }
+  });
+  const fin = el("button", "mx-btn small crumb-act", `Show in ${PLATFORM.file_manager}`);
+  fin.dataset.act = "reveal";                     // the phone hides every [data-act=reveal] (mobile.css)
+  fin.title = `Open this folder in ${PLATFORM.file_manager}`;
+  fin.onclick = () => revealFolder(path);
+  crumbs.append(fin);
+  if (typeof deleteFolder === "function" && folderDeletable(path)) {
+    const del = el("button", "mx-btn small crumb-act crumb-del", "Delete folder");
+    del.title = "Move this folder's photos to the Trash and remove the folder (Undo brings it all back)";
+    del.onclick = () => deleteFolder(path);
+    crumbs.append(del);
+    // The phone: one Options button instead of pills beside the title (mobile.css shows it, hides .crumb-del).
+    const opt = el("button", "mx-icon crumb-opt");
+    opt.type = "button";
+    opt.innerHTML = icon("more");
+    opt.setAttribute("aria-label", "Folder options");
+    opt.setAttribute("aria-haspopup", "menu");
+    opt.title = "Folder options";
+    opt.onclick = () => openMenu(opt, [{ label: "Delete folder", icon: "trash", danger: true, run: () => deleteFolder(path) }]);
+    crumbs.append(opt);
+  }
+  // Immediate subfolders
+  const depth = parts.length;
+  const going = p => [...FOLDERS_GOING].some(g => p === g || p.startsWith(g + "/"));   // being deleted (organize.js)
+  const subs = Object.keys(FOLDERS).filter(p => p.startsWith(path + "/") && p.split("/").length === depth + 1 && !going(p))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+  const cards = $("#fold .cards");
+  cards.replaceChildren(...subs.map(p => {
+    const f = FOLDERS[p], a = el("a", "fcard"), cv = el("div", "cv");
+    a.href = folderHref(p);
+    a.dataset.path = p;
+    const cover = pickCover(p, f.covers, f.cover);
+    if (cover) { const img = el("img"); img.loading = "lazy"; img.decoding = "async"; img.alt = ""; img.src = `/thumb/${cover}.webp`; cv.append(img); }
+    const nsub = Object.keys(FOLDERS).filter(q => q.startsWith(p + "/") && q.split("/").length === depth + 2 && !going(q)).length;
+    if (nsub) cv.append(el("span", "sub", `${nsub} folder${nsub > 1 ? "s" : ""}`));
+    if (typeof folderMovable === "function" && route().view === "folders" && folderMovable(p)) {
+      const chk = el("button", "chk");
+      chk.type = "button";
+      chk.setAttribute("aria-label", `Select ${p.split("/").pop()}`);
+      cv.append(chk);
+      a.draggable = !document.body.classList.contains("mobile");   // the phone selects by long-press instead
+      a.classList.toggle("sel", FSEL.has(p));
+    }
+    a.append(cv, el("b", null, p.split("/").pop()), el("small", null, [`${fmtN(f.n)} item${f.n === 1 ? "" : "s"}`, span(f)].filter(Boolean).join(" · ")));
+    return a;
+  }));
+  cards.querySelector(".here")?.remove();
+  fold.querySelector(".here")?.remove();
+  for (const x of fold.querySelectorAll(".orgbar, .pinfo")) x.hidden = true;
+  if (subs.length && direct) fold.append(el("p", "here", `In this folder · ${fmtN(direct)}`));
+}
+const fold = $("#fold");
+
+const EMPTY_MSG = $("#empty").textContent;
+const DELETED = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
+
+function buildSections() {
+  if (S.view === "trash") return buildTrashSections();
+  if (S.view === "organised") return buildOrgSections();
+  if (S.view === "memories") return buildMemorySections();
+  if (S.view === "search") {
+    // Ranked by how well each photo fits, not by date: one section, best first.
+    const q = route().q || "";
+    S.secs = S.n ? [{ key: "search", start: 0, end: S.n, year: null, label: `Best matches for “${q}”`,
+                      info: S.rawD?.model ? `CLIP: ${S.rawD.model}` : "" }] : [];
+    return;
+  }
+  const { t } = S.D, secs = [];
+  let cur = null;
+  for (let i = 0; i < S.n; i++) {
+    const d = t[i] == null ? null : new Date(t[i] * 1000);
+    const key = d ? d.getFullYear() * 12 + d.getMonth() : "undated";
+    if (!cur || cur.key !== key) {
+      cur = { key, start: i, end: i + 1, year: d ? d.getFullYear() : null, label: d ? MONTH.format(d) : "Undated" };
+      secs.push(cur);
+    } else cur.end = i + 1;
+  }
+  S.secs = secs;
+}
+
+function buildTrashSections() {
+  // One section per delete, newest first: "Deleted Mon 1 Dec, 15:40" · count · size · where from.
+  const { b, batches } = S.D, secs = [];
+  for (let i = 0; i < S.n; i++) {
+    const last = secs[secs.length - 1];
+    if (last && last.key === b[i]) { last.end = i + 1; continue; }
+    const B = batches[b[i]], at = new Date(B.at * 1000);
+    secs.push({ key: b[i], start: i, end: i + 1, year: at.getFullYear(), batch: B.batch,
+                label: `Deleted ${DELETED.format(at)}`,
+                info: [`${fmtN(B.files)} item${B.files > 1 ? "s" : ""}`, fmtBytes(B.bytes), `from ${B.from.join(", ")}`].join(" · ") });
+  }
+  S.secs = secs;
+}
+
+/* ---------- layout ---------- */
+function rowAt(y) {                 // first row whose bottom is below y
+  const R = S.rows;
+  let lo = 0, hi = R.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (R[mid].y + R[mid].h <= y) lo = mid + 1; else hi = mid;
+  }
+  return lo;
+}
+
+const gridTop = () => scroller.scrollTop - space.offsetTop;   // scroll position inside the grid
+
+function anchor() {
+  if (!S.rows.length) return null;
+  const top = gridTop();
+  if (top < 0) return null;
+  for (let r = rowAt(top); r < S.rows.length; r++)
+    if (S.rows[r].k === 1) return { i: S.rows[r].a, off: S.rows[r].y - top };
+  return null;
+}
+
+function relayout(fresh) {
+  const a = fresh ? null : anchor();
+  const W = space.clientWidth, target = ZOOM[S.zoom];
+  const cols = S.fixedCols || Math.max(2, Math.round((W + GAP) / (target + GAP)));   // fixedCols: mobile.js
+  const cell = Math.floor((W - GAP * (cols - 1)) / cols);
+  const rows = [], rowOf = new Int32Array(S.n);
+  let y = 0;
+  for (const s of S.secs) {
+    s.row = rows.length;
+    rows.push({ k: 0, y, h: HEAD, s });
+    y += HEAD;
+    for (let i = s.start; i < s.end; i += cols) {
+      const b = Math.min(i + cols, s.end);
+      for (let j = i; j < b; j++) rowOf[j] = rows.length;
+      rows.push({ k: 1, y, h: cell, a: i, b });
+      y += cell + GAP;
+    }
+    y += SEC_PAD;
+  }
+  Object.assign(S, { rows, rowOf, cols, cell, height: y + 40 });
+  space.style.height = `${S.height}px`;
+  for (const [, e] of active) { e.remove(); pool[e._k].push(e); }
+  active.clear();
+  // Keep the top photo where it was. Its row may be gone (e.g. Trash just emptied, or the anchor was deleted):
+  // then stay put, clamped to the new, maybe shorter grid.
+  const maxTop = Math.max(0, space.offsetTop + S.height - scroller.clientHeight);
+  if (a && a.i < S.n && rows[rowOf[a.i]]) scroller.scrollTop = Math.min(maxTop, Math.max(0, space.offsetTop + rows[rowOf[a.i]].y - a.off));
+  else if (scroller.scrollTop > maxTop) scroller.scrollTop = maxTop;
+  render();
+  drawMarks();
+}
+
+/* ---------- windowed render ---------- */
+const active = new Map();           // row index -> element
+const pool = { 0: [], 1: [] };      // recycled elements by kind
+
+function render() {
+  if (!S.rows.length) { for (const [, e] of active) e.remove(); active.clear(); return; }
+  const top = gridTop(), vh = scroller.clientHeight;
+  const need = [];
+  for (let r = rowAt(top - vh); r < S.rows.length && S.rows[r].y < top + 2 * vh; r++) need.push(r);
+  const keep = new Set(need);
+  for (const [r, e] of active) if (!keep.has(r)) { active.delete(r); e.remove(); pool[e._k].push(e); }
+  const frag = document.createDocumentFragment();
+  for (const r of need) if (!active.has(r)) {
+    const row = S.rows[r], e = fill(row, pool[row.k].pop());
+    active.set(r, e);
+    frag.appendChild(e);
+  }
+  space.appendChild(frag);
+  movePos();
+}
+
+function fill(row, e) {
+  if (row.k === 0) {
+    e = e || Object.assign(el("div", "head"), { _k: 0 });
+    const chk = el("button", "hchk");
+    chk.setAttribute("aria-label", `Select ${row.s.label}`);
+    e._s = row.s;
+    if (row.s.batch) {
+      const btn = el("button", "mx-btn small hrestore", "Restore");
+      btn.title = "Put these back where they were";
+      const del = el("button", "mx-btn small hpurge", "Delete…");
+      del.title = "Delete this batch for good";
+      e.replaceChildren(chk, el("span", null, row.s.label), el("small", "hinfo", row.s.info), btn, del);
+    } else {
+      // Organised sections link to their proposal and carry a one-line summary.
+      const label = row.s.href ? Object.assign(el("a", "hlink", row.s.label), { href: row.s.href }) : el("span", null, row.s.label);
+      e.replaceChildren(chk, label, el("small", null, fmtN(row.s.end - row.s.start)));
+      if (row.s.info) e.append(el("small", "hinfo", row.s.info));
+    }
+    let all = true;
+    for (let j = row.s.start; j < row.s.end && all; j++) all = SEL.has(S.D.id[j]);
+    e.classList.toggle("sel", all && SEL.size > 0);
+  } else {
+    e = e || Object.assign(el("div", "row"), { _k: 1 });
+    const want = row.b - row.a;
+    while (e.children.length < want) e.appendChild(newTile());
+    while (e.children.length > want) e.lastChild.remove();
+    for (let j = 0; j < want; j++) setTile(e.children[j], row.a + j);
+  }
+  e.style.transform = `translateY(${row.y}px)`;
+  e.style.height = `${row.h}px`;
+  return e;
+}
+
+function newTile() {
+  const t = el("div", "tile"), img = el("img"), chk = el("button", "chk");
+  img.decoding = "async"; img.draggable = false; img.alt = "";
+  img.onerror = () => t.classList.add("err");
+  chk.setAttribute("aria-label", "Select");
+  t.draggable = true;                  // drag onto a folder card / breadcrumb to move
+  t.append(img, el("span", "dur"), el("span", "live", "Live"), el("span", "fav-mark"), chk);
+  t.querySelector(".fav-mark").innerHTML = icon("heart", "fillable");
+  return t;
+}
+
+function setTile(t, i) {
+  const { h, ok, v, d, l, f } = S.D, img = t.firstChild;
+  t.style.width = t.style.height = `${S.cell}px`;
+  t.dataset.i = i;
+  t.classList.toggle("err", ok[i] === 2);
+  t.classList.toggle("pending", ok[i] === 0);
+  t.classList.toggle("vid", !!v[i]);
+  t.classList.toggle("live", !!(l?.[i] && !v[i]));
+  t.classList.toggle("fav", !!f?.[i]);
+  t.classList.toggle("best", !!S.D.b?.[i]);
+  t.children[1].textContent = v[i] ? dur(d[i]) : S.D.b?.[i] ? "Sharpest" : "";
+  t.classList.toggle("sel", SEL.has(S.D.id[i]));
+  const going = LEAVING.get(S.D.id[i]);                 // never a stale hidden tile from the pool
+  t.classList.toggle("tfx-gone", going === "tfx-gone");
+  t.classList.toggle("mfx-gone", going === "mfx-gone");
+  const src = ok[i] === 1 ? thumbURL(i) : "";
+  if (img.getAttribute("src") !== src) src ? (img.src = src) : img.removeAttribute("src");
+}
+
+let raf = 0;
+scroller.addEventListener("scroll", () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; render(); }); }, { passive: true });
+new ResizeObserver(() => S.D && relayout()).observe(scroller);
+space.addEventListener("click", e => {
+  const h = e.target.closest(".hchk");
+  if (h) return selectSection(h.parentElement._s);
+  const rb = e.target.closest(".hrestore");
+  if (rb) return restoreBatch(rb.parentElement._s.batch);
+  const pb = e.target.closest(".hpurge");
+  if (pb) return emptyTrash([pb.parentElement._s.batch]);
+  const t = e.target.closest(".tile");
+  if (!t) return;
+  const i = +t.dataset.i;
+  // Once anything is selected, clicks select (like Google Photos); shift = range, ⌘/ctrl = toggle.
+  if (e.target.closest(".chk") || SEL.size || e.shiftKey || e.metaKey || e.ctrlKey) return toggleSelect(i, e.shiftKey);
+  openLB(i);
+});
+
+function setZoom(z) {
+  z = Math.min(ZOOM.length - 1, Math.max(0, z));
+  if (z === S.zoom) return;
+  S.zoom = z; localStorage.zoom = z; relayout();
+}
+$("#zin").onclick = () => setZoom(S.zoom + 1);
+// Quit: the same as Ctrl-C in the terminal. The server stops in steps (background work, phone, backup, snapshot);
+// #stopped shows each one live from GET /api/shutdown/status and says "safe to close" only once the server reports
+// ready_to_close, i.e. every step is finished and the process is about to exit. If the connection drops before
+// that, the page says so instead of claiming a clean stop.
+const QUIT = { on: false, t0: 0, step: "", stepAt: 0 };
+const qsPart = s => $("#stopped").querySelector(s);          // the phone's #stopped is an empty stub: may be null
+const quitSleep = ms => new Promise(r => setTimeout(r, ms));
+
+function quitList(sel, items) {
+  const ul = qsPart(sel);
+  if (!ul) return;
+  ul.replaceChildren(...items.map(t => el("li", null, t)));
+  ul.hidden = !items.length;
+}
+
+function quitRender(st) {
+  const now = Date.now();
+  const step = st?.step || "Stopping Photos…";
+  if (step !== QUIT.step) { QUIT.step = step; QUIT.stepAt = now; }
+  const slow = now - QUIT.stepAt > 3000 ? ` — still working (${Math.round((now - QUIT.stepAt) / 1000)} s)` : "";
+  const line = qsPart(".qs-step");
+  if (line) line.textContent = step + (st?.detail ? ` (${st.detail})` : "") + slow;
+  quitList(".qs-done", st?.done || []);
+  quitList(".qs-warn", st?.warnings || []);
+  const force = qsPart(".qs-force");
+  if (force && now - QUIT.t0 > 3000 && !st?.forced) force.hidden = false;
+  if (force && st?.forced) { force.disabled = true; force.textContent = "Forcing stop…"; }
+}
+
+function quitEnd(kind, st) {
+  const box = $("#stopped");
+  box.classList.add(kind === "done" ? "is-done" : "is-lost");
+  const title = qsPart(".qs-title"), line = qsPart(".qs-step"), note = qsPart(".qs-note"), force = qsPart(".qs-force");
+  if (force) force.hidden = true;
+  if (note) note.hidden = false;
+  if (kind === "done") {
+    if (title) title.textContent = "Photos has stopped — safe to close this browser tab.";
+    if (line) line.textContent = st?.warnings?.length ? "Stopped, with the warnings below." : "Everything was saved.";
+    document.title = "Photos (stopped)";
+  } else {
+    // Refused at once: the listener is gone, so the server exited (or crashed) before confirming every step.
+    // Timed out: it is still there but not answering.
+    if (title) title.textContent = kind === "timeout" ? "Photos isn't responding" : "Connection closed";
+    if (line) line.textContent = (kind === "timeout"
+      ? "Photos stopped answering before it confirmed every step finished."
+      : "Photos exited before confirming every step finished.")
+      + " Check the terminal if anything is still running." + (st?.step ? ` Last step: ${st.step}` : "");
+    document.title = kind === "timeout" ? "Photos (not responding)" : "Photos (connection closed)";
+  }
+  quitList(".qs-warn", st?.warnings || []);
+}
+
+async function quitStatus() {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 2000);
+  try {
+    const r = await fetch("/api/shutdown/status", { cache: "no-store", signal: ctl.signal });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return { st: await r.json() };
+  } catch (e) {
+    return { fail: ctl.signal.aborted ? "timeout" : "closed" };
+  } finally { clearTimeout(t); }
+}
+
+// Show the shutdown screen and follow the server until it is done (st: the answer to POST /api/shutdown, if any).
+async function quitWatch(st) {
+  if (QUIT.on) return;
+  QUIT.on = true;
+  QUIT.t0 = Date.now();
+  deskPresence.close();                                       // this tab no longer counts as "Photos is open"
+  clearTimeout(statusTimer);
+  $("#power").disabled = true;
+  document.body.classList.add("is-stopped");
+  $("#stopped").hidden = false;
+  document.title = "Photos (stopping…)";
+  let misses = 0, fail = null;
+  for (;;) {
+    quitRender(st);
+    if (st?.ready_to_close) return quitEnd("done", st);
+    await quitSleep(250);
+    const got = await quitStatus();
+    if (got.st) { st = got.st; misses = 0; continue; }
+    fail = got.fail;
+    if (++misses >= 3) return quitEnd(fail, st);
+  }
+}
+
+$("#power").onclick = async () => {
+  $("#power").disabled = true;
+  let st = null;
+  try {
+    const r = await fetch("/api/shutdown", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    if (r.status === 403) { $("#power").disabled = false; return toast("Quit works only on the computer running Photos"); }
+    if (r.ok) st = await r.json();
+  } catch { /* already gone: quitWatch finds out */ }
+  quitWatch(st);
+};
+
+const qsForce = qsPart(".qs-force");
+if (qsForce) qsForce.onclick = async () => {
+  qsForce.disabled = true;
+  qsForce.textContent = "Forcing stop…";
+  try {
+    await fetch("/api/shutdown", { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"force":true}' });
+  } catch { /* the poll reports what happened */ }
+};
+
+// Closing every Photos tab quits Photos too (server.Presence). Each desktop tab holds an EventSource on /api/client:
+// a closed tab, a quit or crashed browser all close it, so the server notices even when pagehide never fires.
+// A reload is fine: the server waits a few seconds for a tab to come back. The stream also tells this tab when a
+// shutdown starts elsewhere (Ctrl-C, another tab's Quit), so it shows the shutdown screen too. Not on the phone.
+const deskPresence = (() => {
+  if (!document.body.classList.contains("desk") || !window.EventSource) return { close() {} };
+  const tab = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36))
+    .replace(/[^A-Za-z0-9_-]/g, "");
+  let es = null, closed = false;
+  const open = () => {
+    es = new EventSource(`/api/client?tab=${tab}`);
+    es.addEventListener("stopping", () => quitWatch(null));
+    // The library drive was pulled out (or isn't there): the server restarts into its Storage not found page,
+    // which brings this view back (the hash) once the drive is plugged in again.
+    es.addEventListener("storage", () => {
+      if (closed) return;
+      closed = true;
+      es.close();
+      sessionStorage.photolibReturn = location.hash;
+      location.replace("/");
+    });
+  };
+  const bye = () => {
+    const body = JSON.stringify({ tab });
+    try {
+      fetch("/api/client/bye", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body })
+        .catch(() => {});
+    } catch {
+      navigator.sendBeacon?.("/api/client/bye", new Blob([body], { type: "application/json" }));
+    }
+  };
+  addEventListener("pagehide", () => { if (!closed) bye(); });
+  addEventListener("pageshow", e => { if (e.persisted && !closed) { es?.close(); open(); } });   // back from bfcache
+  open();
+  return { close() { closed = true; es?.close(); } };
+})();
+$("#zout").onclick = () => setZoom(S.zoom - 1);
+/* Themes: a menu under the theme button (tokens.css holds the colours). */
+const THEMES = [
+  // key, name, line, canvas, accent (the swatch)
+  ["dark", "Midnight", "Neutral charcoal", "#121215", "#2c66d6"], ["oled", "Obsidian", "True black for OLED", "#000", "#f4f4f6"],
+  ["light", "Daylight", "Gallery white", "#fff", "#1a5fd0"], ["warm", "Warm Paper", "Soft archival stone", "#efe9de", "#4a5d24"],
+  ["slate", "Nordic Slate", "Cool blue-grey", "#141a22", "#8ccbe0"],
+];
+function applyTheme(t) {
+  if (!THEMES.some(([k]) => k === t)) t = "dark";
+  document.documentElement.dataset.theme = localStorage.theme = t;
+  const m = document.querySelector('meta[name="theme-color"]');
+  if (m) m.content = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
+}
+function themeMenu(btn) {
+  const old = $(".th-pop");
+  if (old) { old.remove(); btn.setAttribute("aria-expanded", "false"); return; }
+  const pop = el("div", "th-pop");
+  pop.setAttribute("role", "menu");
+  pop.setAttribute("aria-label", "Theme");
+  pop.append(el("h3", null, "Theme"));
+  const cur = document.documentElement.dataset.theme || "dark";
+  for (const [k, name, sub, bg, fg] of THEMES) {
+    const b = el("button");
+    b.type = "button";
+    b.setAttribute("role", "menuitemradio");
+    b.setAttribute("aria-checked", String(k === cur));
+    b.dataset.theme = k;
+    b.innerHTML = `<i class="th-sw" style="background:${bg};--sw2:${fg}"></i><span></span>${icon("check")}`;
+    b.querySelector("span").append(name, el("small", null, sub));
+    pop.append(b);
+  }
+  document.body.append(pop);
+  // Open into the window: a button on the left (the sidebar) grows rightward; one near the bottom grows upward.
+  const r = btn.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight, onLeft = r.left < innerWidth / 2;
+  pop.style.left = `${Math.round(Math.max(8, Math.min(innerWidth - w - 8, onLeft ? r.left : r.right - w)))}px`;
+  const below = r.bottom + 8 + h <= innerHeight - 8, above = r.top - 8 >= h;
+  if (!below && above) {
+    pop.style.top = "auto";
+    pop.style.bottom = `${Math.round(innerHeight - r.top + 8)}px`;
+    pop.style.transformOrigin = onLeft ? "bottom left" : "bottom right";
+  } else {
+    pop.style.top = `${Math.round(r.bottom + 8)}px`;
+    pop.style.maxHeight = `${Math.max(120, innerHeight - r.bottom - 16)}px`;
+    pop.style.overflowY = "auto";
+    pop.style.transformOrigin = onLeft ? "top left" : "top right";
+  }
+  btn.setAttribute("aria-expanded", "true");
+  pop.querySelector('[aria-checked="true"]')?.focus({ preventScroll: true });
+  const close = () => { pop.remove(); btn.setAttribute("aria-expanded", "false"); removeEventListener("pointerdown", away, true); removeEventListener("keydown", key, true); };
+  const away = e => { if (!pop.contains(e.target) && !btn.contains(e.target)) close(); };
+  const key = e => {
+    if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); close(); btn.focus(); }
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const bs = [...pop.querySelectorAll("button")], k = bs.indexOf(document.activeElement);
+      bs[(k + (e.key === "ArrowDown" ? 1 : bs.length - 1)) % bs.length].focus();
+      e.preventDefault(); e.stopPropagation();
+    }
+  };
+  pop.addEventListener("click", e => {
+    const b = e.target.closest("[data-theme]");
+    if (!b) return;
+    applyTheme(b.dataset.theme);
+    for (const x of pop.querySelectorAll("[data-theme]")) x.setAttribute("aria-checked", String(x === b));
+    setTimeout(close, 140);
+  });
+  addEventListener("pointerdown", away, true);
+  addEventListener("keydown", key, true);
+}
+applyTheme(localStorage.theme || "dark");
+
+/* ---------- Options menu (•••): a popover by its button on the desktop, a bottom sheet on the phone ----------
+   items: {label, icon?, img?, sub?, danger?, on?, run} | {sep: true} | {node} (own content, e.g. the star row) | null.
+   opt: {title, grid, filter: placeholder, onEnter(text)}: a filter box (Enter picks the first match, else onEnter).
+   One menu at a time; Esc, a tap outside or a pick closes it. Returns the close function. */
+let menuClose = null;
+function openMenu(btn, items, opt = {}) {
+  if (menuClose) { const was = menuClose.btn; menuClose(); if (was === btn) return null; }
+  const sheet = document.body.classList.contains("mobile");
+  const pop = el("div", `mx-menu${sheet ? " sheet" : ""}${btn?.closest?.(".lightbox") ? " in-lb" : ""}`);
+  pop.setAttribute("role", "menu");
+  if (opt.title) { pop.append(el("h3", null, opt.title)); pop.setAttribute("aria-label", opt.title); }
+  let q = null;
+  if (opt.filter) {
+    q = el("input", "mx-menu-q");
+    Object.assign(q, { type: "text", placeholder: opt.filter, autocomplete: "off", spellcheck: false, enterKeyHint: "done" });
+    q.setAttribute("aria-label", opt.filter);
+    pop.append(q);
+  }
+  const list = el("div", `mx-menu-list${opt.grid ? " grid" : ""}`), rows = [];   // grid: icon tiles (the viewer's Options)
+  for (const it of items) {
+    if (!it) continue;
+    if (it.sep) { list.append(el("hr")); continue; }
+    if (it.node) { list.append(it.node); continue; }
+    const b = el("button", it.danger ? "danger" : null);
+    b.type = "button";
+    b.setAttribute("role", "menuitem");
+    if (it.img) { const im = el("img", "mx-menu-img"); im.alt = ""; im.src = it.img; b.append(im); }
+    else b.insertAdjacentHTML("beforeend", it.icon ? icon(it.icon, it.fill ? "fillable" : "") : '<i class="ic"></i>');
+    const t = el("span", null, it.label);
+    if (it.sub) t.append(el("small", null, it.sub));
+    b.append(t);
+    if (it.on) b.classList.add("on");
+    b._text = `${it.label} ${it.sub || ""}`.toLowerCase();
+    b._keep = !!it.keep;                                  // stays while filtering (e.g. "Hide this face")
+    b.onclick = () => { close(); it.run(); };
+    rows.push(b);
+    list.append(b);
+  }
+  pop.append(list);
+  const scrim = sheet ? el("div", "mx-menu-scrim") : null;
+  if (scrim) { scrim.onclick = () => close(); document.body.append(scrim); }
+  document.body.append(pop);
+  if (!sheet && btn) {
+    // Open into the window, like the theme menu: below the button if it fits, else above it.
+    const r = btn.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+    pop.style.left = `${Math.round(Math.max(8, Math.min(innerWidth - w - 8, r.right - w)))}px`;
+    if (r.bottom + 8 + h <= innerHeight - 8 || r.top - 8 < h) {
+      pop.style.top = `${Math.round(r.bottom + 8)}px`;
+      pop.style.maxHeight = `${Math.max(160, innerHeight - r.bottom - 16)}px`;
+    } else {
+      pop.style.bottom = `${Math.round(innerHeight - r.top + 8)}px`;
+      pop.style.maxHeight = `${Math.max(160, r.top - 16)}px`;
+    }
+  }
+  requestAnimationFrame(() => pop.classList.add("on"));
+  btn?.setAttribute("aria-expanded", "true");
+  if (q) {
+    q.addEventListener("input", () => {
+      const w = q.value.trim().toLowerCase();
+      for (const b of rows) b.hidden = !!w && !b._keep && !b._text.includes(w);
+    });
+    q.addEventListener("keydown", e => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      const b = q.value.trim() && rows.find(x => !x.hidden && !x._keep);
+      if (b) b.click();
+      else if (q.value.trim() && opt.onEnter) { const v = q.value.trim(); close(); opt.onEnter(v); }
+    });
+  }
+  const away = e => { if (!pop.contains(e.target) && !btn?.contains(e.target) && e.target !== scrim) close(); };
+  const key = e => {
+    if (!pop.contains(e.target) && e.key !== "Escape") return;
+    e.stopImmediatePropagation();                         // typing a name never fires the viewer's shortcuts
+    if (e.key === "Escape") { e.preventDefault(); close(); btn?.focus?.({ preventScroll: true }); }
+    else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && e.target !== q) {
+      const bs = rows.filter(b => !b.hidden), k = bs.indexOf(document.activeElement);
+      bs[(k + (e.key === "ArrowDown" ? 1 : bs.length - 1)) % bs.length]?.focus();
+      e.preventDefault();
+    }
+  };
+  function close() {
+    pop.remove(); scrim?.remove();
+    btn?.setAttribute("aria-expanded", "false");
+    removeEventListener("pointerdown", away, true);
+    removeEventListener("keydown", key, true);
+    if (menuClose === close) menuClose = null;
+  }
+  close.btn = btn;
+  menuClose = close;
+  addEventListener("pointerdown", away, true);
+  addEventListener("keydown", key, true);
+  (q && !sheet ? q : rows[0])?.focus({ preventScroll: true });
+  return close;
+}
+$("#theme").setAttribute("aria-haspopup", "menu");
+$("#theme").setAttribute("aria-expanded", "false");
+$("#theme").onclick = e => themeMenu(e.currentTarget);
+
+/* Desktop sidebar (index.html only; the phone shell has no sidebar, so there is no button to wire).
+   Open on wide windows by default; once the user has picked, that choice is kept in localStorage.sidebar. */
+const sbToggle = document.getElementById("sbtoggle");
+function sidebarSet(open) {
+  document.body.classList.toggle("side-open", open);
+  if (!sbToggle) return;
+  sbToggle.setAttribute("aria-expanded", String(open));
+  sbToggle.setAttribute("aria-label", open ? "Collapse sidebar" : "Expand sidebar");
+  sbToggle.title = open ? "Collapse sidebar" : "Expand sidebar";
+}
+if (sbToggle) {
+  sidebarSet(localStorage.sidebar ? localStorage.sidebar === "open" : innerWidth >= 1200);
+  sbToggle.onclick = () => {
+    const open = !document.body.classList.contains("side-open");
+    localStorage.sidebar = open ? "open" : "closed";
+    sidebarSet(open);
+  };
+}
+$("#rescan").onclick = async () => {
+  const btn = $("#rescan");
+  btn.disabled = true;
+  try {
+    const r = await fetch("/api/rescan", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      btn.disabled = false;
+      return toast(d.error || "Cannot rescan right now");
+    }
+    pollStatus();
+  } catch {
+    btn.disabled = false;
+    toast("Rescan failed");
+  }
+};
+
+/* ---------- date scrubber ---------- */
+function drawMarks() {
+  const H = scrub.clientHeight, marks = $(".marks", scrub);
+  marks.replaceChildren();
+  scrub.hidden = (S.view === "folders" || S.view === "organised") && S.height < scroller.clientHeight * 3;   // not worth it for small folders
+  let lastY = -99, lastYear;
+  for (const s of S.secs) {
+    if (s.year === lastYear) continue;
+    lastYear = s.year;
+    const y = S.rows[s.row].y / S.height * H;
+    if (y - lastY < 16) continue;
+    const m = el("span", null, s.year ?? "—");
+    m.style.top = `${y}px`;
+    marks.appendChild(m);
+    lastY = y;
+  }
+  movePos();
+}
+
+function movePos() {
+  const max = scroller.scrollHeight - scroller.clientHeight;
+  const f = max > 0 ? Math.min(1, scroller.scrollTop / max) : 0;
+  $(".pos", scrub).style.transform = `translateY(${f * (scrub.clientHeight - 2)}px)`;
+}
+
+function scrubTo(e, jump) {
+  const r = scrub.getBoundingClientRect();
+  const f = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+  const y = f * Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+  const row = S.rows[rowAt(Math.max(0, y - space.offsetTop))];
+  const tip = $(".tip", scrub);
+  if (row) {
+    tip.hidden = false;
+    tip.style.top = `${e.clientY - r.top}px`;
+    tip.textContent = (row.k === 0 ? row.s : S.secs.find(s => row.a >= s.start && row.a < s.end)).label;
+  }
+  if (jump) scroller.scrollTop = y;
+}
+scrub.addEventListener("pointermove", e => scrubTo(e, e.buttons === 1));
+scrub.addEventListener("pointerdown", e => { scrub.setPointerCapture(e.pointerId); scrubTo(e, true); });
+scrub.addEventListener("pointerleave", () => { $(".tip", scrub).hidden = true; });
+
+/* ---------- lightbox (keys/flow adapted from claude-photo-sorter app.js, MIT) ---------- */
+const LB = { el: $(".lightbox"), i: -1, info: localStorage.info === "1", pairId: null, livePlaying: false,
+             zoom: false, panX: 0, panY: 0, slideTimer: 0 };
+const lbMedia = $(".media", LB.el), lbInfo = $(".info", LB.el);
+
+const tileImg = i => space.querySelector(`.tile[data-i="${i}"] img`);
+const HERO = "photo";
+const setHero = (node, on) => { if (node) node.style.viewTransitionName = on ? HERO : ""; };
+
+function decoded(i, ms = 300, url = prevURL(i)) {
+  // An image, decoded (or given up on after `ms` so a slow file never stalls the click).
+  const img = new Image();
+  img.alt = "";
+  img.src = url;
+  if (img.complete && img.naturalWidth) return Promise.resolve(img);      // already in memory cache
+  return Promise.race([img.decode().catch(() => {}), new Promise(r => setTimeout(r, ms))]).then(() => img);
+}
+
+async function openLB(i) {
+  const { v, ok } = S.D;
+  const from = tileImg(i);
+  // Open at once on the grid's already-decoded thumbnail; show() swaps in the 1600px preview when it is ready.
+  const img = !v[i] && ok[i] === 1 ? await decoded(i, 40, from?.currentSrc || thumbURL(i)) : null;
+  const open = () => {
+    setHero(from, false);
+    LB.el.hidden = false;
+    lbInfo.hidden = !LB.info;
+    show(i, img, true);
+    setHero(img, true);
+  };
+  setHero(from, !!img);                 // the thumbnail grows into the full photo
+  await transition("lb", open).finished;
+  setHero(img, false);                  // arrowing between photos shouldn't morph
+}
+
+function stopSlideshow() {
+  if (LB.slideTimer) { clearInterval(LB.slideTimer); LB.slideTimer = 0; }
+  $("[data-act=slide]", LB.el)?.classList.remove("on");
+}
+
+function toggleSlideshow() {
+  if (LB.slideTimer) return stopSlideshow();
+  if (S.n < 2) return;
+  $("[data-act=slide]", LB.el)?.classList.add("on");
+  LB.slideTimer = setInterval(() => {
+    if (LB.el.hidden) return stopSlideshow();
+    show((LB.i + 1) % S.n);
+  }, 4000);
+}
+
+function applyLBTransform() {
+  const img = lbMedia.querySelector("img");
+  if (!img) return;
+  if (!LB.zoom) {
+    img.style.transform = "";
+    return;
+  }
+  const vr = lbMedia.getBoundingClientRect();
+  const scale = Math.max(2, (img.naturalWidth || 1600) / Math.max(1, img.clientWidth || vr.width));
+  const maxX = Math.max(0, ((img.clientWidth || vr.width) * scale - vr.width) / 2 + 40);
+  const maxY = Math.max(0, ((img.clientHeight || vr.height) * scale - vr.height) / 2 + 40);
+  LB.panX = Math.max(-maxX, Math.min(maxX, LB.panX));
+  LB.panY = Math.max(-maxY, Math.min(maxY, LB.panY));
+  img.style.transform = `translate(${LB.panX}px, ${LB.panY}px) scale(${scale})`;
+}
+
+function setLBZoom(on) {
+  const img = lbMedia.querySelector("img");
+  if (!img || S.D.v[LB.i]) on = false;
+  LB.zoom = !!on;
+  LB.panX = 0; LB.panY = 0;
+  lbMedia.classList.toggle("zoomed", LB.zoom);
+  $("[data-act=zoom]", LB.el)?.classList.toggle("on", LB.zoom);
+  applyLBTransform();
+}
+
+function clearLBVideo() {
+  const prev = lbMedia.querySelector("video");
+  if (prev) { prev.pause(); prev.removeAttribute("src"); prev.load(); }
+}
+
+function makeLBVideo(mediaId, { poster = null, live = false, guard }) {
+  const vid = el("video");
+  vid.controls = vid.autoplay = vid.playsInline = true;
+  if (poster) vid.poster = poster;
+  let note = null;
+  const setNote = text => {
+    if (!guard()) return;
+    if (!note) { note = el("p", "lb-note"); lbMedia.append(note); }
+    note.textContent = text;
+  };
+  const clearNote = () => { note?.remove(); note = null; };
+  const fallback = () => {
+    if (!guard()) return;
+    if (!vid.dataset.fallback) {
+      vid.dataset.fallback = "1";
+      setNote(live ? "Converting Live Photo for browser playback…" : "Converting video for browser playback…");
+      vid.src = `/video/${mediaId}.mp4`;
+      vid.load();
+    } else {
+      setNote(live
+        ? "This Live Photo video can't play in the browser. Use “Original” to open it."
+        : "This video format can't play in the browser. Use “Original” to open it.");
+    }
+  };
+  vid.onerror = fallback;
+  vid.onloadeddata = () => { if (guard() && vid.videoWidth === 0) fallback(); };
+  vid.oncanplay = () => {
+    if (!guard() || vid.videoWidth === 0) return;
+    clearNote();
+    if (!vid.dataset.ready) {
+      vid.dataset.ready = "1";
+      if (vid.paused) vid.play().catch(() => {});
+    }
+  };
+  vid.src = `/original/${mediaId}`;
+  return vid;
+}
+
+function closeLB(quiet) {
+  menuClose?.();                        // an Options sheet or face menu belongs to the photo
+  stopSlideshow();
+  setLBZoom(false);
+  const i = LB.i;
+  const close = () => {
+    setHero(lbMedia.querySelector("img"), false);
+    LB.el.hidden = true;
+    clearLBVideo();
+    lbMedia.replaceChildren();          // stops any playing video
+    const r = quiet ? null : S.rows[S.rowOf[i]], top = gridTop(), vh = scroller.clientHeight;
+    if (r && (r.y < top || r.y + r.h > top + vh)) {
+      scroller.scrollTop = space.offsetTop + r.y - (vh - r.h) / 2;
+      render();                         // make sure the tile exists to shrink back into
+    }
+    LB.i = -1;
+    if (!quiet) setHero(tileImg(i), true);
+  };
+  if (quiet) return close();
+  setHero(lbMedia.querySelector("img"), true);   // the photo shrinks back into its tile
+  transition("lb", close).finished.then(() => setHero(tileImg(i), false));
+}
+
+// The photo gets the height the button bar leaves (the bar can wrap on a narrow window or with Info open).
+new ResizeObserver(([e]) => LB.el.style.setProperty("--lbbar", `${Math.ceil(e.target.getBoundingClientRect().height)}px`))
+  .observe($(".bar", LB.el));
+
+function paintRating(fav, rating) {
+  const fb = $("[data-act=fav]", LB.el);
+  if (fb) {
+    fb.classList.toggle("on", !!fav);
+    fb.setAttribute("aria-pressed", fav ? "true" : "false");
+    fb.title = fav ? "Remove from Favourites (f)" : "Favourite (f)";
+  }
+  for (const b of LB.el.querySelectorAll("[data-star]")) {
+    b.classList.toggle("on", +b.dataset.star <= (rating || 0));
+  }
+}
+
+function show(i, ready, placeholder = false) {
+  if (i < 0 || i >= S.n) return;
+  if (LB.i !== i) menuClose?.();
+  LB.i = i;
+  LB.pairId = null;
+  LB.livePlaying = false;
+  setLBZoom(false);
+  const { id, v, ok, t, l, f, r } = S.D;
+  const liveBtn = $("[data-act=live]", LB.el);
+  if (liveBtn) { liveBtn.hidden = !l?.[i]; liveBtn.classList.remove("on"); }
+  const zoomBtn = $("[data-act=zoom]", LB.el);
+  if (zoomBtn) zoomBtn.hidden = !!v[i] || ok[i] !== 1;
+  for (const rotBtn of LB.el.querySelectorAll("[data-act=rotate]")) rotBtn.hidden = !!v[i];   // Rotate Left and Right
+  LB.faces = [];
+  paintRating(!!f?.[i], r?.[i] || 0);
+  $(".nav.prev", LB.el).disabled = i === 0;
+  $(".nav.next", LB.el).disabled = i === S.n - 1;
+  $(".name", LB.el).textContent = "";
+  $(".meta", LB.el).textContent = `${t[i] ? WHEN.format(new Date(t[i] * 1000)) + " · " : ""}${fmtN(i + 1)} of ${fmtN(S.n)}`;
+  $("[data-act=original]", LB.el).href = `/original/${id[i]}`;
+  // Download: the original as it is (videos too), or a JPEG copy any phone opens (photos only).
+  const dlBtn = $("[data-act=download]", LB.el), jpgBtn = $("[data-act=sharejpg]", LB.el);
+  if (dlBtn) dlBtn.href = `/original/${id[i]}?dl=1`;
+  if (jpgBtn) { jpgBtn.href = `/share/${id[i]}.jpg`; jpgBtn.hidden = !!v[i]; }
+
+  clearLBVideo();
+  if (v[i]) {
+    const vid = makeLBVideo(id[i], {
+      poster: ok[i] === 1 ? prevURL(i) : null,
+      guard: () => LB.i === i && vid.isConnected,
+    });
+    lbMedia.replaceChildren(vid);
+  } else if (ready && !placeholder) {
+    lbMedia.replaceChildren(ready);     // the full preview, already decoded (mobile swipe ghost)
+  } else if (ok[i] === 1) {
+    const img = new Image();
+    img.alt = "";
+    img.src = prevURL(i);
+    if (img.complete && img.naturalWidth) lbMedia.replaceChildren(img);   // warm cache: no placeholder step
+    else {
+      // Instant feedback: the small thumbnail (usually cached by the grid), then the preview once decoded.
+      let ph = ready;
+      if (!ph) { ph = new Image(); ph.alt = ""; ph.src = thumbURL(i); }
+      ph.classList.add("lb-ph");
+      lbMedia.replaceChildren(ph);
+      img.decode().catch(() => {}).then(() => { if (LB.i === i && ph.isConnected) lbMedia.replaceChildren(img); });
+    }
+  } else if (ok[i] === 0) {
+    // No preview yet (still rendering): show the original file. Browsers can't show every format
+    // (HEIC outside Safari, RAW), so fall back to the note if it doesn't decode.
+    const img = new Image();
+    img.alt = "";
+    img.src = `/original/${id[i]}`;
+    // Previews have the app's own rotation baked in; the original doesn't, so turn it the same way
+    // (the browser already applies the file's EXIF orientation, as the renderer does).
+    const ro = (S.D.ro?.[i] || 0) % 360;
+    if (ro) img.style.rotate = `${ro}deg`;
+    img.decode().then(() => {
+      if (LB.i !== i) return;
+      lbMedia.replaceChildren(img);
+      if (ro === 90 || ro === 270) fitSideways(img);
+    },
+      () => { if (LB.i === i) lbMedia.replaceChildren(el("p", "lb-note", "Preview not generated yet, and this format can't show in the browser. Use “Original” to open it.")); });
+  } else {
+    lbMedia.replaceChildren(el("p", "lb-note", "This file couldn't be read."));
+  }
+
+  prefetchAround(i);
+  loadInfo(i);
+}
+
+let prefetchTimer = 0;
+const PREFETCHED = [];
+function prefetchAround(i) {
+  // Warm the cache both ways, once stepping pauses briefly (rapid arrowing doesn't queue dozens of downloads).
+  clearTimeout(prefetchTimer);
+  prefetchTimer = setTimeout(() => {
+    if (LB.i !== i || LB.el.hidden) return;
+    const { v, ok } = S.D;
+    for (const d of [1, -1, 2, -2]) {
+      const j = i + d;
+      if (j < 0 || j >= S.n || v[j] || ok[j] !== 1) continue;
+      const im = new Image(); im.decoding = "async"; im.src = prevURL(j);
+      PREFETCHED.push(im);                  // keep a reference so the decoded image stays in memory
+    }
+    PREFETCHED.splice(0, Math.max(0, PREFETCHED.length - 8));
+  }, 120);
+}
+
+/* A sideways original: it may fill the viewer's box with width and height swapped (`rotate` doesn't change layout). */
+function fitSideways(img) {
+  img.style.maxWidth = img.style.maxHeight = "";          // measure against the stylesheet's limits again
+  const cs = getComputedStyle(lbMedia);
+  const w = lbMedia.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const h = Math.min(lbMedia.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom),
+                     parseFloat(getComputedStyle(img).maxHeight) || Infinity);
+  img.style.maxWidth = `${Math.max(0, h)}px`;
+  img.style.maxHeight = `${Math.max(0, w)}px`;
+}
+
+new ResizeObserver(() => {
+  const img = lbMedia.querySelector("img");
+  if (img && /^(90|270)deg$/.test(img.style.rotate)) fitSideways(img);
+}).observe(lbMedia);
+
+let infoCtl = null, infoTimer = 0;
+async function loadInfo(i) {
+  // Rapid stepping: cancel the previous request, and with Info closed wait for the photo to settle first.
+  infoCtl?.abort();
+  clearTimeout(infoTimer);
+  const ctl = infoCtl = new AbortController();
+  if (!LB.info) await new Promise(r => { infoTimer = setTimeout(r, 180); });
+  if (ctl.signal.aborted || LB.i !== i) return;
+  let it;
+  try { it = await (await fetch(`/api/item/${S.D.id[i]}`, { signal: ctl.signal })).json(); }
+  catch { return; }                                  // aborted, or the server went away
+  if (LB.i !== i || ctl.signal.aborted) return;
+  LB.faces = it.faces || [];
+  LB.pairId = it.live_pair_id || null;
+  const liveBtn = $("[data-act=live]", LB.el);
+  if (liveBtn) liveBtn.hidden = !LB.pairId;
+  paintRating(!!it.favourite, it.rating || 0);
+  $(".name", LB.el).textContent = it.name;
+  const rows = [
+    ["Date", it.taken_ms ? WHEN.format(new Date(it.taken_ms)) : "Unknown"],
+    ["Rating", it.rating ? `${it.rating} of 5 stars` : ""],
+    ["Favourite", it.favourite ? "Yes" : ""],
+    ["People", LB.faces.length ? "" : it.people.join(", ")],      // with faces: the "Who is this?" chips below
+    ["File", it.rel_path],
+    ["Proposed folder", it.proposal ? `organised/${it.proposal.path}${it.proposal.status === "approved" ? " (approved)" : ""}` : ""],
+    ["Why there", it.proposal?.reason || ""],
+    ["Also stored at", it.copies.join("\n")],
+    ["Size", [it.width && `${it.width} × ${it.height}`, it.size && `${(it.size / 1048576).toFixed(1)} MB`,
+              it.duration_s && dur(Math.round(it.duration_s)), it.format?.toUpperCase()].filter(Boolean).join(" · ")],
+    ["Camera", [it.camera_make, it.camera_model].filter(Boolean).join(" ")],
+    ["Location", it.lat != null ? `${it.lat.toFixed(5)}, ${it.lon.toFixed(5)}` : ""],
+    ["Problem", it.error || ""],
+  ].filter(r => r[1]);
+  const dl = el("dl");
+  for (const [k, val] of rows) {
+    const d = el("div");
+    d.append(el("dt", null, k));
+    const dd = el("dd", null, val);
+    if (k === "Location") {
+      const a = el("a", null, val);
+      a.href = `https://www.openstreetmap.org/?mlat=${it.lat}&mlon=${it.lon}#map=15/${it.lat}/${it.lon}`;
+      a.target = "_blank"; a.rel = "noopener";
+      dd.replaceChildren(a);
+    }
+    d.append(dd);
+    dl.append(d);
+  }
+  lbInfo.replaceChildren(...[lbFaceSection(i), dl].filter(Boolean));
+}
+
+/* ---------- "Who is this?": the faces found on this photo, in the Info panel. Mac and Admin phones name them,
+   pick someone else, or hide a false face (Undo in the toast); a Guest phone only sees them. ---------- */
+const canNameFaces = () => !document.body.classList.contains("guest");
+const faceLabel = f => f.name && !f.auto ? f.name : "Who is this?";
+function lbFaceSection(i) {
+  if (!LB.faces.length) return null;
+  const sec = el("section", "lb-faces"), row = el("div", "lb-face-row");
+  sec.setAttribute("aria-label", "People in this photo");
+  const unnamed = LB.faces.filter(f => !f.name || f.auto).length;
+  sec.append(el("h4", null, unnamed ? `People · ${fmtN(unnamed)} to name` : "People"));
+  for (const f of LB.faces) {
+    const chip = el(canNameFaces() ? "button" : "div", `lb-face${f.name && !f.auto ? "" : " ask"}`);
+    if (canNameFaces()) { chip.type = "button"; chip.setAttribute("aria-haspopup", "menu"); chip.title = f.name && !f.auto ? `${f.name}: change or hide` : "Name this face"; }
+    const img = el("img"); img.alt = ""; img.loading = "lazy"; img.decoding = "async"; img.src = `/face/${f.id}.webp`;
+    const txt = el("span", null, faceLabel(f));
+    if (f.auto && f.name) txt.append(el("small", null, f.name));        // "Unnamed 3": the group it was put in
+    chip.append(img, txt);
+    if (canNameFaces()) chip.onclick = () => faceMenu(chip, f, i);
+    row.append(chip);
+  }
+  sec.append(row);
+  return sec;
+}
+
+let facePeople = { at: 0, list: [] };                // /api/people, briefly cached while naming a few faces
+async function facePeopleList() {
+  if (Date.now() - facePeople.at < 15000) return facePeople.list;
+  try {
+    const d = await (await fetch("/api/people")).json();
+    facePeople = { at: Date.now(), list: (d.people || []).filter(p => !p.auto) };
+  } catch { /* offline: offer New person only */ }
+  return facePeople.list;
+}
+
+async function faceMenu(chip, f, i) {
+  const people = await facePeopleList();
+  if (LB.i !== i) return;
+  const named = f.name && !f.auto;
+  openMenu(chip, [
+    ...people.filter(p => p.id !== f.person_id).map(p => ({
+      label: p.name, img: p.cover ? `/face/${p.cover}.webp` : null, icon: "people",
+      sub: p.photos ? `${fmtN(p.photos)} photo${p.photos === 1 ? "" : "s"}` : "", run: () => faceSave(f, i, { person: p.id }) })),
+    people.length ? { sep: true } : null,
+    { label: "New person…", icon: "plus", keep: true, run: () => askText({ title: "Who is this?", label: "Name", value: "", ok: "Name",
+        run: name => faceSave(f, i, { name }, true) }) },
+    { label: named ? `Not ${f.name} · hide this face` : "Not a face · hide it", icon: "eyeoff", danger: true, keep: true,
+      run: () => faceSave(f, i, null) },
+  ], { title: named ? f.name : f.auto ? `Who is this? (${f.name})` : "Who is this?", filter: "Type a name",
+       onEnter: name => faceSave(f, i, { name }) });
+}
+
+/* Name (to {person} or {name}) or hide (null) one face, refresh the chips in place, Undo in the toast.
+   rethrow: askText keeps its dialog open with the error. */
+async function faceSave(f, i, to, rethrow = false) {
+  const id = S.D.id[i];
+  let res;
+  try { res = await post(to ? "/api/people/name" : "/api/people/reject", to ? { faces: [f.id], ...to } : { faces: [f.id] }); }
+  catch (e) { if (rethrow) throw e; return toast(`Couldn't ${to ? "name" : "hide"} the face: ${e.message}`); }
+  facePeople.at = 0;
+  const again = () => { if (LB.i >= 0 && S.D.id[LB.i] === id) loadInfo(LB.i); };
+  again();
+  toast(to ? `This is ${res.person.name}${res.created ? " (new person)" : ""}` : "Face hidden: it won't be suggested again", "Undo", async () => {
+    try { await post("/api/people/restore", { undo: res.undo }); facePeople.at = 0; again(); }
+    catch (e) { toast(`Couldn't undo: ${e.message}`); }
+  });
+}
+
+/* The viewer's "Who is this?" button: opens Info at the faces (or says there are none). */
+function showFaces() {
+  if (LB.i < 0) return;
+  if (!LB.faces?.length) return toast(S.D.v[LB.i] ? "Faces are found in photos only" : "No faces found in this photo");
+  if (!LB.info) toggleInfo();
+  const first = lbInfo.querySelector(".lb-face.ask") || lbInfo.querySelector(".lb-face");
+  lbInfo.scrollTop = 0;
+  first?.focus({ preventScroll: true });
+}
+
+function toggleInfo() {
+  LB.info = !LB.info;
+  localStorage.info = LB.info ? "1" : "0";
+  lbInfo.hidden = !LB.info;
+}
+
+async function revealFolder(folder) {
+  try { await post("/api/reveal", { folder }); }
+  catch (e) { toast(`Couldn't show in ${PLATFORM.file_manager}: ${e.message}`); }
+}
+
+async function revealCurrent() {
+  if (LB.i < 0) return;
+  const id = S.D.id[LB.i];
+  try {
+    const r = await fetch("/api/reveal", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    });
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      if (typeof toast === "function") toast(`Couldn't show in ${PLATFORM.file_manager}: ${j.error || `HTTP ${r.status}`}`);
+    }
+  } catch (e) {
+    if (typeof toast === "function") toast(`Couldn't show in ${PLATFORM.file_manager}: ${e.message}`);
+  }
+}
+
+function toggleLive() {
+  if (LB.i < 0 || !LB.pairId) return;
+  const liveBtn = $("[data-act=live]", LB.el);
+  if (LB.livePlaying) return show(LB.i);
+  const i = LB.i;
+  LB.livePlaying = true;
+  if (liveBtn) liveBtn.classList.add("on");
+  clearLBVideo();
+  const vid = makeLBVideo(LB.pairId, {
+    poster: S.D.ok[i] === 1 ? prevURL(i) : null,
+    live: true,
+    guard: () => LB.i === i && LB.livePlaying && vid.isConnected,
+  });
+  vid.onended = () => { if (LB.i === i && LB.livePlaying) show(i); };
+  lbMedia.replaceChildren(vid);
+}
+
+async function setRate(patch) {
+  if (LB.i < 0 || S.view === "memories") return;
+  const i = LB.i, id = S.D.id[i];
+  try {
+    const r = await fetch("/api/rate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.assign({ id }, patch)),
+    });
+    const j = await r.json();
+    if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`);
+    if (S.D.f) S.D.f[i] = j.favourite;
+    if (S.D.r) S.D.r[i] = j.rating;
+    const tile = space.querySelector(`.tile[data-i="${i}"]`);
+    if (tile) tile.classList.toggle("fav", !!j.favourite);
+    if (LB.i === i) { paintRating(j.favourite, j.rating); loadInfo(i); }
+  } catch (e) {
+    if (typeof toast === "function") toast(`Couldn't save rating: ${e.message}`);
+  }
+}
+
+async function rotateCurrent(delta = 90) {      // 90 = Rotate Right (clockwise), -90 = Rotate Left
+  if (LB.i < 0 || S.D.v[LB.i]) return;
+  if (S.view === "memories") return;
+  const i = LB.i, id = S.D.id[i], h = S.D.h[i];
+  try {
+    const r = await fetch("/api/rotate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, delta }),
+    });
+    const j = await r.json();
+    if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`);
+    if (S.D.ro) S.D.ro[i] = j.rotation;
+    if (S.D.ok) S.D.ok[i] = 1;
+    imgBust.set(h, Date.now());
+    const tile = space.querySelector(`.tile[data-i="${i}"]`);
+    if (tile) setTile(tile, i);
+    if (LB.i === i) show(i);
+  } catch (e) {
+    if (typeof toast === "function") toast(`Couldn't rotate: ${e.message}`);
+  }
+}
+
+LB.el.addEventListener("click", e => {
+  const star = e.target.closest("[data-star]")?.dataset.star;
+  if (star) {
+    const cur = S.D.r?.[LB.i] || 0;
+    return setRate({ rating: +star === cur ? 0 : +star });
+  }
+  const actEl = e.target.closest("[data-act]"), act = actEl?.dataset.act;
+  if (act === "prev") show(LB.i - 1);
+  else if (act === "next") show(LB.i + 1);
+  else if (act === "close") closeLB(false);
+  else if (act === "info") toggleInfo();
+  else if (act === "zoom") setLBZoom(!LB.zoom);
+  else if (act === "rotate") rotateCurrent(+actEl.dataset.delta || 90);
+  else if (act === "faces") showFaces();
+  else if (act === "slide") toggleSlideshow();
+  else if (act === "live") toggleLive();
+  else if (act === "fav") setRate({ favourite: S.D.f?.[LB.i] ? 0 : 1 });
+  else if (act === "reveal") revealCurrent();
+  else if (e.target === lbMedia && !LB.zoom) closeLB(false);  // click on the dark backdrop
+});
+
+let panDrag = null;
+lbMedia.addEventListener("dblclick", e => {
+  if (e.target.tagName === "IMG") setLBZoom(!LB.zoom);
+});
+lbMedia.addEventListener("pointerdown", e => {
+  if (!LB.zoom || e.target.tagName !== "IMG") return;
+  panDrag = { id: e.pointerId, x: e.clientX - LB.panX, y: e.clientY - LB.panY };
+  e.target.classList.add("panning");
+  e.target.setPointerCapture(e.pointerId);
+  e.preventDefault();
+});
+lbMedia.addEventListener("pointermove", e => {
+  if (!panDrag || e.pointerId !== panDrag.id) return;
+  LB.panX = e.clientX - panDrag.x;
+  LB.panY = e.clientY - panDrag.y;
+  applyLBTransform();
+});
+lbMedia.addEventListener("pointerup", e => {
+  if (!panDrag || e.pointerId !== panDrag.id) return;
+  lbMedia.querySelector("img")?.classList.remove("panning");
+  panDrag = null;
+});
+
+/* ---------- search: local CLIP, shown once an index exists ---------- */
+const searchForm = $("#searchform"), searchBox = $("#search"), searchModel = $("#smodel");
+
+/* Date range: a filter that opens under the search box. It narrows whatever view is shown, search results too. */
+const sDates = $("#sdates"), sPanel = $("#spanel");
+const DATEF = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
+function syncDates() {
+  const f = d => d ? DATEF.format(new Date(d + "T00:00:00")) : "…";
+  const on = Boolean(fFrom.value || fTo.value);
+  sDates.innerHTML = icon("calendar");
+  sDates.append(el("span", null, on ? `${f(fFrom.value)} – ${f(fTo.value)}` : "Dates"));
+  sDates.classList.toggle("on", on);
+}
+function closeDates() { sPanel.hidden = true; sDates.setAttribute("aria-expanded", "false"); }
+sDates.addEventListener("click", () => {
+  sPanel.hidden = !sPanel.hidden;
+  sDates.setAttribute("aria-expanded", String(!sPanel.hidden));
+  if (!sPanel.hidden) fFrom.focus();
+});
+$("#sdclear").addEventListener("click", () => {
+  fFrom.value = fTo.value = "";
+  S.view === "search" ? (syncDates(), load()) : applyFilters();
+  closeDates(); sDates.focus();
+});
+document.addEventListener("click", e => { if (!sPanel.hidden && !e.target.closest("#searchform")) closeDates(); });
+sPanel.addEventListener("keydown", e => {
+  if (e.key === "Escape") { closeDates(); sDates.focus(); e.preventDefault(); e.stopPropagation(); }
+  else if (e.key === "Enter") { e.preventDefault(); closeDates(); }      // Enter in a date box: done, not a search
+});
+let searchFrom = null;                    // the view to go back to (Esc) when leaving search
+searchForm.addEventListener("submit", e => {
+  e.preventDefault();
+  const q = searchBox.value.trim();
+  if (!q) return;
+  if (S.view !== "search") searchFrom = location.hash || "#";
+  location.hash = "#search/" + encodeURIComponent(q);
+});
+searchModel.addEventListener("change", () => {
+  localStorage.clipModel = searchModel.value;
+  load();
+});
+function syncSearch(r, D) {
+  if (document.activeElement !== searchBox) searchBox.value = r.q;
+  const models = D.models || [];
+  // While two models are indexed, a switch lets you compare them on the same query.
+  searchModel.hidden = models.length < 2;
+  if (models.length > 1) {
+    searchModel.replaceChildren(...models.map(m => Object.assign(document.createElement("option"), { value: m, textContent: m })));
+    searchModel.value = D.model || models[0];
+  }
+}
+
+document.addEventListener("keydown", e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (!LB.el.hidden) {
+    if (e.key === "ArrowLeft") { show(LB.i - 1); e.preventDefault(); }
+    else if (e.key === "ArrowRight") { show(LB.i + 1); e.preventDefault(); }
+    else if (e.key === "Escape") closeLB(false);
+    else if (e.key === "i") toggleInfo();
+    else if (e.key.toLowerCase() === "z") setLBZoom(!LB.zoom);
+    else if (e.key === "r" && !S.D.v[LB.i]) rotateCurrent(90);                       // r: Rotate Right
+    else if ((e.key === "R" || e.key === "l") && !S.D.v[LB.i]) rotateCurrent(-90);  // ⇧R or l: Rotate Left
+    else if (e.key === "w") showFaces();                                             // w: Who is this?
+    else if (e.key.toLowerCase() === "s") toggleSlideshow();
+    else if (e.key.toLowerCase() === "f") setRate({ favourite: S.D.f?.[LB.i] ? 0 : 1 });
+    else if (e.key >= "0" && e.key <= "5") setRate({ rating: +e.key });
+    return;
+  }
+  if (e.target === searchBox && e.key === "Escape") { searchBox.blur(); if (S.view === "search") goUp(); return; }
+  if (e.target.closest?.("input, textarea")) return;
+  if (e.key === "/" && !searchBox.hidden) { searchBox.focus(); searchBox.select(); e.preventDefault(); return; }
+  if (e.key === "Escape" || e.key === "Backspace") { if (goUp()) e.preventDefault(); }
+  else if (e.key === "+" || e.key === "=") setZoom(S.zoom + 1);
+  else if (e.key === "-") setZoom(S.zoom - 1);
+});
+
+/* ---------- the computer Photos runs on (GET /api/state "platform"): wording, shortcuts, reveal buttons ----------
+   Guessed from the browser until the server says; the server's answer wins (a phone browses another computer). */
+const PLATFORM = {
+  os: /Mac/i.test(navigator.platform) ? "darwin" : /Win/i.test(navigator.platform) ? "win32" : "linux",
+  file_manager: /Mac/i.test(navigator.platform) ? "Finder" : /Win/i.test(navigator.platform) ? "File Explorer" : "Files",
+  can_reveal: true,
+};
+const trashKeyLabel = () => PLATFORM.os === "darwin" ? "⌘⌫" : "Delete";
+function applyPlatform(p) {
+  if (p && typeof p === "object") Object.assign(PLATFORM, p);
+  const fm = PLATFORM.file_manager || "Finder";
+  document.body.classList.toggle("no-reveal", PLATFORM.can_reveal === false);
+  document.querySelectorAll("[data-act=reveal]").forEach(b => {
+    b.title = b.classList.contains("crumb-act") ? `Open this folder in ${fm}` : `Show in ${fm}`;
+    if (b.hasAttribute("aria-label")) b.setAttribute("aria-label", `Show in ${fm}`);
+    if (b.classList.contains("crumb-act")) b.textContent = `Show in ${fm}`;
+  });
+  document.querySelectorAll("[data-act=delete]").forEach(b => { b.title = `Move to Trash (${trashKeyLabel()})`; });
+  const mod = PLATFORM.os === "darwin" ? "⌘" : "Ctrl+";
+  document.querySelectorAll("[data-act=all]").forEach(b => { b.title = `Select all (${mod}A)`; });
+  document.querySelectorAll("[data-act=dupetrash]").forEach(b => {
+    b.title = `Move the selected files to the Trash; you can restore them there (${trashKeyLabel()})`;
+  });
+  const ex = document.getElementById("ex-folder");
+  if (ex) ex.placeholder = PLATFORM.os === "win32" ? "~\\Desktop\\photolib-export" : "~/Desktop/photolib-export";
+}
+applyPlatform();
+
+/* ---------- scan progress ---------- */
+let lastReady = null, lastMedia = null, wasRescanning = false, statusTimer = null;
+async function pollStatus() {
+  clearTimeout(statusTimer);
+  try {
+    const s = await (await fetch("/api/state")).json();
+    if (s.storage) return;                     // no drive: the tab stream's "storage" event takes this tab over
+    if (s.platform) applyPlatform(s.platform);
+    const sw = document.getElementById("switchlib");
+    if (sw) sw.hidden = s.session !== "local";
+    searchBox.hidden = !(s.clip && s.clip.length);
+    const pill = $("#status");
+    const rs = s.rescan || {};
+    const rbtn = $("#rescan");
+    if (rbtn) {
+      rbtn.disabled = !!rs.running;
+      (rbtn.querySelector(".lbl") || rbtn).textContent = rs.running ? "Rescanning…" : "Rescan";
+      // Progress ring (desktop sidebar): the current phase's share done, or a turning arc when there is no total yet.
+      const frac = !rs.running ? null : rs.phase_total ? (rs.phase_done || 0) / rs.phase_total
+        : rs.phase === "derive" && s.media ? s.ready / s.media : null;
+      rbtn.classList.toggle("rs-busy", !!rs.running);
+      rbtn.classList.toggle("rs-indet", !!rs.running && frac === null);
+      const arc = rbtn.querySelector(".rs-ring .a");
+      if (arc) arc.style.strokeDashoffset = String(100 - 100 * Math.max(0, Math.min(1, frac ?? 0.25)));
+    }
+    if (rs.running) {
+      pill.hidden = false;
+      const label = { derive: "Previews", search_index: "Search index", face_index: "Face index" }[rs.phase];
+      pill.textContent = label && rs.phase_total ? `Rescan · ${label} ${fmtN(rs.phase_done || 0)} / ${fmtN(rs.phase_total)}`
+        : rs.phase === "derive" && s.ready < s.media ? `Rescan · Previews ${fmtN(s.ready)} / ${fmtN(s.media)}`
+        : label ? `Rescan · ${label}…` : rs.phase === "index" ? "Rescan · Indexing…" : "Rescanning…";
+    } else {
+      pill.hidden = s.ready >= s.media;
+      pill.textContent = `Previews ${fmtN(s.ready)} / ${fmtN(s.media)}`;
+    }
+    if (rbtn) rbtn.title = pill.hidden ? "Rescan library for new or changed files" : pill.textContent;   // the sidebar collapses to an icon: keep the progress in the tooltip
+    const changed = (lastReady !== null && s.ready !== lastReady)
+      || (lastMedia !== null && s.media !== lastMedia)
+      || (wasRescanning && !rs.running && (rs.added || rs.done || rs.missing));
+    if (changed) refreshSoon(!rs.running);
+    if (wasRescanning && !rs.running) {
+      if (rs.error) toast("Rescan error: " + rs.error);
+      else if (rs.added || rs.done) toast(`Rescan done: ${fmtN(rs.added)} updated`);
+    }
+    lastReady = s.ready;
+    lastMedia = s.media;
+    wasRescanning = !!rs.running;
+    if (rs.running || s.ready < s.media) statusTimer = setTimeout(pollStatus, rs.running ? 1500 : 5000);
+    else if (!pill.hidden) statusTimer = setTimeout(pollStatus, 20000);
+  } catch { /* server stopped */ }
+}
+
+/* While background work runs, pull fresh flags at most every 6s, and never while the user is mid-gesture,
+   has the lightbox open, or is selecting: a deferred refresh runs once things are quiet again. */
+let refreshAt = 0, refreshTimer = 0, lastInput = 0;
+for (const ev of ["pointerdown", "keydown", "wheel"]) addEventListener(ev, () => { lastInput = Date.now(); }, { passive: true, capture: true });
+function refreshSoon(now = false) {
+  clearTimeout(refreshTimer);
+  const wait = Math.max(now ? 0 : refreshAt + 6000 - Date.now(), lastInput + 1200 - Date.now(), 0);
+  refreshTimer = setTimeout(async () => {
+    if (!LB.el.hidden || SEL.size > 0 || Date.now() - lastInput < 1200) {
+      refreshTimer = setTimeout(() => refreshSoon(true), 1500);
+      return;
+    }
+    refreshAt = Date.now();
+    try { await refreshReady(); } catch { /* next poll retries */ }
+  }, wait);
+}
+
+async function refreshReady() {
+  // While a scan runs: pull fresh ready flags and repaint on-screen tiles in place (no reload, no scroll jump).
+  if (!S.D || !LB.el.hidden) return;
+  const key = curKey, r = route();
+  const D = await fetchData(r);
+  if (key !== curKey || !S.D) return;                                   // navigated meanwhile
+  const same = D.id.length === S.D.id.length && D.id.every((x, k) => x === S.D.id[k]);
+  if (same && !hasFilter()) {
+    S.rawD = D;
+    S.D.ok = D.ok;
+    S.D.d = D.d;
+    S.D.l = D.l;
+    S.D.f = D.f;
+    S.D.r = D.r;
+    S.D.ro = D.ro;
+    S.D.batches = D.batches;
+    for (const t of space.querySelectorAll(".tile")) setTile(t, +t.dataset.i);
+  } else {
+    // Order changed (newly scanned files got their real dates): rebuild, keeping the top item in place.
+    S.rawD = D;
+    const FD = filterData(D);
+    S.D = FD;
+    S.n = FD.id.length;
+    buildSections();
+    relayout();
+  }
+  if (r.view === "folders") {                                           // new covers for blank cards
+    FOLDERS = await (await fetch("/api/folders")).json();
+    if (key === curKey) for (const a of document.querySelectorAll("#fold .fcard")) {
+      const f = FOLDERS[a.dataset.path], cv = a.querySelector(".cv");
+      const cover = f && !cv.querySelector("img") && pickCover(a.dataset.path, f.covers, f.cover);
+      if (cover) {
+        const img = el("img"); img.alt = ""; img.decoding = "async"; img.src = `/thumb/${cover}.webp`;
+        cv.prepend(img);
+      }
+    }
+  }
+}
+
+// load() and pollStatus() start from index.html, once organize.js and organised.js are in.

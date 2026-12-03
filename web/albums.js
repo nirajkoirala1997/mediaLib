@@ -1,0 +1,244 @@
+"use strict";
+/* Virtual albums view: create, rename, add selection, remove, delete album (never files).
+   Uses globals from photos.js & organize.js: S, SEL, $, el, fmtN, span, post, toast, ask,
+   clearSel, load, route, askText (organised.js). */
+
+let ALB_LIST = null;
+const albHref = id => (id ? `#albums/${id}` : "#albums");
+
+async function loadAlbums(force) {
+  if (ALB_LIST && !force) return ALB_LIST;
+  const d = await (await fetch("/api/albums")).json();
+  ALB_LIST = d.albums || [];
+  return ALB_LIST;
+}
+
+function drawAlbums(r, D) {
+  const crumbs = $("#fold .crumbs"), bar = $("#fold .orgbar"), info = $("#fold .pinfo"), cards = $("#fold .cards");
+  $("#fold").querySelector(".here")?.remove();
+  crumbs.replaceChildren();
+  bar.hidden = true;
+  info.hidden = true;
+  cards.replaceChildren();
+
+  if (r.albumId && D.album) {
+    const a = D.album;
+    ALB_LIST = null;
+    const home = el("a", null, "Albums");
+    home.href = "#albums";
+    const ren = el("button", "mx-btn small crumb-act", "Rename");
+    ren.onclick = () => albRenamePrompt(a);
+    const del = el("button", "mx-btn small crumb-act", "Delete album");
+    del.onclick = () => albDeleteConfirm(a);
+    crumbs.append(home, el("i", null, "›"), el("span", null, a.name), ren, del);
+    return;
+  }
+
+  const albs = D.albums || [];
+  ALB_LIST = albs;
+  const createBtn = el("button", "mx-btn small primary crumb-act", "+ New album");
+  createBtn.onclick = () => albCreatePrompt(null);
+  crumbs.append(el("span", null, "Albums"), createBtn);
+
+  cards.replaceChildren(...albs.map(a => {
+    const cardEl = el("a", "fcard"), cv = el("div", "cv");
+    cardEl.href = albHref(a.id);
+    if (a.cover) {
+      const img = el("img");
+      img.loading = "lazy";
+      img.decoding = "async";
+      img.alt = "";
+      img.src = `/thumb/${a.cover}.webp`;
+      cv.append(img);
+    }
+    const meta = a.n ? [`${fmtN(a.n)} item${a.n === 1 ? "" : "s"}`, span(a)].filter(Boolean).join(" · ") : "Empty album";
+    cardEl.append(cv, el("b", null, a.name), el("small", null, meta));
+    return cardEl;
+  }));
+}
+
+function albCreatePrompt(seedIds) {
+  askText({
+    title: "New album",
+    label: seedIds?.length ? `Album name (${fmtN(seedIds.length)} selected)` : "Album name",
+    value: "",
+    ok: "Create",
+    run: async name => {
+      const res = await post("/api/albums/create", { name, ids: seedIds || [] });
+      ALB_LIST = null;
+      if (seedIds?.length) {
+        clearSel();
+        toast(`Created “${res.name}” (${fmtN(res.added)} added)`, "Open", () => { location.hash = albHref(res.id); });
+      } else {
+        toast(`Created album “${res.name}”`);
+      }
+      if (S.view === "albums") load();
+    },
+  });
+}
+
+function albRenamePrompt(a) {
+  askText({
+    title: "Rename album",
+    label: "Album name",
+    value: a.name,
+    ok: "Rename",
+    run: async name => {
+      const res = await post("/api/albums/rename", { id: a.id, name });
+      ALB_LIST = null;
+      toast(`Renamed to “${res.name}”`);
+      load();
+    },
+  });
+}
+
+async function albDeleteConfirm(a) {
+  const ok = await ask(
+    `Delete album “${a.name}”?`,
+    "Only the virtual album is removed. Your photos and files on disk stay untouched.",
+    "Delete album"
+  );
+  if (!ok) return;
+  try {
+    await post("/api/albums/delete", { id: a.id });
+    ALB_LIST = null;
+    toast(`Deleted album “${a.name}”`);
+    location.hash = "#albums";
+  } catch (e) {
+    toast(`Couldn't delete album: ${e.message}`);
+  }
+}
+
+async function albAddToExisting(albumId, albumName, ids) {
+  try {
+    const res = await post("/api/albums/add", { id: albumId, ids });
+    ALB_LIST = null;
+    clearSel();
+    toast(`Added ${fmtN(res.added)} to “${albumName}”`, "Open", () => { location.hash = albHref(albumId); });
+    if (S.view === "albums" && route().albumId === albumId) load();
+  } catch (e) {
+    toast(`Couldn't add to album: ${e.message}`);
+  }
+}
+
+async function albRemoveSelected(ids) {
+  const r = route();
+  if (r.view !== "albums" || !r.albumId || !ids.length) return;
+  try {
+    const res = await post("/api/albums/remove", { id: r.albumId, ids });
+    ALB_LIST = null;
+    clearSel();
+    await reloadView();                                 // in place: the grid closes up, the scroll position stays
+    toast(`Removed ${fmtN(res.removed)} from “${res.name}”`, "Undo", async () => {
+      await post("/api/albums/add", { id: r.albumId, ids });
+      ALB_LIST = null;
+      load();
+    });
+  } catch (e) {
+    toast(`Couldn't remove from album: ${e.message}`);
+  }
+}
+
+// The viewer: this photo into an album (desktop button; the phone's Options sheet clicks the same button).
+LB.el.addEventListener("click", e => { if (e.target.closest("[data-act=albumadd]") && LB.i >= 0) openAlbPicker([S.D.id[LB.i]]); });
+
+/* ---------- album picker modal ---------- */
+const ALBP = { el: $("#albpicker"), ids: [], items: [], active: 0 };
+const albQ = $(".pk-q", ALBP.el);
+const albListEl = $(".pk-list", ALBP.el);
+const albDialogOpen = () => !ALBP.el.hidden;
+
+async function openAlbPicker(ids) {
+  if (!ids.length) return;
+  ALBP.ids = ids;
+  await loadAlbums(true);
+  albQ.value = "";
+  buildAlbPicker();
+  ALBP.el.hidden = false;
+  albQ.focus();
+}
+
+function closeAlbPicker() {
+  ALBP.el.hidden = true;
+}
+
+function buildAlbPicker() {
+  const q = albQ.value.trim();
+  const ql = q.toLowerCase();
+  const r = route();
+  const curId = r.view === "albums" ? r.albumId : null;
+  const list = (ALB_LIST || []).filter(a => !ql || a.name.toLowerCase().includes(ql));
+  const items = [];
+  for (const a of list) {
+    items.push({ album: a, here: a.id === curId });
+  }
+  const exact = (ALB_LIST || []).some(a => a.name.toLowerCase() === ql);
+  if (q && !exact) {
+    items.push({ create: q });
+  } else if (!q) {
+    items.push({ promptCreate: true });
+  }
+  ALBP.items = items;
+  ALBP.active = Math.max(0, items.findIndex(it => !it.here));
+  albListEl.replaceChildren(...items.map((it, k) => {
+    const b = el("button", `pk-it${k === ALBP.active ? " active" : ""}${it.create || it.promptCreate ? " create" : ""}`);
+    b.type = "button";
+    b.dataset.k = k;
+    if (it.create) {
+      b.append(el("span", null, `+ New album “${it.create}”`), el("em", null, `${fmtN(ALBP.ids.length)} selected`));
+    } else if (it.promptCreate) {
+      b.append(el("span", null, "+ New album…"), el("em", null, `${fmtN(ALBP.ids.length)} selected`));
+    } else {
+      b.disabled = it.here;
+      b.append(
+        el("span", null, it.album.name),
+        el("em", null, it.here ? "current album" : `${fmtN(it.album.n)} items`)
+      );
+    }
+    return b;
+  }));
+}
+
+function markAlbActive() {
+  for (const b of albListEl.children) b.classList.toggle("active", +b.dataset.k === ALBP.active);
+  albListEl.children[ALBP.active]?.scrollIntoView({ block: "nearest" });
+}
+
+async function chooseAlb(k) {
+  const it = ALBP.items[k];
+  const ids = ALBP.ids;
+  if (!it || it.here) return;
+  closeAlbPicker();
+  if (it.promptCreate) return albCreatePrompt(ids);
+  if (it.create) {
+    try {
+      const res = await post("/api/albums/create", { name: it.create, ids });
+      ALB_LIST = null;
+      clearSel();
+      toast(`Created “${res.name}” (${fmtN(res.added)} added)`, "Open", () => { location.hash = albHref(res.id); });
+      if (S.view === "albums") load();
+    } catch (e) {
+      toast(`Couldn't create album: ${e.message}`);
+    }
+    return;
+  }
+  await albAddToExisting(it.album.id, it.album.name, ids);
+}
+
+albQ?.addEventListener("input", buildAlbPicker);
+albListEl?.addEventListener("click", e => {
+  const b = e.target.closest(".pk-it");
+  if (b && !b.disabled) chooseAlb(+b.dataset.k);
+});
+ALBP.el?.addEventListener("click", e => { if (e.target === ALBP.el) closeAlbPicker(); });
+
+document.addEventListener("keydown", e => {
+  if (!ALBP.el || ALBP.el.hidden) return;
+  if (e.key === "Escape") closeAlbPicker();
+  else if (e.key === "ArrowDown") { ALBP.active = Math.min(ALBP.items.length - 1, ALBP.active + 1); markAlbActive(); }
+  else if (e.key === "ArrowUp") { ALBP.active = Math.max(0, ALBP.active - 1); markAlbActive(); }
+  else if (e.key === "Enter") { const b = albListEl.children[ALBP.active]; if (b && !b.disabled) chooseAlb(ALBP.active); }
+  else return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}, true);

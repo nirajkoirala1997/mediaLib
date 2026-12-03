@@ -1,0 +1,14 @@
+{
+  "lib_dir": "Photos",
+  "sources": [
+    "Camera dump",
+    "Old phone backup"
+  ],
+  "handmade": [
+    "Travel",
+    "Family",
+    "Events"
+  ],
+  "inbox_dir": "Inbox",
+  "auto_organise": false
+}

@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- the phone's page (Connect Phone serves it at /). Same element ids as index.html, so photos.js and the
+     other view modules run unchanged; mobile.css lays it out for a thumb, mobile.js owns the tabs and navigation. -->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#121215">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Photos</title>
+<script>document.documentElement.dataset.theme = /^(dark|oled|light|warm|slate)$/.test(localStorage.theme) ? localStorage.theme : "dark";</script>
+<link rel="stylesheet" href="/web/tokens.css">
+<link rel="stylesheet" href="/web/components.css">
+<link rel="stylesheet" href="/web/photos.css">
+<link rel="stylesheet" href="/web/mobile.css">
+</head>
+<body class="mobile">
+<script src="/web/icons.js"></script>
+<header class="topbar m-top">
+  <div class="m-row">
+    <button class="mx-icon m-back" id="m-back" aria-label="Back" title="Back" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron-left"/></svg></button>
+    <h1 class="m-title" id="m-title">Photos</h1>
+    <span class="mx-pill" id="count">Loading…</span>
+    <button id="empty-trash" hidden></button><!-- Empty Trash is desktop-only; photos.js/organize.js expect the id -->
+    <span class="spacer"></span>
+    <button class="mx-icon" id="upload" aria-label="Upload photos" title="Upload to Inbox"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-upload"/></svg></button>
+    <button class="mx-icon" id="theme" aria-label="Theme" title="Theme"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-theme"/></svg></button>
+  </div>
+  <form id="searchform" class="m-search" role="search" hidden>
+    <input type="search" id="search" placeholder="Search photos" aria-label="Search photos by what is in them"
+           autocomplete="off" spellcheck="false" enterkeyhint="search">
+    <button type="button" class="mx-btn small" id="sdates" aria-expanded="false" aria-controls="spanel"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-calendar"/></svg><span>Dates</span></button>
+    <select class="mx-sel" id="smodel" aria-label="Search model" hidden></select>
+    <div id="spanel" role="group" aria-label="Date range" hidden>
+      <label>From <input type="date" id="ffrom"></label>
+      <label>To <input type="date" id="fto"></label>
+      <button type="button" class="mx-btn small" id="sdclear">Clear dates</button>
+    </div>
+  </form>
+  <div class="mx-chips m-chips" id="filters" role="group" aria-label="Filter">
+    <button type="button" data-chip="all" aria-pressed="true">All</button>
+    <button type="button" data-chip="photo" aria-pressed="false">Photos</button>
+    <button type="button" data-chip="video" aria-pressed="false">Videos</button>
+    <button type="button" data-chip="fav" aria-pressed="false" aria-label="Favourites" title="Favourites"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-heart"/></svg></button>
+    <button type="button" data-chip="star" aria-pressed="false" aria-label="Rated" title="Rated (1 star or more)"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-star"/></svg></button>
+    <select id="ftype" hidden><option value="all">All</option><option value="photo">Photos</option><option value="video">Videos</option></select>
+    <select id="fstars" hidden><option value="0">Any</option><option value="1">1+</option></select>
+    <input type="checkbox" id="ffav" hidden>
+    <button type="button" id="fclear" hidden aria-label="Clear filters"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg></button>
+  </div>
+</header>
+
+<!-- Desktop-only controls: photos.js wires them at load, the phone never shows them. -->
+<div hidden aria-hidden="true">
+  <button id="zin"></button><button id="zout"></button><button id="power"></button><button id="rescan"></button>
+  <span id="status"></span><div id="stopped"></div>
+</div>
+
+<div id="selbar" class="topbar selbar" hidden>
+  <button class="mx-icon" data-act="clear" aria-label="Clear selection (Esc)" title="Clear (Esc)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg></button>
+  <b class="n">0 selected</b>
+  <span class="spacer"></span>
+  <button class="mx-icon m-selmore" data-act="more" aria-haspopup="menu" aria-expanded="false" aria-label="More actions" title="More actions"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-more"/></svg></button>
+  <button class="mx-btn small" data-act="all" title="Select all (⌘A)">Select all</button>
+  <button class="mx-btn small" data-act="albumadd" title="Add selected photos to an album"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-album"/></svg>Add to album…</button>
+  <button class="mx-btn small album-only" data-act="albumrem" title="Remove from this album (keeps files untouched)">Remove from album</button>
+  <button class="mx-btn small" data-act="export" title="Export resized JPEGs"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-download"/></svg>Export…</button>
+  <button class="mx-btn small" data-act="hide" title="Hide (H): out of every view, kept in Hidden"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eyeoff"/></svg>Hide</button>
+  <button class="mx-btn small primary" data-act="unhide" title="Put back where they were (H)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eye"/></svg>Un-hide</button>
+  <button class="mx-btn small" data-act="delete" title="Move to Trash (⌘⌫)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg>Delete</button>
+  <button class="mx-btn small org-only" data-act="orgout" title="Not part of organised/: they stay where they are">Leave out</button>
+  <button class="mx-btn small primary org-only" data-act="orgmove" title="Put them in another event (or drag onto one)">Move to event…</button>
+  <button class="mx-btn small undated-only" data-act="datereset" title="Forget the date you accepted or set: back to Undated">Clear date</button>
+  <button class="mx-btn small undated-only" data-act="dateset" title="Give them a date by hand">Set date…</button>
+  <button class="mx-btn small primary undated-only" data-act="dateaccept" title="Use the proposed date: they join that day's event">Accept date</button>
+  <button class="mx-btn small primary dupes-only" data-act="dupetrash" title="Move the selected files to the Trash; you can restore them there (⌘⌫)">Move to Trash</button>
+  <button class="mx-btn small primary" data-act="move" title="Move to… (M)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-move"/></svg>Move to…</button>
+  <button class="mx-btn small primary" data-act="restore" title="Put back where they were"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-restore"/></svg>Restore</button>
+</div>
+
+<main id="scroller" tabindex="-1">
+  <section id="m-hub" class="m-hub" aria-label="Library" hidden></section>
+  <section id="fold" hidden>
+    <nav class="crumbs"></nav>
+    <div class="orgbar" hidden></div>
+    <div class="pinfo" hidden></div>
+    <div class="cards"></div>
+  </section>
+  <section id="stories" class="st-home" aria-label="Today's stories" hidden></section>
+  <div id="space"></div>
+  <p id="empty" class="mx-empty" hidden>No photos yet.</p>
+</main>
+
+<nav id="scrub" aria-label="Jump to date">
+  <div class="marks"></div>
+  <div class="pos"></div>
+  <div class="tip" hidden></div>
+</nav>
+
+<div class="lightbox" role="dialog" aria-modal="true" hidden>
+  <div class="media"></div>
+  <div class="bar">
+    <b class="name"></b>
+    <small class="meta"></small>
+    <!-- mobile: the few everyday actions, always on screen; everything else in Options (•••, mobile.js mLbMore) -->
+    <div class="m-acts">
+    <button class="m-act" data-act="fav" title="Favourite (f)" aria-label="Favourite" aria-pressed="false"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-heart"/></svg><span>Favourite</span></button>
+    <button class="m-act" data-act="move" title="Move to folder (M)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-move"/></svg><span>Move</span></button>
+    <button class="m-act" data-act="unhide" title="Put back where it was (H)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eye"/></svg><span>Un-hide</span></button>
+    <button class="m-act" data-act="restore" title="Put back where it was"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-restore"/></svg><span>Restore</span></button>
+    <button class="m-act" data-act="delete" title="Move to Trash (⌘⌫)" aria-label="Delete"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg><span>Delete</span></button>
+    <button class="m-act" data-act="more" aria-haspopup="menu" aria-expanded="false" title="Options" aria-label="Options"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-more"/></svg><span>Options</span></button>
+    <a class="mx-btn small" data-act="original" target="_blank" rel="noopener">Original</a>
+    </div>
+    <!-- what Options lists (each row clicks one of these, so photos.js & co. keep driving them by data-act) -->
+    <div class="m-more" aria-hidden="true">
+    <span class="stars" role="group" aria-label="Rating"><button type="button" data-star="1" title="1 star (1)" aria-label="1 star"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-star"/></svg></button><button type="button" data-star="2" title="2 stars (2)" aria-label="2 stars"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-star"/></svg></button><button type="button" data-star="3" title="3 stars (3)" aria-label="3 stars"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-star"/></svg></button><button type="button" data-star="4" title="4 stars (4)" aria-label="4 stars"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-star"/></svg></button><button type="button" data-star="5" title="5 stars (5)" aria-label="5 stars"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-star"/></svg></button></span>
+    <button data-act="rotate" data-delta="-90" title="Rotate left"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rotate-left"/></svg></button>
+    <button data-act="rotate" data-delta="90" title="Rotate right"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rotate-right"/></svg></button>
+    <button data-act="albumadd" title="Add to album"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-album"/></svg></button>
+    <button data-act="faces" title="Who is this?"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-face"/></svg></button>
+    <button data-act="info" title="Info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg></button>
+    <button data-act="hide" title="Hide"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eyeoff"/></svg></button>
+    <button data-act="live" title="Play Live Photo" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-live"/></svg></button>
+    <button class="org-only" data-act="split" title="Split here: this photo and every later one become a new event"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-scissors"/></svg></button>
+    <button class="org-only" data-act="orgout" title="Leave out of organised/"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg></button>
+    <a data-act="download" download title="Download the original file"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-download"/></svg></a>
+    <a data-act="sharejpg" download title="Download a JPEG copy (opens anywhere, no location)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-download"/></svg></a>
+    <button data-act="zoom" title="Zoom 100%"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-zoom"/></svg></button>
+    <button data-act="slide" title="Slideshow"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-play"/></svg></button>
+    <button data-act="reveal" title="Show in Finder"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-finder"/></svg></button>
+    </div>
+  </div>
+  <aside class="info" hidden></aside>
+  <button class="nav prev" data-act="prev" aria-label="Previous" title="Previous (←)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron-left"/></svg></button>
+  <button class="nav next" data-act="next" aria-label="Next" title="Next (→)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
+  <button class="mx-icon close" data-act="close" aria-label="Close (Esc)" title="Close (Esc)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg></button>
+</div>
+
+<div id="uploader" class="fb-scrim" hidden>
+  <div class="fb-dialog up-dialog" role="dialog" aria-modal="true" aria-labelledby="up-title">
+    <div class="fb-head"><h2 id="up-title">Upload to the library</h2><small class="up-total" id="up-total"></small></div>
+    <div class="up-drop" id="up-drop">
+      <p>Drop photos, videos, whole folders or a Google Takeout .zip here</p>
+      <div>
+        <button class="mx-btn small" data-act="files">Choose files…</button>
+        <button class="mx-btn small" data-act="folder">Choose folder…</button>
+      </div>
+      <input type="file" id="up-files" multiple hidden>
+      <input type="file" id="up-folder" webkitdirectory hidden>
+    </div>
+    <div class="up-dest">
+      <label for="up-dest-in">Into</label>
+      <input id="up-dest-in" list="up-dests" autocomplete="off" spellcheck="false">
+      <datalist id="up-dests"></datalist>
+      <button class="mx-btn small" data-act="mkdir">New folder…</button>
+    </div>
+    <div class="up-bar" id="up-bar" hidden><i></i></div>
+    <ol class="up-steps" id="up-steps" aria-live="polite"></ol>
+    <div class="up-summary" id="up-summary"></div>
+    <div class="up-list" id="up-list"></div>
+    <p class="up-note" id="up-note">Photos keep their full quality. Files already in the library are skipped. For a whole phone backup, a copy into Inbox in your file manager is the safest way.</p>
+    <div class="fb-foot">
+      <span class="up-sum" id="up-sum"></span>
+      <span class="spacer"></span>
+      <button class="mx-btn" data-act="close">Close</button>
+      <button class="mx-btn primary" data-act="go" disabled>Upload</button>
+      <button class="mx-btn up-run-only" data-act="stop">Cancel remaining</button>
+      <button class="mx-btn primary up-run-only" data-act="min">Minimise</button>
+      <button class="mx-btn primary up-sum-only" data-act="dismiss">Done</button>
+    </div>
+  </div>
+</div>
+
+<div id="picker" class="fb-scrim" hidden>
+  <div class="fb-dialog picker" role="dialog" aria-modal="true" aria-label="Move to folder">
+    <div class="fb-head"><h2>Move to…</h2></div>
+    <input class="pk-q" type="text" placeholder="Find a folder, or type a new name (Travel/Goa 2026)" autocomplete="off" spellcheck="false">
+    <div class="pk-list"></div>
+    <p class="pk-hint"><kbd>↑</kbd> <kbd>↓</kbd> choose · <kbd>Enter</kbd> next · <kbd>Esc</kbd> cancel</p>
+    <div class="pk-confirm" hidden>
+      <p class="pk-head"></p>
+      <div class="pk-route">
+        <div class="pk-side"><span class="pk-cap">From</span><div class="pk-from"></div></div>
+        <div class="pk-side"><span class="pk-cap">To</span><div class="pk-to"></div></div>
+      </div>
+      <div class="pk-browse">
+        <div class="pk-crumbs" aria-label="Destination path"></div>
+        <div class="pk-subs"></div>
+      </div>
+      <label class="pk-newlbl"><span>New folder inside <b class="pk-parent"></b> <small>(optional)</small></span>
+        <input class="pk-new-q" type="text" placeholder="Leave empty to move straight in" autocomplete="off" spellcheck="false" maxlength="120">
+      </label>
+      <p class="pk-notes"></p>
+      <div class="fb-foot">
+        <button class="mx-btn" data-act="pk-back">Back</button>
+        <span class="spacer"></span>
+        <button class="mx-btn primary" data-act="pk-go" disabled>Move</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="confirm" class="fb-scrim" hidden>
+  <div class="fb-dialog pc" role="alertdialog" aria-modal="true" aria-labelledby="cf-title">
+    <div class="fb-head"><h2 id="cf-title"></h2></div>
+    <p class="cf-msg"></p>
+    <div class="fb-foot">
+      <span class="spacer"></span>
+      <button class="mx-btn" data-act="no">Cancel</button>
+      <button class="mx-btn danger" data-act="yes"></button>
+    </div>
+  </div>
+</div>
+
+<div id="exporter" class="fb-scrim" hidden>
+  <div class="fb-dialog pc" role="dialog" aria-modal="true" aria-labelledby="ex-title">
+    <div class="fb-head"><h2 id="ex-title">Export resized JPEGs</h2></div>
+    <div class="ex-body">
+      <label>Max size
+        <select id="ex-size">
+          <option value="1600" selected>1600 px</option>
+          <option value="1200">1200 px</option>
+          <option value="800">800 px</option>
+          <option value="2400">2400 px</option>
+        </select>
+      </label>
+      <label>Destination
+        <select id="ex-mode">
+          <option value="zip" selected>Download ZIP</option>
+          <option value="folder">Save to folder…</option>
+        </select>
+      </label>
+      <label id="ex-folder-row" hidden>Folder path
+        <input id="ex-folder" type="text" placeholder="~/Desktop/photolib-export" autocomplete="off" spellcheck="false">
+      </label>
+    </div>
+    <div class="fb-foot">
+      <span class="spacer"></span>
+      <button class="mx-btn" data-act="cancel">Cancel</button>
+      <button class="mx-btn primary" data-act="go">Export</button>
+    </div>
+  </div>
+</div>
+
+<div id="asker" class="fb-scrim" hidden>
+  <div class="fb-dialog pc" role="dialog" aria-modal="true" aria-labelledby="ask-title">
+    <div class="fb-head"><h2 id="ask-title"></h2></div>
+    <form class="ex-body" id="ask-form">
+      <label><span id="ask-label"></span>
+        <input id="ask-in" type="text" autocomplete="off" spellcheck="false">
+      </label>
+      <small id="ask-err" class="ask-err" role="alert"></small>
+    </form>
+    <div class="fb-foot">
+      <span class="spacer"></span>
+      <button class="mx-btn" data-act="cancel">Cancel</button>
+      <button class="mx-btn primary" data-act="ok">Save</button>
+    </div>
+  </div>
+</div>
+
+<div id="evpicker" class="fb-scrim" hidden>
+  <div class="fb-dialog picker" role="dialog" aria-modal="true" aria-labelledby="evp-title">
+    <div class="fb-head"><h2 id="evp-title">Move to event…</h2></div>
+    <input class="pk-q" type="text" placeholder="Find an event by date, place or name" autocomplete="off" spellcheck="false">
+    <div class="pk-list"></div>
+    <p class="pk-hint">Nearest in time first · ↑ ↓ choose · Enter pick · Esc cancel</p>
+  </div>
+</div>
+
+<div id="albpicker" class="fb-scrim" hidden>
+  <div class="fb-dialog picker" role="dialog" aria-modal="true" aria-labelledby="albp-title">
+    <div class="fb-head"><h2 id="albp-title">Add to album…</h2></div>
+    <input class="pk-q" type="text" placeholder="Find an album, or type a new name" autocomplete="off" spellcheck="false">
+    <div class="pk-list"></div>
+    <p class="pk-hint">Virtual collections (never move or delete files) · ↑ ↓ choose · Enter pick · Esc cancel</p>
+  </div>
+</div>
+
+<nav class="m-tabs" id="m-tabs" aria-label="Sections">
+  <a href="#" data-tab="photos"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-grid"/></svg><span>Photos</span></a>
+  <a href="#search" data-tab="search"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search"/></svg><span>Search</span></a>
+  <a href="#library" data-tab="library"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-library"/></svg><span>Library</span></a>
+  <a href="#folders" data-tab="folders"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-folder"/></svg><span>Folders</span></a>
+</nav>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="/web/photos.js"></script>
+<script src="/web/organize.js"></script>
+<script src="/web/hidden.js"></script>
+<script src="/web/organised.js"></script>
+<script src="/web/memories.js"></script>
+<script src="/web/stories.js"></script>
+<script src="/web/albums.js"></script>
+<script src="/web/people.js"></script>
+<script src="/web/unzip.js"></script>
+<script src="/web/upload.js"></script>
+<script src="/web/gestures.js"></script>
+<script src="/web/mobile.js"></script>
+</body>
+</html>

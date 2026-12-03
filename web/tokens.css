@@ -1,0 +1,294 @@
+/* Themes. Five photo-first canvases, picked from the theme menu and kept in localStorage.theme:
+   dark (Midnight), oled (Obsidian), light (Daylight), warm (Warm Paper), slate (Nordic Slate).
+   Every coloured fill comes with its own text colour (…-bg / …-fg); never paint text with --paper. */
+
+/* ---------- Midnight (default) ---------- */
+:root, :root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #121215;
+  --surface: #1b1b20;
+  --raised: #202026;               /* popovers, sheets */
+  --hover: #24242b;
+  --hair: #26262d;
+  --border: #303038;
+  --chip-border: #3a3a44;
+  --track: #1f1f25;
+  --ink: #ededf2;
+  --ink-2: #c6c6ce;
+  --ink-3: #a2a2ac;
+  --faint: #8e8e99;
+  --accent: #82a9ff;
+  --accent-tint: #1d2638;
+  --primary-bg: #2c66d6;
+  --primary-fg: #ffffff;
+  --primary-hover: #3672e4;
+  --sel-bg: #2c66d6;
+  --sel-fg: #ffffff;
+  --sel-tint: #1a2335;
+  --danger: #ff6b6b;
+  --danger-bg: #d23c3c;
+  --danger-fg: #ffffff;
+  --danger-hover: #df4848;
+  --chip-on-bg: #ededf2;
+  --chip-on-fg: #121215;
+  --toast-bg: #ededf2;
+  --toast-fg: #121215;
+  --lb-bg: #0b0b0d;
+  --lb-surface: #ffffff14;
+  --lb-surface-hover: #ffffff24;
+  --lb-border: #ffffff26;
+  --lb-fg: #f0f0f4;
+  --lb-muted: #a6a6b0;
+  --lb-panel: #17171c;
+  --lb-on-bg: #f0f0f4;
+  --lb-on-fg: #0b0b0d;
+  --fav: #ff6b84;
+  --star: #f6b93b;
+  --scrim: #000000a0;
+  --bar-glass: color-mix(in srgb, var(--paper) 86%, transparent);
+  --shadow: 0 1px 2px #0006, 0 8px 24px -16px #0009;
+  --shadow-lift: 0 1px 2px #0006, 0 6px 16px -6px #00000073, 0 24px 50px -26px #0009;
+  --swatch: #121215;
+  --swatch-2: #2c66d6;
+}
+/* ---------- Obsidian: true black for OLED screens, monochrome controls ---------- */
+:root[data-theme="oled"] {
+  color-scheme: dark;
+  --paper: #000000;
+  --surface: #0f0f11;
+  --raised: #151518;
+  --hover: #1a1a1d;
+  --hair: #1c1c20;
+  --border: #29292e;
+  --chip-border: #333339;
+  --track: #121214;
+  --ink: #f4f4f6;
+  --ink-2: #cacad0;
+  --ink-3: #a4a4ac;
+  --faint: #8d8d96;
+  --accent: #e8e8ec;
+  --accent-tint: #1d1d21;
+  --primary-bg: #f4f4f6;
+  --primary-fg: #000000;
+  --primary-hover: #ffffff;
+  --sel-bg: #f4f4f6;
+  --sel-fg: #000000;
+  --sel-tint: #18181b;
+  --danger: #ff6b6b;
+  --danger-bg: #d23c3c;
+  --danger-fg: #ffffff;
+  --danger-hover: #df4848;
+  --chip-on-bg: #f4f4f6;
+  --chip-on-fg: #000000;
+  --toast-bg: #f4f4f6;
+  --toast-fg: #000000;
+  --lb-bg: #000000;
+  --lb-surface: #ffffff12;
+  --lb-surface-hover: #ffffff22;
+  --lb-border: #ffffff24;
+  --lb-fg: #f4f4f6;
+  --lb-muted: #a4a4ac;
+  --lb-panel: #0f0f11;
+  --lb-on-bg: #f4f4f6;
+  --lb-on-fg: #000000;
+  --scrim: #000000b8;
+  --swatch: #000000;
+  --swatch-2: #f4f4f6;
+}
+/* ---------- Daylight: gallery white ---------- */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --paper: #ffffff;
+  --surface: #ffffff;
+  --raised: #ffffff;
+  --hover: #f1f1f4;
+  --hair: #ebebef;
+  --border: #dedee4;
+  --chip-border: #d3d3da;
+  --track: #f0f0f3;
+  --ink: #1b1b1f;
+  --ink-2: #3c3c44;
+  --ink-3: #575760;
+  --faint: #6a6a73;
+  --accent: #1a5fd0;
+  --accent-tint: #e9f0fc;
+  --primary-bg: #1a5fd0;
+  --primary-fg: #ffffff;
+  --primary-hover: #1554bb;
+  --sel-bg: #1a5fd0;
+  --sel-fg: #ffffff;
+  --sel-tint: #eef3fc;
+  --danger: #c22f2f;
+  --danger-bg: #c62f2f;
+  --danger-fg: #ffffff;
+  --danger-hover: #b02626;
+  --chip-on-bg: #1b1b1f;
+  --chip-on-fg: #ffffff;
+  --toast-bg: #1b1b1f;
+  --toast-fg: #ffffff;
+  --lb-bg: #f7f7f9;
+  --lb-surface: #ffffffd9;
+  --lb-surface-hover: #ffffff;
+  --lb-border: #1b1b1f1f;
+  --lb-fg: #1b1b1f;
+  --lb-muted: #5f5f68;
+  --lb-panel: #ffffff;
+  --lb-on-bg: #1b1b1f;
+  --lb-on-fg: #ffffff;
+  --fav: #e0244a;
+  --star: #d98e04;
+  --scrim: #10101466;
+  --shadow: 0 1px 2px #14141408, 0 4px 14px #14141412;
+  --shadow-lift: 0 2px 4px #1414140f, 0 10px 26px #1414141a;
+  --swatch: #ffffff;
+  --swatch-2: #1a5fd0;
+}
+/* ---------- Warm Paper: archival stone, print-like ---------- */
+:root[data-theme="warm"] {
+  color-scheme: light;
+  --paper: #efe9de;
+  --surface: #f8f4ec;
+  --raised: #faf7f1;
+  --hover: #e5ddce;
+  --hair: #ddd4c3;
+  --border: #d2c7b2;
+  --chip-border: #c6b9a1;
+  --track: #e4dccc;
+  --ink: #29241c;
+  --ink-2: #463e32;
+  --ink-3: #5a5142;
+  --faint: #6a604e;
+  --accent: #4a5d24;
+  --accent-tint: #e1e3cc;
+  --primary-bg: #4a5d24;
+  --primary-fg: #fbf8f1;
+  --primary-hover: #3f501e;
+  --sel-bg: #4a5d24;
+  --sel-fg: #fbf8f1;
+  --sel-tint: #e3e2cd;
+  --danger: #a5301f;
+  --danger-bg: #a5301f;
+  --danger-fg: #fbf8f1;
+  --danger-hover: #902718;
+  --chip-on-bg: #29241c;
+  --chip-on-fg: #f8f4ec;
+  --toast-bg: #29241c;
+  --toast-fg: #f8f4ec;
+  --lb-bg: #e9e2d5;
+  --lb-surface: #faf7f1d9;
+  --lb-surface-hover: #faf7f1;
+  --lb-border: #29241c24;
+  --lb-fg: #29241c;
+  --lb-muted: #5f5545;
+  --lb-panel: #f8f4ec;
+  --lb-on-bg: #29241c;
+  --lb-on-fg: #f8f4ec;
+  --fav: #c2304a;
+  --star: #b7790a;
+  --scrim: #29241c66;
+  --shadow: 0 1px 2px #29241c0d, 0 4px 14px #29241c14;
+  --shadow-lift: 0 2px 4px #29241c12, 0 10px 26px #29241c1f;
+  --swatch: #efe9de;
+  --swatch-2: #4a5d24;
+}
+/* ---------- Nordic Slate: cool blue-grey dark ---------- */
+:root[data-theme="slate"] {
+  color-scheme: dark;
+  --paper: #141a22;
+  --surface: #1b232e;
+  --raised: #1f2834;
+  --hover: #233040;
+  --hair: #24303e;
+  --border: #2e3b4b;
+  --chip-border: #394759;
+  --track: #1a222c;
+  --ink: #e9eef5;
+  --ink-2: #c3cdd9;
+  --ink-3: #9eabbb;
+  --faint: #8a98aa;
+  --accent: #8ccbe0;
+  --accent-tint: #1b3340;
+  --primary-bg: #2b6b84;
+  --primary-fg: #ffffff;
+  --primary-hover: #327792;
+  --sel-bg: #2b6b84;
+  --sel-fg: #ffffff;
+  --sel-tint: #1a2b37;
+  --danger: #ff7a72;
+  --danger-bg: #c73c36;
+  --danger-fg: #ffffff;
+  --danger-hover: #d4473f;
+  --chip-on-bg: #e9eef5;
+  --chip-on-fg: #141a22;
+  --toast-bg: #e9eef5;
+  --toast-fg: #141a22;
+  --lb-bg: #0e131a;
+  --lb-surface: #ffffff12;
+  --lb-surface-hover: #ffffff22;
+  --lb-border: #ffffff24;
+  --lb-fg: #e9eef5;
+  --lb-muted: #9eabbb;
+  --lb-panel: #161d27;
+  --lb-on-bg: #e9eef5;
+  --lb-on-fg: #0e131a;
+  --scrim: #05080cb0;
+  --swatch: #141a22;
+  --swatch-2: #8ccbe0;
+}
+
+/* Roles shared by every theme. */
+:root {
+  --brand-solid: var(--primary-bg);
+  --green: #3f9f6e;
+  --green-tint: color-mix(in srgb, var(--green) 16%, transparent);
+  --lime: var(--accent);
+  --shadow-drawer: -8px 0 24px #0000004d;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", Inter, "Segoe UI", system-ui, sans-serif;
+  --ease: cubic-bezier(0.22, 0.61, 0.2, 1);
+  --ease-slide: cubic-bezier(0.32, 0.72, 0.24, 1);
+  --dur-1: 120ms;
+  --dur-2: 200ms;
+  --dur-3: 300ms;
+  --dur-4: 420ms;
+  --stagger: 35ms;
+  --r-sm: 8px;
+  --r: 12px;
+  --r-lg: 16px;
+  --ctl: 32px;                     /* control height in bars (desktop) */
+  --ctl-lg: 34px;                  /* buttons in dialogs */
+  --z-sticky: 10;
+  --z-nav: 20;
+  --z-overlay: 40;
+  --z-modal: 50;
+  --z-toast: 60;
+  --top: 56px;
+  --rail: 60px;                    /* collapsed sidebar (desktop) */
+  --rail-open: 224px;
+  font-family: var(--font);
+  --serif: var(--font);
+  scrollbar-color: var(--chip-border) transparent;
+}
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3 { text-wrap: balance; }
+p { text-wrap: pretty; }
+button, a { transition: background-color var(--dur-1) ease, color var(--dur-1) ease, border-color var(--dur-1) ease, opacity var(--dur-1) ease; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.global-search:focus-within, .select-wrap:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.num { font-variant-numeric: tabular-nums; }
+::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); color: var(--ink); }
+
+/* Icons (icons.js) */
+.ic { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75;
+  stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; pointer-events: none; }
+.on > .ic.fillable, [aria-pressed="true"] > .ic.fillable { fill: currentColor; }
+
+@keyframes mx-rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes mx-fade { from { opacity: 0; } }
+@keyframes mx-draw { to { stroke-dashoffset: 0; } }
+.mx-rise { animation: mx-rise var(--dur-4) var(--ease) backwards; animation-delay: calc(min(var(--i, 0), 12) * var(--stagger)); }

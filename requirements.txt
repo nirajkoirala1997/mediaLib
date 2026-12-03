@@ -1,0 +1,5 @@
+# Only needed when there is no bundled runtime/ + vendor/ next to app/ (see README "Setup").
+pillow>=11
+pillow-heif>=0.20
+numpy>=2
+onnxruntime>=1.20

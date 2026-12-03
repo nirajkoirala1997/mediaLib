@@ -1,0 +1,714 @@
+"use strict";
+/* Mobile shell: the page Connect Phone serves at /. It owns only layout and navigation:
+   the bottom tabs, the header (title, back, filter chips, search bar), the Library hub (#library), a fixed column count,
+   the touch date scrubber, and the phone's Back gesture closing whatever is open.
+   The views themselves are photos.js / memories.js / albums.js / people.js / organised.js, unchanged.
+   Gestures (2.7b): grid pinch for 2–7 columns; in the viewer a swipe carousel, drag down to close, pinch and
+   double-tap zoom with pan, long-press for Live Photos, tap to hide the buttons. The maths is in gestures.js (G).
+   Uses globals from photos.js: $, el, S, LB, route, load, goUp, pollStatus, relayout, render, drawMarks, anchor, show,
+   closeLB, toggleLive, prevURL, lbMedia, space, searchBox, searchForm, scroller, scrub, reduceMotion;
+   toggleSelect / SEL from organize.js, and UP from upload.js. Top-level names here start with M / m. */
+
+const M = { session: null, role: null, searchOpen: false, cols: 4 };
+const M_COLS = [2, 7];                                   // pinch range (2.7b steps through it)
+const M_TITLES = { photos: "Photos", search: "Search", favourites: "Favourites", albums: "Albums", people: "People",
+                   memories: "Memories", folders: "Folders", organised: "Review", trash: "Trash", library: "Library" };
+// Everything the Library tab holds: the hub itself and the views it opens (photos.js HUB_KIDS: Back returns to the hub).
+const M_LIB = new Set(["library", ...HUB_KIDS]);
+
+/* ---------- columns: a fixed count instead of the desktop's target tile size ---------- */
+function mSetCols(n, keepAnchor = true) {
+  n = Math.min(M_COLS[1], Math.max(M_COLS[0], Math.round(n) || 4));
+  M.cols = S.fixedCols = n;
+  localStorage.mobileCols = n;
+  if (S.D) relayout(!keepAnchor);
+}
+M.cols = S.fixedCols = Math.min(M_COLS[1], Math.max(M_COLS[0], +localStorage.mobileCols || 4));
+LB.info = false;                                         // on a phone the Info sheet covers the buttons: start closed
+// --lbbar (the height the button bar takes) is measured by photos.js.
+
+/* ---------- filter chips drive the hidden selects photos.js already listens to ---------- */
+const mChips = $("#filters");
+function mSyncChips() {
+  const type = $("#ftype").value, fav = $("#ffav").checked, star = $("#fstars").value !== "0";
+  for (const b of mChips.querySelectorAll("[data-chip]")) {
+    const c = b.dataset.chip;
+    const on = c === "all" ? type === "all" && !fav && !star : c === "fav" ? fav : c === "star" ? star : type === c;
+    b.setAttribute("aria-pressed", String(on));
+  }
+}
+mChips.addEventListener("click", e => {
+  const c = e.target.closest("[data-chip]")?.dataset.chip;
+  if (!c) return;
+  const set = (node, prop, v) => { if (node[prop] !== v) { node[prop] = v; node.dispatchEvent(new Event("change")); } };
+  if (c === "all") { set($("#ffav"), "checked", false); set($("#fstars"), "value", "0"); set($("#ftype"), "value", "all"); }
+  else if (c === "fav") set($("#ffav"), "checked", !$("#ffav").checked);
+  else if (c === "star") set($("#fstars"), "value", $("#fstars").value === "0" ? "1" : "0");
+  else set($("#ftype"), "value", $("#ftype").value === c ? "all" : c);
+  mSyncChips();
+});
+
+/* ---------- header and tabs follow the route ---------- */
+function mTab(r) {
+  if (M.searchOpen || r.view === "search" || location.hash === "#search") return "search";
+  if (M_LIB.has(r.view)) return "library";
+  return r.view === "folders" ? "folders" : "photos";
+}
+// m-sub: below a view's top level (an album, a person, a folder): the view's own breadcrumbs show.
+function mSub(r) {
+  return Boolean(r.albumId || r.personId || r.eventId || r.view === "search"
+    || (r.view === "folders" && r.folder !== ROOT_DIR) || (r.view === "organised" && r.mode !== "tree")
+    || (r.view === "organised" && r.opath));
+}
+// m-deep: Back shows. Also at the top of a view opened from the Library hub (Back returns to the hub).
+const mDeep = r => mSub(r) || HUB_KIDS.has(r.view);
+function mSync() {
+  const r = route(), tab = mTab(r);
+  for (const a of document.querySelectorAll("#m-tabs a")) {
+    a.classList.toggle("on", a.dataset.tab === tab);
+    if (a.dataset.tab === tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  }
+  $("#m-title").textContent = M_TITLES[r.view] || "Photos";
+  const deep = mDeep(r);
+  $("#m-back").hidden = !deep;
+  document.body.classList.toggle("m-deep", deep);
+  document.body.classList.toggle("m-sub", mSub(r));
+  $("#searchform").hidden = tab !== "search";
+  document.body.dataset.view = r.view;
+  mSyncChips();
+  mHubShow(r.view === "library");
+}
+window.addEventListener("hashchange", () => {
+  if (route().view !== "search" && location.hash !== "#search") M.searchOpen = false;
+  mSync();
+});
+$("#m-back").addEventListener("click", () => goUp());
+
+$("#m-tabs").addEventListener("click", e => {
+  const a = e.target.closest("a[data-tab]");
+  if (!a) return;
+  if (a.dataset.tab === "search") {
+    e.preventDefault();
+    if (searchBox.hidden) return toast("Search isn't ready: the computer hasn't built a search index yet");
+    M.searchOpen = true;
+    mSync();
+    searchBox.focus();
+    return;
+  }
+  M.searchOpen = false;
+  // Tapping the tab you're on goes to its top (Google Photos does the same).
+  const here = mTab(route()) === a.dataset.tab;
+  if (here && location.hash === a.getAttribute("href").replace(/^#$/, "")) {
+    e.preventDefault();
+    scroller.scrollTo({ top: 0, behavior: reduceMotion.matches ? "auto" : "smooth" });
+  }
+  mSync();
+});
+searchBox.addEventListener("keydown", e => {
+  if (e.key === "Escape" && route().view !== "search") { M.searchOpen = false; mSync(); searchBox.blur(); }
+});
+searchForm.addEventListener("submit", () => searchBox.blur());        // hide the keyboard; photos.js routes the query
+
+/* ---------- Library hub (#library): quick tiles, then Albums, People and Memories rows, each with View all ---------- */
+const mHub = $("#m-hub");
+let mHubSeq = 0;
+function mHubShow(on) {
+  mHub.hidden = !on;
+  if (on) mHubDraw();
+}
+function mHubSection(title, href, cls, extra) {
+  const sec = el("section", `hub-sec ${cls}`), head = el("header", "hub-head"), row = el("div", "hub-row");
+  head.append(el("h2", null, title));
+  if (extra) head.append(extra);
+  const all = el("a", "hub-all", "View all");
+  all.href = href;
+  all.setAttribute("aria-label", `View all ${title.toLowerCase()}`);
+  head.append(all);
+  row.append(...Array.from({ length: 3 }, () => el("span", "hub-skel")));   // until the data is in
+  sec.append(head, row);
+  return [sec, row];
+}
+function mHubTile(href, ic, label, sub, cls = "") {
+  const a = el("a", `hub-tile ${cls}`);
+  a.href = href;
+  const badge = el("span", "hub-ic");
+  badge.innerHTML = icon(ic);
+  const txt = el("span", "hub-txt");
+  txt.append(el("b", null, label), el("small", null, sub));
+  a.append(badge, txt);
+  return a;
+}
+const mPlural = (n, one, many) => `${fmtN(n)} ${n === 1 ? one : many}`;
+async function mHubDraw() {
+  const seq = ++mHubSeq;
+  const st = M.state || {};
+  const quick = el("div", "hub-quick");
+  const memTile = mHubTile("#memories", "sparkle", "Memories", "Stories and trips");
+  // Each tile by name, never by position: the order can change, the counts must not land on the wrong one.
+  const mCount = (n, none) => n ? mPlural(n, "item", "items") : none;
+  const favTile = mHubTile("#favourites", "heart", "Favourites", st.favourites != null ? mPlural(st.favourites, "photo", "photos") : "Your hearts");
+  const hidTile = mHubTile("#hidden", "eyeoff", "Hidden", st.hidden != null ? mCount(st.hidden, "Nothing hidden") : "Out of sight", "admin-only");
+  const trashTile = mHubTile("#trash", "trash", "Trash", st.trash != null ? mCount(st.trash, "Empty") : "Deleted items", "admin-only");
+  quick.append(favTile, memTile, mHubTile("#organised", "review", "Review", "Proposed folders", "admin-only"), hidTile, trashTile);
+  const newBtn = el("button", "hub-new");
+  newBtn.type = "button";
+  newBtn.innerHTML = `${icon("plus")}<span>New</span>`;
+  newBtn.setAttribute("aria-label", "New album");
+  newBtn.onclick = () => albCreatePrompt(null);
+  const [albSec, albRow] = mHubSection("Albums", "#albums", "hub-albums", newBtn);
+  const [pplSec, pplRow] = mHubSection("People", "#people", "hub-people");
+  const [memSec, memRow] = mHubSection("Memories & trips", "#memories", "hub-mem");
+  mHub.replaceChildren(quick, albSec, pplSec, memSec);
+
+  const json = u => fetch(u).then(r => r.ok ? r.json() : null).catch(() => null);
+  json("/api/state").then(s => {
+    if (seq !== mHubSeq || !s) return;
+    M.state = s;
+    favTile.querySelector("small").textContent = mPlural(s.favourites, "photo", "photos");
+    if (s.hidden != null) hidTile.querySelector("small").textContent = mCount(s.hidden, "Nothing hidden");   // null: Guest
+    trashTile.querySelector("small").textContent = mCount(s.trash, "Empty");
+  });
+  json("/api/albums").then(d => {
+    if (seq !== mHubSeq) return;
+    const albs = d?.albums || [];
+    albRow.replaceChildren(...albs.slice(0, 12).map(a => {
+      const c = el("a", "hub-cover");
+      c.href = `#albums/${a.id}`;
+      if (a.cover) { const img = el("img"); img.alt = ""; img.loading = "lazy"; img.decoding = "async"; img.src = `/thumb/${a.cover}.webp`; c.append(img); }
+      else c.classList.add("blank");
+      const cap = el("span", "hub-cap");
+      cap.append(el("b", null, a.name), el("small", null, a.n ? mPlural(a.n, "item", "items") : "Empty"));
+      c.append(cap);
+      return c;
+    }));
+    if (!albs.length) {
+      const mk = el("button", "hub-create");
+      mk.type = "button";
+      mk.innerHTML = `<span class="hub-ic">${icon("plus")}</span>`;
+      mk.append(el("b", null, "Create album"), el("small", null, "Collect photos without moving files"));
+      mk.onclick = () => albCreatePrompt(null);
+      albRow.replaceChildren(mk);
+    }
+  });
+  json("/api/people").then(d => {
+    if (seq !== mHubSeq) return;
+    const named = (d?.people || []).filter(p => !p.auto);
+    pplRow.replaceChildren(...named.slice(0, 16).map(p => {
+      const c = el("a", "hub-person");
+      c.href = `#people/${p.id}`;
+      const face = el("span", "hub-face");
+      if (p.cover) { const img = el("img"); img.alt = ""; img.loading = "lazy"; img.decoding = "async"; img.src = `/face/${p.cover}.webp`; face.append(img); }
+      c.append(face, el("b", null, p.name), el("small", null, mPlural(p.photos, "photo", "photos")));
+      return c;
+    }));
+    if (!named.length) {
+      const hint = el("a", "hub-hint");
+      hint.href = "#people";
+      hint.innerHTML = `<span class="hub-ic">${icon("people")}</span>`;
+      hint.append(el("b", null, d?.faces ? "Name the people you see most" : "No faces found yet"),
+                  el("small", null, d?.faces ? "Open People and give a group a name" : "The computer's face scan finds them"));
+      pplRow.replaceChildren(hint);
+    }
+  });
+  stLoad().then(data => {
+    if (seq !== mHubSeq) return;
+    const stories = data?.stories || [];
+    memTile.querySelector("small").textContent = !stories.length ? "Stories and trips"
+      : stAllSeen() ? "All caught up" : mPlural(stories.length, "story today", "stories today");
+    const trips = (data?.events || []).filter(e => e.kind === "trip").slice(0, 10).map(e => {
+      const c = el("a", "hub-cover trip");
+      c.href = `#memories/${e.id}`;
+      if (e.cover) { const img = el("img"); img.alt = ""; img.loading = "lazy"; img.decoding = "async"; img.src = `/thumb/${e.cover}.webp`; c.append(img); }
+      const cap = el("span", "hub-cap");
+      cap.append(el("b", null, e.name), el("small", null, [e.year, e.place && !e.name.includes(e.place) ? e.place : null].filter(Boolean).join(" · ")));
+      c.append(cap);
+      return c;
+    });
+    memRow.replaceChildren(...stories.map((s, k) => stCard(s, k, "hub")), ...trips);
+    memRow.classList.add("st-row");
+    memRow.dataset.size = "hub";
+    if (!stories.length && !trips.length) {
+      const hint = el("a", "hub-hint");
+      hint.href = "#memories";
+      hint.innerHTML = `<span class="hub-ic">${icon("sparkle")}</span>`;
+      hint.append(el("b", null, "No stories today"), el("small", null, "Past trips and this day in earlier years show here"));
+      memRow.replaceChildren(hint);
+    }
+    stPaintSeen();
+  });
+}
+mHub.addEventListener("click", e => {
+  const c = e.target.closest(".st-card[data-k]");
+  if (c) stOpen(+c.dataset.k, c);
+});
+
+/* ---------- Back gesture: closes the viewer, a sheet or a story before it leaves the view ---------- */
+const M_OVERLAYS = [LB.el, STP, ...document.querySelectorAll(".fb-scrim")];
+const mOpen = () => M_OVERLAYS.filter(o => !o.hidden);
+let mPopped = 0;                                         // Back presses whose overlay hasn't finished closing
+const mWatch = new MutationObserver(recs => {
+  for (const rec of recs) {
+    const nowOpen = !rec.target.hidden, wasOpen = rec.oldValue === null;
+    if (nowOpen === wasOpen) continue;
+    if (nowOpen) history.pushState({ mOverlay: true }, "");
+    else if (mPopped) mPopped--;                         // closed by Back: its entry is already gone
+    else if (history.state?.mOverlay) history.back();    // closed by a button or Escape: drop our entry
+  }
+});
+for (const o of M_OVERLAYS) mWatch.observe(o, { attributes: true, attributeFilter: ["hidden"], attributeOldValue: true });
+window.addEventListener("popstate", () => {
+  if (!mOpen().length) return;
+  mPopped++;
+  // Each module closes its own overlay (topmost first) on Escape: one code path for the keyboard and Back.
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+});
+
+/* ---------- date scrubber: shown while scrolling or dragging, bubble while dragging ---------- */
+let mScrollTimer = 0;
+scroller.addEventListener("scroll", () => {
+  document.body.classList.add("m-scrolling");
+  clearTimeout(mScrollTimer);
+  mScrollTimer = setTimeout(() => { if (!scrub.classList.contains("drag")) document.body.classList.remove("m-scrolling"); }, 1400);
+}, { passive: true });
+scrub.addEventListener("pointerdown", () => { scrub.classList.add("drag"); document.body.classList.add("m-scrolling"); });
+for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) scrub.addEventListener(ev, () => {
+  scrub.classList.remove("drag");
+  $(".tip", scrub).hidden = true;
+  clearTimeout(mScrollTimer);
+  mScrollTimer = setTimeout(() => document.body.classList.remove("m-scrolling"), 1400);
+});
+
+/* ---------- grid pinch: 2 … 7 columns, the photo under the fingers stays put ---------- */
+const mTouchMid = ts => ({ x: (ts[0].clientX + ts[1].clientX) / 2, y: (ts[0].clientY + ts[1].clientY) / 2 });
+const mTouchDist = ts => Math.hypot(ts[0].clientX - ts[1].clientX, ts[0].clientY - ts[1].clientY) || 1;
+let mPinch = null;
+
+function mGridAnchor(mid) {
+  // The tile under the fingers, and how far down it they are, so the re-layout can put it back.
+  const t = document.elementFromPoint(mid.x, mid.y)?.closest?.(".tile");
+  if (t) {
+    const b = t.getBoundingClientRect();
+    return { i: +t.dataset.i, frac: Math.min(1, Math.max(0, (mid.y - b.top) / b.height)) };
+  }
+  const a = anchor();                                    // between rows or on a header: the top photo
+  return a ? { i: a.i, frac: 0 } : null;
+}
+
+function mGridCommit(cols, mid) {
+  const a = mGridAnchor(mid), sr = scroller.getBoundingClientRect();
+  M.cols = S.fixedCols = cols;
+  localStorage.mobileCols = cols;
+  relayout(true);
+  if (a && S.rows.length) {
+    scroller.scrollTop = G.keepUnder(S.rows[S.rowOf[a.i]].y, S.cell, a.frac, mid.y - sr.top, space.offsetTop);
+    render();
+    drawMarks();
+  }
+}
+
+scroller.addEventListener("touchstart", e => {
+  if (e.touches.length !== 2 || !S.D || !S.n || !space.offsetHeight) return;
+  mPinch = { d0: mTouchDist(e.touches), cols0: M.cols, cols: M.cols };
+  space.style.transition = "none";
+}, { passive: true });
+scroller.addEventListener("touchmove", e => {
+  if (!mPinch || e.touches.length !== 2) return;
+  e.preventDefault();                                    // no page zoom, no scroll while pinching
+  const scale = mTouchDist(e.touches) / mPinch.d0, mid = mTouchMid(e.touches);
+  const cols = G.colStep(mPinch.cols0, scale, M_COLS[0], M_COLS[1]);
+  if (cols !== mPinch.cols) { mPinch.cols = cols; mGridCommit(cols, mid); }
+  const sb = space.getBoundingClientRect();
+  space.style.transformOrigin = `${mid.x - sb.left}px ${mid.y - sb.top}px`;
+  space.style.transform = `scale(${G.residual(mPinch.cols0, mPinch.cols, scale)})`;
+}, { passive: false });
+function mPinchEnd(e) {
+  if (!mPinch || e.touches.length) return;
+  mPinch = null;
+  space.style.transition = reduceMotion.matches ? "none" : "transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)";
+  space.style.transform = "";
+}
+scroller.addEventListener("touchend", mPinchEnd);
+scroller.addEventListener("touchcancel", mPinchEnd);
+
+/* ---------- viewer: swipe carousel, drag down to close, pinch / double-tap zoom, pan, long-press Live ---------- */
+const MV = { z: 1, px: 0, py: 0, mode: null, t0: null, last: null, strip: null, tapAt: 0, tapTimer: 0,
+             pressTimer: 0, pressedLive: false, busy: false };
+const mvImg = () => lbMedia.querySelector("img");
+const mvEase = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+
+function mvApply(animate) {
+  const img = mvImg();
+  if (!img) return;
+  img.style.transition = animate && !reduceMotion.matches ? `transform 220ms ${mvEase}` : "none";
+  img.style.transform = MV.z === 1 && !MV.px && !MV.py ? "" : `translate(${MV.px}px, ${MV.py}px) scale(${MV.z})`;
+  LB.el.classList.toggle("m-zoomed", MV.z > 1);
+}
+function mvClamp() {
+  const img = mvImg(), box = lbMedia.getBoundingClientRect();
+  if (!img) return;
+  MV.z = G.clampScale(MV.z);
+  if (MV.z < 1.04) { MV.z = 1; MV.px = MV.py = 0; return; }
+  // A turned Original (mOrigFit) is drawn sideways: its on-screen width is its layout height.
+  const side = /^(90|270)deg$/.test(img.style.rotate), w = side ? img.clientHeight : img.clientWidth, h = side ? img.clientWidth : img.clientHeight;
+  Object.assign(MV, (({ x, y }) => ({ px: x, py: y }))(G.clampPan(MV.px, MV.py, MV.z, w, h, box.width, box.height)));
+}
+// A new photo (show(), Live, closing) starts unzoomed, and the drag styles go.
+new MutationObserver(() => {
+  MV.z = 1; MV.px = MV.py = 0;
+  LB.el.classList.remove("m-zoomed");
+}).observe(lbMedia, { childList: true });
+const mvFocal = p => {                                   // a point relative to the centre of the photo's box
+  const b = lbMedia.getBoundingClientRect();
+  return { x: p.x - (b.left + b.width / 2), y: p.y - (b.top + b.height / 2) };
+};
+
+function mvZoomTo(z, p) {
+  const f = mvFocal(p), n = G.zoomAt(MV.z, MV.px, MV.py, f.x, f.y, z);
+  MV.z = z; MV.px = n.x; MV.py = n.y;
+  mvClamp();
+  mvApply(true);
+}
+
+/* Neighbours ride along while swiping, so the next photo slides in rather than popping in. */
+function mvGhost(j) {
+  const g = el("div", "m-ghost");
+  if (j < 0 || j >= S.n) return g;
+  if (S.D.ok[j] === 1) {
+    const img = new Image();
+    img.alt = ""; img.draggable = false; img.src = prevURL(j);
+    g.append(img);
+  }
+  return g;
+}
+function mvStrip() {
+  if (MV.strip) return MV.strip;
+  const prev = mvGhost(LB.i - 1), next = mvGhost(LB.i + 1);
+  for (const g of [prev, next]) Object.assign(g.style, {             // the same box as the photo
+    top: `${lbMedia.offsetTop}px`, left: `${lbMedia.offsetLeft}px`,
+    width: `${lbMedia.clientWidth}px`, height: `${lbMedia.clientHeight}px`, paddingTop: getComputedStyle(lbMedia).paddingTop });
+  MV.strip = { prev, next };
+  LB.el.append(prev, next);
+  return MV.strip;
+}
+function mvSlide(dx, animate) {
+  const W = lbMedia.clientWidth, tr = animate && !reduceMotion.matches ? `transform 240ms ${mvEase}` : "none";
+  lbMedia.style.transition = tr;
+  lbMedia.style.transform = dx ? `translateX(${dx}px)` : "";
+  if (!MV.strip) return;
+  for (const [g, off] of [[MV.strip.prev, -W - 16], [MV.strip.next, W + 16]]) {
+    g.style.transition = tr;
+    g.style.transform = `translateX(${dx + off}px)`;
+  }
+}
+function mvDropStrip() {
+  if (!MV.strip) return;
+  MV.strip.prev.remove(); MV.strip.next.remove();
+  MV.strip = null;
+}
+function mvSettle(dir) {
+  const W = lbMedia.clientWidth;
+  MV.busy = true;
+  mvSlide(dir ? -dir * (W + 16) : 0, true);
+  setTimeout(() => {
+    const ghost = dir && (dir > 0 ? MV.strip?.next : MV.strip?.prev)?.querySelector("img");
+    if (dir) show(LB.i + dir, ghost?.complete && ghost.naturalWidth ? ghost : undefined);   // the ghost becomes the photo
+    mvSlide(0, false);
+    mvDropStrip();
+    MV.busy = false;
+  }, reduceMotion.matches ? 0 : 240);     // = mvSlide's transition: unlock as soon as it lands
+}
+
+function mvDim(a) {
+  LB.el.style.background = a == null ? "" : `rgba(11, 11, 14, ${0.97 * a})`;
+  LB.el.classList.toggle("m-dragging", a != null);
+}
+
+function mvEnd() {
+  clearTimeout(MV.pressTimer);
+  if (MV.pressedLive) { MV.pressedLive = false; if (LB.livePlaying) show(LB.i); }
+}
+
+/* A video swipes and drags like a photo, except where its own controls are: the bottom strip (play, scrubber,
+   volume, full screen) belongs to the player. */
+function mvOnControls(target, p) {
+  const v = target.closest?.("video");
+  if (!v) return false;
+  const b = v.getBoundingClientRect();
+  return p.y > b.bottom - Math.min(72, b.height * 0.3);
+}
+
+LB.el.addEventListener("touchstart", e => {
+  if (MV.busy || e.target.closest(".bar, .info, .close, .m-ghost")) return;
+  clearTimeout(MV.pressTimer);
+  if (e.touches.length === 2) {
+    if (S.D.v[LB.i] || !mvImg()) return (MV.mode = null);
+    if (MV.mode === "swipe") mvSettle(0);
+    if (MV.mode === "dismiss") { lbMedia.style.transform = ""; mvDim(null); }
+    MV.mode = "pinch";
+    MV.t0 = { d: mTouchDist(e.touches), z: MV.z, px: MV.px, py: MV.py, mid: mTouchMid(e.touches) };
+    return;
+  }
+  if (e.touches.length !== 1) return;
+  const t = e.touches[0];
+  MV.mode = "tap";
+  MV.t0 = { x: t.clientX, y: t.clientY, px: MV.px, py: MV.py, time: e.timeStamp };
+  MV.last = { x: t.clientX, y: t.clientY, time: e.timeStamp, vx: 0, vy: 0 };
+  // Long-press plays a Live Photo for as long as the finger stays down.
+  if (LB.pairId && !LB.livePlaying && MV.z === 1)
+    MV.pressTimer = setTimeout(() => { if (MV.mode === "tap") { MV.mode = "press"; MV.pressedLive = true; toggleLive(); } }, 450);
+}, { passive: true });
+
+LB.el.addEventListener("touchmove", e => {
+  if (!MV.mode || MV.mode === "press") return;
+  if (MV.mode === "pinch") {
+    if (e.touches.length !== 2) return;
+    e.preventDefault();
+    const s = MV.t0, mid = mTouchMid(e.touches), z = Math.min(5, Math.max(0.8, s.z * mTouchDist(e.touches) / s.d));
+    const f = mvFocal(s.mid), n = G.zoomAt(s.z, s.px, s.py, f.x, f.y, z);
+    MV.z = z; MV.px = n.x + (mid.x - s.mid.x); MV.py = n.y + (mid.y - s.mid.y);
+    return mvApply(false);
+  }
+  const t = e.touches[0], dx = t.clientX - MV.t0.x, dy = t.clientY - MV.t0.y;
+  const dt = Math.max(1, e.timeStamp - MV.last.time);
+  MV.last = { x: t.clientX, y: t.clientY, time: e.timeStamp,
+              vx: (t.clientX - MV.last.x) / dt, vy: (t.clientY - MV.last.y) / dt };
+  if (MV.mode === "tap") {
+    if (Math.hypot(dx, dy) < 10) return;
+    clearTimeout(MV.pressTimer);
+    if (mvOnControls(e.target, MV.t0)) return (MV.mode = null);    // the video's own controls (scrubbing, volume)
+    MV.mode = MV.z > 1 ? "pan" : Math.abs(dx) > Math.abs(dy) ? "swipe" : dy > 0 ? "dismiss" : null;
+    if (!MV.mode) return;
+  }
+  e.preventDefault();
+  if (MV.mode === "pan") {
+    MV.px = MV.t0.px + dx; MV.py = MV.t0.py + dy;
+    return mvApply(false);
+  }
+  if (MV.mode === "swipe") {
+    mvStrip();
+    const free = dx < 0 ? LB.i < S.n - 1 : LB.i > 0;
+    return mvSlide(G.resist(dx, free), false);
+  }
+  if (MV.mode === "dismiss") {
+    const k = Math.max(0.7, 1 - Math.max(0, dy) / 1400);
+    lbMedia.style.transition = "none";
+    lbMedia.style.transform = `translate(${dx * 0.5}px, ${Math.max(0, dy)}px) scale(${k})`;
+    mvDim(G.dimFor(dy, lbMedia.clientHeight));
+  }
+}, { passive: false });
+
+LB.el.addEventListener("touchend", e => {
+  const mode = MV.mode;
+  if (mode === "pinch") {
+    if (e.touches.length) return;                       // one finger still down: wait for it
+    MV.mode = null;
+    mvClamp();
+    return mvApply(true);
+  }
+  mvEnd();
+  MV.mode = null;
+  if (!mode || mode === "press") return;
+  const t = e.changedTouches[0], dx = t.clientX - MV.t0.x, dy = t.clientY - MV.t0.y;
+  if (mode === "swipe") return mvSettle(G.swipe(dx, MV.last.vx, lbMedia.clientWidth, LB.i > 0, LB.i < S.n - 1));
+  if (mode === "dismiss") {
+    if (G.dismiss(dy, MV.last.vy, lbMedia.clientHeight)) {
+      lbMedia.style.transition = "none";
+      closeLB(false);                                    // the photo shrinks into its tile from where it was dropped
+      setTimeout(() => { lbMedia.style.transform = ""; mvDim(null); }, 400);
+    } else {
+      lbMedia.style.transition = reduceMotion.matches ? "none" : `transform 220ms ${mvEase}`;
+      lbMedia.style.transform = "";
+      mvDim(null);
+    }
+    return;
+  }
+  if (mode === "pan") { mvClamp(); return mvApply(true); }
+  // A tap. Not on a video (its controls need the click: play/pause anywhere on it), and the browser's own
+  // click/dblclick is stopped.
+  if (e.target.closest("video")) return;
+  e.preventDefault();
+  const now = e.timeStamp, p = { x: t.clientX, y: t.clientY };
+  if (now - MV.tapAt < 300 && Math.hypot(p.x - MV.tapP.x, p.y - MV.tapP.y) < 40) {
+    clearTimeout(MV.tapTimer);
+    MV.tapAt = 0;
+    if (S.D.v[LB.i] || !mvImg()) return;
+    return MV.z > 1 ? (MV.z = 1, MV.px = MV.py = 0, mvApply(true)) : mvZoomTo(2.5, p);
+  }
+  MV.tapAt = now; MV.tapP = p;
+  if (!lbInfo.hidden) { clearTimeout(MV.tapTimer); return toggleInfo(); }   // a tap on the photo closes Info first
+  // One tap shows or hides the buttons (after a pause, so a double tap doesn't flicker them).
+  MV.tapTimer = setTimeout(() => LB.el.classList.toggle("m-bare"), 300);
+}, { passive: false });
+LB.el.addEventListener("touchcancel", () => {
+  mvEnd();
+  if (MV.mode === "swipe") mvSettle(0);
+  if (MV.mode === "dismiss") { lbMedia.style.transform = ""; mvDim(null); }
+  if (MV.mode === "pinch" || MV.mode === "pan") { mvClamp(); mvApply(true); }
+  MV.mode = null;
+});
+// iOS Safari's own page pinch would fight the photo's.
+for (const ev of ["gesturestart", "gesturechange"]) document.addEventListener(ev, e => e.preventDefault());
+
+/* ---------- Original: the full-resolution file, loaded in place over the preview (not a new tab) ---------- */
+const mOrigBtn = $("[data-act=original]", LB.el);
+mOrigBtn.removeAttribute("target");
+function mOrigReset() { mOrigBtn.classList.remove("on", "busy"); mOrigBtn.textContent = "Original"; }
+LB.el.addEventListener("click", async e => {
+  if (!e.target.closest("[data-act=original]")) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  const i = LB.i, img = mvImg();
+  if (i < 0 || S.D.v[i]) {
+    const vid = lbMedia.querySelector("video");
+    return toast(vid?.dataset.fallback ? "Converted for browser playback — use Download for the original" : "This is already the original video");
+  }
+  if (!img || mOrigBtn.classList.contains("on") || mOrigBtn.classList.contains("busy")) return;
+  mOrigBtn.classList.add("busy");
+  mOrigBtn.textContent = "Loading…";
+  const full = new Image();
+  full.src = `/original/${S.D.id[i]}`;
+  try { await full.decode(); }
+  catch {
+    if (LB.i === i) mOrigReset();
+    return toast("This browser can't show the original's format (HEIC on Android?): the preview stays");
+  }
+  if (LB.i !== i || mvImg() !== img) return;          // moved on meanwhile
+  // The preview has the app's own rotation baked in; the original doesn't, so turn it the same way.
+  const ro = (S.D.ro?.[i] || 0) % 360;
+  if (ro) { img.style.rotate = `${ro}deg`; mOrigFit(img); }
+  img.src = full.src;                                  // same element: zoom and pan carry on
+  mOrigBtn.classList.remove("busy");
+  mOrigBtn.classList.add("on");
+  mOrigBtn.textContent = `Original · ${full.naturalWidth}×${full.naturalHeight}`;
+}, true);
+new MutationObserver(mOrigReset).observe(lbMedia, { childList: true });
+/* A sideways Original: the space it may fill is the viewer's box with width and height swapped. Measured from the box
+   (minus its top padding), again whenever the phone turns or the bar changes height. */
+function mOrigFit(img) {
+  if (!/^(90|270)deg$/.test(img.style.rotate)) return;
+  const cs = getComputedStyle(lbMedia), w = lbMedia.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
+        h = lbMedia.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+  img.style.maxWidth = `${Math.max(0, h)}px`;
+  img.style.maxHeight = `${Math.max(0, w)}px`;
+}
+new ResizeObserver(() => {
+  const img = mvImg();
+  if (!img) return;
+  mOrigFit(img);
+  if (MV.z > 1) { mvClamp(); mvApply(false); }
+}).observe(lbMedia);   // a new photo starts at the preview
+
+/* ---------- long-press a photo to start selecting (then taps select, as on the desktop) ---------- */
+let mHold = null, mHeld = false;
+// Long-press a folder card in Folders (not as Guest) to start selecting folders, then taps select them.
+const mFolderCard = e => S.view === "folders" && M.role !== "guest" && e.target.closest(".fcard")?.querySelector(".chk")
+  ? e.target.closest(".fcard") : null;
+scroller.addEventListener("touchstart", e => {
+  const one = e.touches.length === 1, t = one && e.target.closest(".tile"), c = one && !t && mFolderCard(e);
+  clearTimeout(mHold?.timer);
+  mHold = null;
+  if (!(t && !SEL.size) && !(c && !FSEL.size)) return;
+  const p = e.touches[0];
+  mHold = { x: p.clientX, y: p.clientY, timer: setTimeout(() => {
+    mHeld = true;
+    if (t) toggleSelect(+t.dataset.i); else toggleFolder(c.dataset.path);
+    navigator.vibrate?.(12);
+  }, 450) };
+}, { passive: true });
+scroller.addEventListener("touchmove", e => {
+  if (mHold && Math.hypot(e.touches[0].clientX - mHold.x, e.touches[0].clientY - mHold.y) > 10) {
+    clearTimeout(mHold.timer); mHold = null;
+  }
+}, { passive: true });
+scroller.addEventListener("touchend", () => { clearTimeout(mHold?.timer); mHold = null; });
+scroller.addEventListener("click", e => {             // the click that ends a long-press doesn't open the photo
+  if (mHeld) { mHeld = false; e.stopPropagation(); e.preventDefault(); }
+}, true);
+scroller.addEventListener("contextmenu", e => { if (e.target.closest(".tile") || mFolderCard(e)) e.preventDefault(); });
+
+/* ---------- what this session may do ---------- */
+async function mSession() {
+  let s = {};
+  try { s = await (await fetch("/api/state")).json(); } catch { /* shown by load() */ }
+  M.state = s;
+  M.session = s.session || "local";
+  // The server decides and enforces the role; the page only hides what it would refuse. The computer's own preview acts as Admin.
+  M.role = s.role || (M.session === "local" ? "admin" : "guest");
+  document.body.classList.add(M.role);
+  hidGuestGuard();                                       // hidden.js: no Hidden view for a Guest
+  if (M.session === "phone") document.body.classList.add("phone");
+  UP.phone = M.role !== "admin";                       // a Guest uploads into Inbox only, one at a time
+  $("#up-files").accept = "image/*,video/*";
+  $("#up-note").textContent = "Keep this screen on until the uploads finish: a phone stops them when it locks. " +
+    "If that happens, pick the same photos again: the ones that already arrived are skipped.";
+  if (UP.phone) $("#up-title").textContent = `Upload to ${INBOX_DIR}`;
+}
+
+mSession().then(() => { mSync(); load(); pollStatus(); });
+
+/* ---------- the selection bar on a phone: ×, the count, the one or two main actions, and ••• for the rest ----------
+   Which buttons a view offers is decided by photos.css (body.in-*, .guest, selecting-folders); this only picks, among
+   the ones that are on, which stay on the bar (.m-pri) and lists the others in the Options sheet. */
+const M_SEL_FIRST = ["restore", "unhide", "dateaccept", "dupetrash", "orgmove", "delete", "move", "albumrem", "albumadd"];
+const mSelBar = $("#selbar");
+function mSelOffered() {
+  mSelBar.classList.add("m-measure");                      // the desktop's rules alone: what this view offers
+  const on = [...mSelBar.querySelectorAll(".mx-btn[data-act]")].filter(b => !b.hidden && getComputedStyle(b).display !== "none");
+  mSelBar.classList.remove("m-measure");
+  return on;
+}
+function mSelSync() {
+  if (mSelBar.hidden) return;
+  const on = mSelOffered(), rank = b => { const k = M_SEL_FIRST.indexOf(b.dataset.act); return k < 0 ? 99 : k; };
+  const pri = new Set([...on].filter(b => rank(b) < 99).sort((a, b) => rank(a) - rank(b)).slice(0, 2));
+  for (const b of mSelBar.querySelectorAll(".mx-btn[data-act]")) {
+    b.classList.toggle("m-pri", pri.has(b));
+    if (pri.has(b) && b.querySelector(".ic")) b.setAttribute("aria-label", b.textContent.trim());
+  }
+  $("[data-act=more]", mSelBar).hidden = on.length === pri.size;
+}
+const mIconOf = b => b.querySelector("use")?.getAttribute("href")?.slice(3) || null;
+$("[data-act=more]", mSelBar).addEventListener("click", e => {
+  const btn = e.currentTarget, rest = mSelOffered().filter(b => !b.classList.contains("m-pri"));
+  openMenu(btn, rest.map(b => ({ label: b.textContent.trim(), icon: mIconOf(b), danger: b.dataset.act === "delete",
+                                  run: () => b.click() })), { title: $(".n", mSelBar).textContent });
+});
+
+/* ---------- the viewer's Options (•••): rating, rotate, Who is this?, Info, Hide, Live, downloads, Review edits ----------
+   Each row clicks the matching (out of sight) button in .m-more, so the same handlers run as on the desktop. */
+const mMore = $(".m-more", LB.el);
+const M_LB_LABEL = { albumadd: "Add to album", info: "Info", faces: "Who is this?", hide: "Hide", live: "Live Photo",
+                     split: "Split here", orgout: "Leave out", download: "Original file", sharejpg: "JPEG copy" };
+function mLbMore(btn) {
+  mMore.classList.add("m-measure");
+  const shown = n => !n.hidden && getComputedStyle(n).display !== "none";
+  const kids = [...mMore.children].filter(shown);
+  const starsOn = kids.some(k => k.classList.contains("stars"));
+  mMore.classList.remove("m-measure");
+  let close = null;
+  const items = [];
+  if (starsOn) {                                           // a row of five, the lit ones as in the viewer
+    const row = el("div", "mx-menu-stars");
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", "Rating");
+    for (const o of mMore.querySelectorAll("[data-star]")) {
+      const b = el("button");
+      b.type = "button";
+      b.innerHTML = icon("star", "fillable");
+      b.setAttribute("aria-label", o.getAttribute("aria-label"));
+      b.classList.toggle("on", o.classList.contains("on"));
+      b.onclick = () => { close?.(); o.click(); };
+      row.append(b);
+    }
+    items.push({ node: row });
+  }
+  for (const k of kids) {
+    const act = k.dataset.act;
+    if (!act) continue;
+    const label = act === "rotate" ? (+k.dataset.delta < 0 ? "Rotate left" : "Rotate right") : M_LB_LABEL[act] || k.title;
+    const n = act === "faces" ? LB.faces?.length || 0 : 0;
+    items.push({ label: n ? `${label} (${n})` : label, on: act === "info" && LB.info, icon: mIconOf(k), run: () => k.click() });
+  }
+  close = openMenu(btn, items, { title: $(".meta", LB.el).textContent, grid: true });
+}
+$("[data-act=more]", LB.el).addEventListener("click", e => mLbMore(e.currentTarget));

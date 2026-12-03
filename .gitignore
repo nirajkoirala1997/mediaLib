@@ -1,0 +1,29 @@
+__pycache__/
+*.pyc
+# Safety net: media, databases and model weights never enter git.
+*.jpg
+*.jpeg
+*.heic
+*.png
+*.gif
+*.webp
+*.cr3
+*.mp4
+*.mov
+*.3gp
+*.avi
+*.wmv
+*.xmp
+*.db
+*.mylodb*
+*.npy
+*.onnx
+
+# Per-library settings and local data never enter git (they live in the data folder; see README).
+config.json
+
+# The README's clips and images (drawn dummy pictures, never real photos) are the one exception.
+!docs/media/*.gif
+!docs/media/*.mp4
+!docs/media/*.png
+!docs/media/*.webp
