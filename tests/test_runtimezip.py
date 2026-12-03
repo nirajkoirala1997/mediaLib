@@ -120,7 +120,9 @@ class Pack(Base):
         for name in (f"vendor/{TAG}/../../evil.py", f"vendor/{TAG}/a\\b.py", f"vendor/{TAG}/C:/x.py"):
             with zipfile.ZipFile(bad, "w") as z:
                 z.writestr(f"vendor/{TAG}/ok.py", "")
-                z.writestr(name, "")
+                info = zipfile.ZipInfo("x")
+                info.filename = name                                        # ZipInfo() makes "\\" a "/" on Windows
+                z.writestr(info, "")
             base = self.tmp / "drive"
             self.assertIsNone(runtimezip.extract_vendor(bad, base, TAG, say=lambda *a: None))
             self.assertFalse((base / "vendor" / TAG).exists())
