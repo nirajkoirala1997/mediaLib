@@ -72,7 +72,7 @@ function drawPeople(r, D) {
   PPL_LIST = D.people || [];
   crumbs.append(el("span", null, "People"),
     el("small", "ppl-sub", D.faces ? `${fmtN(D.faces)} faces in ${fmtN(D.scanned)} scanned photos · ${fmtN(D.named)} named`
-      : "No faces found yet. Run ./run.command photolib.faces index"));
+      : `No faces found yet. Run ${runCmd("photolib.faces index")}`));
 
   const out = [];
   let unnamedHead = false;

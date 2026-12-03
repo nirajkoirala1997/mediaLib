@@ -272,7 +272,7 @@ async function load() {
       : r.view === "memories" ? "No memories on this day in past years yet."
       : r.view === "albums" ? (r.albumId ? "This album is empty. Select photos anywhere in your library to add them."
         : "No albums yet. Click + New album, or select photos and choose Add to album…")
-      : r.view === "people" ? (r.personId ? "No photos of this person yet." : "No people yet. The face scan finds them: ./run.command photolib.faces index")
+      : r.view === "people" ? (r.personId ? "No photos of this person yet." : `No people yet. The face scan finds them: ${runCmd("photolib.faces index")}`)
       : r.view === "search" ? (D.error || "Nothing matched. Try other words, or clear the date and type filters.") : EMPTY_MSG;
     if (r.view === "search") syncSearch(r, D);
     else if (document.activeElement !== searchBox) searchBox.value = "";
@@ -1708,6 +1708,8 @@ const PLATFORM = {
   can_reveal: true,
 };
 const trashKeyLabel = () => PLATFORM.os === "darwin" ? "⌘⌫" : "Delete";
+/* A command for the terminal on the computer Photos runs on: run.bat on Windows, ./run.command elsewhere. */
+const runCmd = args => (PLATFORM.os === "win32" ? "run.bat " : "./run.command ") + args;
 function applyPlatform(p) {
   if (p && typeof p === "object") Object.assign(PLATFORM, p);
   const fm = PLATFORM.file_manager || "Finder";
@@ -1723,6 +1725,7 @@ function applyPlatform(p) {
   document.querySelectorAll("[data-act=dupetrash]").forEach(b => {
     b.title = `Move the selected files to the Trash; you can restore them there (${trashKeyLabel()})`;
   });
+  document.querySelectorAll(".qs-launcher").forEach(c => { c.textContent = PLATFORM.os === "win32" ? "run.bat" : "run.command"; });
   const ex = document.getElementById("ex-folder");
   if (ex) ex.placeholder = PLATFORM.os === "win32" ? "~\\Desktop\\photolib-export" : "~/Desktop/photolib-export";
 }
