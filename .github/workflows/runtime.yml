@@ -1,0 +1,135 @@
+name: runtime zips
+
+# Python + packages per platform, so setup needs no internet (photolib/runtimezip.py). Published as release
+# runtime-<rid>, rid = the first 12 hex digits of sha256(requirements.txt). A release that already has a zip keeps it
+# (same requirements: nothing to gain), unless started by hand with "replace".
+on:
+  push:
+    paths:
+      - requirements.txt
+      - photolib/runtimezip.py
+      - .github/workflows/runtime.yml
+  workflow_dispatch:
+    inputs:
+      replace:
+        description: "replace zips already in the release (e.g. for a newer Python 3.12.x)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.tag }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, tag: windows-x64 }
+          - { os: macos-latest, tag: macos-arm64 }
+          - { os: ubuntu-latest, tag: linux-x64 }
+    defaults:
+      run:
+        shell: bash
+        working-directory: photolib          # the layout on a drive: photolib/app + photolib/runtime + photolib/vendor
+    env:
+      TAG: ${{ matrix.tag }}
+      PYTHONNOUSERSITE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: photolib/app
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: standalone Python 3.12 into runtime/<tag> (relocatable, no links)
+        run: |
+          inst="$RUNNER_TEMP/uvpy"
+          UV_PYTHON_INSTALL_DIR="$inst" UV_PYTHON_BIN_DIR="$inst/bin" UV_NO_CONFIG=1 uv python install 3.12
+          src=""
+          for d in "$inst"/cpython-3.12.[0-9]*; do [ -d "$d" ] && [ ! -L "$d" ] && { src="$d"; break; }; done
+          [ -n "$src" ] || { ls -la "$inst"; exit 1; }
+          mkdir -p runtime
+          cp -RL "$src" "runtime/$TAG"
+          find "runtime/$TAG/lib" "runtime/$TAG/Lib" -maxdepth 2 -name EXTERNALLY-MANAGED -delete 2>/dev/null || true
+          if [ "$RUNNER_OS" = Windows ]; then PY="runtime/$TAG/python.exe"; else PY="runtime/$TAG/bin/python3"; fi
+          echo "PY=$PY" >> "$GITHUB_ENV"
+          "$PY" --version
+
+      - name: VC++ runtime next to python.exe (a fresh Windows has none; onnxruntime needs msvcp140.dll)
+        if: runner.os == 'Windows'
+        run: |
+          for f in msvcp140.dll msvcp140_1.dll vcruntime140.dll vcruntime140_1.dll; do
+            [ -f "runtime/$TAG/$f" ] || cp "/c/Windows/System32/$f" "runtime/$TAG/"
+          done
+          ls -la runtime/$TAG/*.dll
+
+      - name: packages into vendor/<tag>, with the stamp setup checks
+        run: |
+          "$PY" -m pip --version || "$PY" -m ensurepip --default-pip
+          "$PY" -m pip install --disable-pip-version-check --target "vendor/$TAG" -r app/requirements.txt
+          PYTHONPATH=app "$PY" -c "import sys; from pathlib import Path; from photolib import launch; \
+            Path(sys.argv[1]).write_text(launch._stamp('app/requirements.txt') + '\n')" "vendor/$TAG/.photolib-requirements"
+          cat "vendor/$TAG/.photolib-requirements"
+
+      - name: Linux wheels run on Ubuntu 22.04 (glibc 2.35)
+        if: runner.os == 'Linux'
+        run: |
+          grep -h '^Tag:' vendor/$TAG/*.dist-info/WHEEL | sort -u
+          if grep -hE '^Tag:.*manylinux_2_(3[6-9]|[4-9][0-9])' vendor/$TAG/*.dist-info/WHEEL; then
+            echo "a wheel needs a newer glibc than Ubuntu 22.04 has"; exit 1
+          fi
+
+      - name: the packages import with this Python
+        run: |
+          sep=":"; [ "$RUNNER_OS" = Windows ] && sep=";"
+          PYTHONPATH="app${sep}vendor/$TAG" "$PY" -c "import PIL, pillow_heif, numpy, onnxruntime; \
+            print('ok', numpy.__version__, onnxruntime.__version__, onnxruntime.get_available_providers())"
+
+      - name: pack
+        run: PYTHONPATH=app "$PY" -m photolib.runtimezip pack --base . --tag "$TAG" --out dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-${{ matrix.tag }}
+          path: photolib/dist/*.zip
+          compression-level: 0
+          retention-days: 7
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      REPLACE: ${{ inputs.replace && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: publish to release runtime-<rid>
+        run: |
+          rid="$(sha256sum requirements.txt | cut -c1-12)"
+          rel="runtime-$rid"
+          ls -la dist
+          if ! gh release view "$rel" >/dev/null 2>&1; then
+            gh release create "$rel" --target "$GITHUB_SHA" --latest=false --title "Runtime zips $rid" --notes \
+              "Python 3.12 + the packages of requirements.txt (sha256 $rid...) per platform, for an offline setup.
+          Put the zip for your computer in photolib/runtime-zips/ (setup also downloads it from here by itself).
+          Not an app release."
+          fi
+          have="$(gh release view "$rel" --json assets -q '.assets[].name')"
+          for f in dist/*.zip; do
+            n="$(basename "$f")"
+            if printf '%s\n' "$have" | grep -qxF "$n" && [ "$REPLACE" != true ]; then
+              echo "kept $n (already in $rel)"
+            else
+              gh release upload "$rel" "$f" --clobber
+            fi
+          done

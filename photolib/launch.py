@@ -15,7 +15,10 @@ import shutil
 import signal
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
+
+from . import runtimezip
 
 RESTART_CODES = {75: "lost", 76: "found"}       # server._restart; anything else is the final exit code
 RESTART_CODE = {v: k for k, v in RESTART_CODES.items()}
@@ -91,7 +94,7 @@ def vendor_dir(base=BASE):
     return own
 
 
-def install_packages(base=BASE, app=APP, say=_say):
+def install_packages(base=BASE, app=APP, say=_say, opener=urllib.request.urlopen):
     vendor = vendor_dir(base)
     req = app / "requirements.txt"
     stamp_file, want = vendor / ".photolib-requirements", _stamp(req)
@@ -106,6 +109,10 @@ def install_packages(base=BASE, app=APP, say=_say):
         stamp_file.write_text(want + "\n")
         say(f"Packages: in {vendor} (kept; stamp written)")
         return vendor
+    # A runtime zip (runtime-zips/ next to app/, else the release) for these requirements and this Python: no pip.
+    got = runtimezip.vendor_from_zip(base, platform_tag(), req, want, opener=opener, say=say)
+    if got and _imports_ok(got):
+        return got
     say(f"Packages: installing requirements.txt into {vendor} ...")
     vendor.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "PYTHONNOUSERSITE": "1"}

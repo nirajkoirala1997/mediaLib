@@ -1,7 +1,7 @@
 # Setup reference
 `setup.command` asks nothing and works step by step; run it again any time, every step skips what is already done.
-It makes a Python 3.12+ in `photolib/runtime/` (from PATH, or a standalone one via [uv](https://docs.astral.sh/uv/);
-never the system Python, never sudo), installs the packages from `requirements.txt` into `photolib/vendor/`, checks
+It makes a Python 3.12+ in `photolib/runtime/` (from a runtime zip, from PATH, or a standalone one via
+[uv](https://docs.astral.sh/uv/); never the system Python, never sudo), installs the packages from `requirements.txt` into `photolib/vendor/`, checks
 for `ffmpeg`, and does the downloads. It makes the library (`photolib/config.json` and `Photos/`) only when told how:
 `--data PATH`, `--lib`, a `setup.json`, `--scan`, `--interactive`, or a `Photos/` folder already there. Otherwise the
 app's first start asks: a new library next to the app, or a drive or folder. The downloads stay next to `app/` and
@@ -55,6 +55,25 @@ photolib/app/setup.command --bundle /Volumes/SSD/photolib-bundle.zip            
 The zip is extracted safely (only `models/` and `geo/`; a path leaving them or a link stops it before anything is
 written). Every file is checked against the pinned sha256 (GeoNames: against the bundle's own `bundle.json` and a
 zip check). Files that pass are never downloaded; one that fails is deleted and downloaded instead.
+
+## Fully offline: runtime zips
+A runtime zip holds Python 3.12 and the packages of `requirements.txt` for one platform (on Windows also the
+Visual C++ DLLs, so no Redistributable is needed). With it and the models bundle on the drive, setup needs no
+internet at all:
+```
+photolib/
+  app/
+  bundle.zip                                         models/ + geo/ (--pack-bundle, above)
+  runtime-zips/photolib-runtime-windows-x64-<rid>.zip
+  runtime-zips/photolib-runtime-macos-arm64-<rid>.zip
+  runtime-zips/photolib-runtime-linux-x64-<rid>.zip
+```
+`<rid>` is the start of the sha256 of `requirements.txt` (`./run.command photolib.runtimezip rid`): a zip made for
+other requirements is never used. Setup unpacks the one for this computer into `runtime/<os>-<arch>` and
+`vendor/<os>-<arch>`; without one in `runtime-zips/` it downloads it from the GitHub release `runtime-<rid>` (and
+keeps it there for the next computer), and only then falls back to an installed Python or uv, and pip.
+CI makes the zips (`.github/workflows/runtime.yml`) whenever `requirements.txt` changes.
+Supported: `windows-x64`, `macos-arm64` (Apple silicon), `linux-x64` (Ubuntu 22.04+). Others use the old way.
 
 ## What "organised automatically" means (`photolib.auto`)
 Dumps are grouped into events by time and place (no AI, no cloud), every event is approved, and the files move into
@@ -137,8 +156,8 @@ With no config.json, nothing counts as a dump, so no file is ever proposed for a
 ```
 
 ## Windows notes
-A fresh Windows may lack the Microsoft Visual C++ Redistributable, which onnxruntime (AI search, faces) needs:
-setup stops with "DLL load failed" if so. Install [vc_redist.x64.exe](https://aka.ms/vs/17/release/vc_redist.x64.exe)
+A fresh Windows may lack the Microsoft Visual C++ Redistributable, which onnxruntime (AI search, faces) needs. The
+runtime zip brings its DLLs; without the zip, setup stops with "DLL load failed" if so. Install [vc_redist.x64.exe](https://aka.ms/vs/17/release/vc_redist.x64.exe)
 (or `winget install Microsoft.VCRedist.2015+.x64`) and run setup again.
 The first time a phone connects, Windows Firewall asks about Python: allow it, on a *Private* network (a network
 marked Public blocks phones).

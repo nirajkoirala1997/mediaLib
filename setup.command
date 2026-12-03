@@ -1,8 +1,10 @@
 #!/bin/bash
 # First-time setup: double-click in Finder, or  ./setup.command [--init] [--config FILE] [options of photolib.install]
 #   0. layout   cloned straight into <folder>/photolib/? moved to <folder>/photolib/app/ and started again from there
-#   1. Python   photolib/runtime/<platform> (3.12+), e.g. runtime/macos-arm64: a venv of python3.12/3.13 from PATH,
-#               else a standalone Python via uv. Never touches the system Python, never needs sudo. A flat runtime/
+#   1. Python   photolib/runtime/<platform> (3.12+), e.g. runtime/macos-arm64: from a runtime zip (runtime-zips/, else
+#               the published one: Python + packages, no internet needed when it is on the drive), else a venv of
+#               python3.12/3.13 from PATH, else a standalone Python via uv. Never touches the system Python, never needs
+#               sudo. A flat runtime/
 #               made before per-platform folders is kept and used while it works here.
 #   2-4 run in Python (photolib.launch setup), the same as setup.bat on Windows:
 #   2. packages requirements.txt into photolib/vendor/<platform> (or the flat vendor/ if it is this platform's)
@@ -94,6 +96,56 @@ RT="$BASE/runtime/$TAG"
 PY="$RT/bin/python3"
 py_ok() { [[ -x "$1" ]] && "$1" -c 'import sys; sys.exit(sys.version_info < (3, 12))' >/dev/null 2>&1; }
 
+# A runtime zip (photolib.runtimezip): Python + packages for this platform, made by CI. First the one kept in
+# runtime-zips/ (offline), else the release for these requirements (then kept in runtime-zips/ for next time).
+REQ_ID="$( { sha256sum "$APP/requirements.txt" 2>/dev/null || shasum -a 256 "$APP/requirements.txt"; } | cut -c1-12)"
+ZIPNAME="photolib-runtime-$TAG-$REQ_ID.zip"
+RUNTIME_URL="${PHOTOLIB_RUNTIME_URL:-https://github.com/nirajkoirala1997/mediaLib/releases/download}"
+
+unzip_to() {   # zip folder: bsdtar (macOS) first; GNU tar (Linux) can't read zips, so unzip or python3 there
+  mkdir -p "$2"
+  tar -xf "$1" -C "$2" 2>/dev/null && return 0
+  rm -rf "$2"; mkdir -p "$2"
+  command -v unzip >/dev/null && unzip -qo "$1" -d "$2" && return 0
+  rm -rf "$2"; mkdir -p "$2"
+  command -v python3 >/dev/null && python3 -m zipfile -e "$1" "$2" && return 0   # loses modes: chmod below
+  return 1
+}
+
+runtime_from_zip() {
+  local zip="$BASE/runtime-zips/$ZIPNAME" tmp
+  if [[ ! -f "$zip" ]]; then
+    [[ -n "${PHOTOLIB_NO_RUNTIME_DOWNLOAD:-}" ]] && return 1
+    say "Python: no $zip; trying the published one (about 100-200 MB)"
+    mkdir -p "$BASE/runtime-zips"
+    if ! download "$RUNTIME_URL/runtime-$REQ_ID/$ZIPNAME" "$zip.part" 2>/dev/null; then
+      rm -f "$zip.part"
+      say "  none (offline, or not published for these requirements)"
+      return 1
+    fi
+    mv "$zip.part" "$zip"
+  fi
+  say "Python: unpacking $zip"
+  tmp="$BASE/runtime/.unzip.$$"
+  rm -rf "$tmp"
+  if ! unzip_to "$zip" "$tmp" || [[ ! -d "$tmp/runtime/$TAG/bin" ]]; then
+    rm -rf "$tmp"; say "  could not unpack it"; return 1
+  fi
+  chmod -R u+rwX "$tmp"
+  chmod +x "$tmp/runtime/$TAG/bin/"* 2>/dev/null || true
+  if [[ "$OS" == macos ]]; then xattr -dr com.apple.quarantine "$tmp" 2>/dev/null || true; fi   # Gatekeeper
+  mv "$tmp/runtime/$TAG" "$RT"
+  if [[ ! -e "$BASE/vendor/$TAG" && -d "$tmp/vendor/$TAG" ]]; then   # else photolib.launch refreshes it from the zip
+    mkdir -p "$BASE/vendor"
+    mv "$tmp/vendor/$TAG" "$BASE/vendor/$TAG"
+  fi
+  rm -rf "$tmp"
+  py_ok "$PY" && return 0
+  say "  the Python in it doesn't run here; trying the next way"
+  rm -rf "$RT"
+  return 1
+}
+
 runtime_from_path() {
   local name cand
   for name in python3.12 python3.13 python3; do
@@ -167,7 +219,7 @@ else
     say "Python: $RT is not a working Python 3.12+; moved aside to $OLD"
     mv "$RT" "$OLD"
   fi
-  runtime_from_path || runtime_from_uv || die "could not make $RT. Install Python 3.12+ (Mac: python.org or brew;
+  runtime_from_zip || runtime_from_path || runtime_from_uv || die "could not make $RT. Install Python 3.12+ (Mac: python.org or brew;
   Ubuntu: sudo apt install python3.12-venv, or install uv) and run setup again."
   say "Python: $("$PY" --version 2>&1) in $RT"
 fi

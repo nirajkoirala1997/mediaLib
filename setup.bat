@@ -5,8 +5,10 @@ rem   --remember   with --data (or PHOTOLIB_DATA): also write library-location.j
 rem                finds that library afterwards. runtime\ and vendor\ always stay next to app\.
 rem The same steps as setup.command on macOS/Linux:
 rem   0. layout   the app must be in <folder>\photolib\app (the data lives next to it in <folder>\photolib)
-rem   1. Python   photolib\runtime\windows-<arch> (3.12+): a venv of an installed Python (py -3.12, py -3.13, or
-rem               python.exe on PATH, never the Microsoft Store stub), else a standalone Python via uv. No admin.
+rem   1. Python   photolib\runtime\windows-<arch> (3.12+): from a runtime zip (runtime-zips\, else the published
+rem               one: Python + packages + the VC++ DLLs, no internet needed when it is on the drive), else a venv of
+rem               an installed Python (py -3.12, py -3.13, or python.exe on PATH, never the Microsoft Store stub), else
+rem               a standalone Python via uv. No admin.
 rem   2-4 in Python (photolib.launch setup): packages into vendor\windows-<arch>, ffmpeg check, photolib.install.
 rem Safe to run again: every step skips what is already done.
 setlocal EnableExtensions
@@ -87,6 +89,9 @@ echo Python: %RT% is not a working Python 3.12+; moved aside to %OLD%
 move "%RT%" "%OLD%" >NUL || goto :fail
 :make_runtime
 if not exist "%BASE%\runtime" mkdir "%BASE%\runtime"
+call :from_zip && call :runtime_python
+if defined PY goto :python_ready
+if exist "%RT%" rmdir /s /q "%RT%"
 call :from_installed && goto :python_made
 call :from_uv && goto :python_made
 echo photolib setup: could not make %RT%.
@@ -168,6 +173,51 @@ if not exist "%~1" exit /b 1
 "%~1" -c "import sys; sys.exit(sys.version_info < (3, 12))" >NUL 2>&1 || exit /b 1
 set "PY=%~1"
 exit /b 0
+
+:from_zip
+rem A runtime zip (photolib.runtimezip): runtime\%TAG% + vendor\%TAG%, made by CI. First the one kept in
+rem runtime-zips\ (offline), else the release for these requirements (then kept in runtime-zips\ for next time).
+rem System32's tar and curl by name: a Git Bash PATH puts GNU tar first, which can't read zips.
+set "REQ_ID="
+for /f "skip=1 delims=" %%H in ('certutil -hashfile "%APP%\requirements.txt" SHA256') do if not defined REQ_ID set "REQ_ID=%%H"
+if not defined REQ_ID exit /b 1
+set "REQ_ID=%REQ_ID: =%"
+set "REQ_ID=%REQ_ID:~0,12%"
+set "ZIPNAME=photolib-runtime-%TAG%-%REQ_ID%.zip"
+set "ZIP=%BASE%\runtime-zips\%ZIPNAME%"
+if exist "%ZIP%" goto :zip_have
+if defined PHOTOLIB_NO_RUNTIME_DOWNLOAD exit /b 1
+set "RURL=%PHOTOLIB_RUNTIME_URL%"
+if not defined RURL set "RURL=https://github.com/nirajkoirala1997/mediaLib/releases/download"
+echo Python: no %ZIP%; trying the published one (about 100-200 MB)
+if not exist "%BASE%\runtime-zips" mkdir "%BASE%\runtime-zips"
+"%SystemRoot%\System32\curl.exe" -fsSL --retry 2 -o "%ZIP%.part" "%RURL%/runtime-%REQ_ID%/%ZIPNAME%" >NUL 2>&1
+if errorlevel 1 goto :zip_none
+move /y "%ZIP%.part" "%ZIP%" >NUL || goto :zip_none
+:zip_have
+echo Python: unpacking %ZIP%
+set "UNZ=%BASE%\runtime\.unzip.%RANDOM%%RANDOM%"
+mkdir "%UNZ%" || exit /b 1
+"%SystemRoot%\System32\tar.exe" -xf "%ZIP%" -C "%UNZ%"
+if errorlevel 1 goto :zip_bad
+if not exist "%UNZ%\runtime\%TAG%\python.exe" goto :zip_bad
+move "%UNZ%\runtime\%TAG%" "%RT%" >NUL || goto :zip_bad
+rem vendor\%TAG% already there: photolib.launch refreshes it from the zip when its stamp is old.
+if exist "%BASE%\vendor\%TAG%\" goto :zip_vendor_done
+if not exist "%UNZ%\vendor\%TAG%\" goto :zip_vendor_done
+if not exist "%BASE%\vendor" mkdir "%BASE%\vendor"
+move "%UNZ%\vendor\%TAG%" "%BASE%\vendor\%TAG%" >NUL
+:zip_vendor_done
+rmdir /s /q "%UNZ%"
+exit /b 0
+:zip_none
+if exist "%ZIP%.part" del /q "%ZIP%.part"
+echo   none (offline, or not published for these requirements)
+exit /b 1
+:zip_bad
+echo   could not unpack it
+if exist "%UNZ%" rmdir /s /q "%UNZ%"
+exit /b 1
 
 :from_installed
 rem An installed Python 3.12+: the py launcher first, then python.exe on PATH (not the Store's WindowsApps stub).
