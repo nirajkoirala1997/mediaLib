@@ -117,12 +117,13 @@ class Pack(Base):
 
     def test_unsafe_zip_writes_nothing(self):
         bad = self.tmp / "bad.zip"
-        for name in (f"vendor/{TAG}/../../evil.py", f"vendor/{TAG}/a\\b.py", f"vendor/{TAG}/C:/x.py"):
+        names = [f"vendor/{TAG}/../../evil.py", f"vendor/{TAG}/C:/x.py"]
+        if os.name != "nt":                         # Windows' zipfile reads "\\" as "/": a plain subfolder there
+            names.append(f"vendor/{TAG}/a\\b.py")
+        for name in names:
             with zipfile.ZipFile(bad, "w") as z:
                 z.writestr(f"vendor/{TAG}/ok.py", "")
-                info = zipfile.ZipInfo("x")
-                info.filename = name                                        # ZipInfo() makes "\\" a "/" on Windows
-                z.writestr(info, "")
+                z.writestr(name, "")
             base = self.tmp / "drive"
             self.assertIsNone(runtimezip.extract_vendor(bad, base, TAG, say=lambda *a: None))
             self.assertFalse((base / "vendor" / TAG).exists())

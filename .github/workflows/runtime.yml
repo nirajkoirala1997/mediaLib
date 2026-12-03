@@ -28,7 +28,7 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, tag: windows-x64 }
-          - { os: macos-latest, tag: macos-arm64 }
+          - { os: macos-15, tag: macos-arm64 }        # macos-latest: often no runner free
           - { os: ubuntu-latest, tag: linux-x64 }
     defaults:
       run:
