@@ -19,7 +19,6 @@ button { font: inherit; cursor: pointer; }
 #scroller::-webkit-scrollbar { display: none; }
 /* No paint containment: tiles must be able to fly in from a folder card above the grid. */
 #space { position: relative; margin: 0 48px 0 16px; contain: size layout style; }
-#empty { padding: 40px 16px; }
 
 .row, .head { position: absolute; top: 0; left: 0; right: 0; will-change: transform; }
 .row { display: flex; gap: 3px; }

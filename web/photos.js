@@ -206,9 +206,10 @@ function applyFilters() {
   $("#count").textContent = hasFilter() && S.view !== "trash" && S.view !== "organised"
     ? `${fmtN(S.n)} of ${fmtN(S.rawD.id.length)} items`
     : countLabel(r, D);
+  emptyState(r, S.rawD);
   $("#empty").hidden = S.n > 0 || r.view === "folders" || r.view === "organised" || r.view === "library";
-  storiesSync(true);
-  if (typeof recentSync === "function") recentSync(true);   // "Added today" (recent.js), also above the grid                                     // a filter hides today's stories; clearing it brings them back
+  storiesSync(true);                                     // a filter hides today's stories; clearing it brings them back
+  if (typeof recentSync === "function") recentSync(true);   // and "Added today" (recent.js)
   buildSections();
   relayout(true);
 }
@@ -271,14 +272,7 @@ async function load() {
     document.body.classList.toggle("in-album", r.view === "albums" && !!r.albumId);
     document.body.classList.toggle("in-undated", r.view === "organised" && r.mode === "undated");
     document.body.classList.toggle("in-dupes", r.view === "organised" && (r.mode === "dupes" || r.mode === "similar"));
-    $("#empty").textContent = r.view === "trash" ? "Trash is empty. Deleted photos wait here until you restore them."
-      : r.view === "hidden" ? "Nothing hidden. Select photos, or press H in the viewer, and choose Hide."
-      : r.view === "favourites" ? "No favourites yet. Click the heart in the viewer to mark photos."
-      : r.view === "memories" ? "No memories on this day in past years yet."
-      : r.view === "albums" ? (r.albumId ? "This album is empty. Select photos anywhere in your library to add them."
-        : "No albums yet. Click + New album, or select photos and choose Add to album…")
-      : r.view === "people" ? (r.personId ? "No photos of this person yet." : (D.face_models ? PEOPLE_WAIT : PEOPLE_NO_MODELS))
-      : r.view === "search" ? (D.error || "Nothing matched. Try other words, or clear the date and type filters.") : EMPTY_MSG;
+    emptyState(r, D);
     if (r.view === "search") syncSearch(r, D);
     else if (document.activeElement !== searchBox) searchBox.value = "";
     $("#empty").hidden = S.n > 0 || r.view === "vaults" || r.view === "folders" || r.view === "organised" || r.view === "library"
@@ -515,7 +509,26 @@ function drawFolder(path, direct) {
 }
 const fold = $("#fold");
 
-const EMPTY_MSG = $("#empty").textContent;
+/* One empty state for every grid view: an icon, what is missing, and what to do about it. The page's own
+   #empty carries the Photos hint in data-hint (the desktop mentions Upload and Rescan; the phone has neither). */
+const EMPTY_HINT = $("#empty").dataset.hint || "";
+function emptyState(r, D) {
+  const [ic, title, hint] =
+    hasFilter() && !["trash", "search", "memories"].includes(r.view) ? ["search", "Nothing matches these filters", "Clear the filters to see everything."]
+    : r.view === "trash" ? ["trash", "Trash is empty", "Deleted photos wait here until you restore them."]
+    : r.view === "hidden" ? ["eyeoff", "Nothing hidden", "Select photos, or press H in the viewer, and choose Hide."]
+    : r.view === "favourites" ? ["heart", "No favourites yet", "Use the heart in the viewer to mark photos."]
+    : r.view === "memories" ? ["sparkle", "No memories today", "Photos taken on this day in past years show up here."]
+    : r.view === "albums" ? (r.albumId ? ["album", "This album is empty", "Select photos anywhere in your library to add them."]
+      : ["album", "No albums yet", "Choose + New album, or select photos and choose Add to album…"])
+    : r.view === "people" ? (r.personId ? ["people", "No photos of this person yet", ""]
+      : ["people", "No people yet", D?.face_models ? PEOPLE_WAIT : PEOPLE_NO_MODELS])
+    : r.view === "search" ? ["search", D?.error || "Nothing matched", D?.error ? "" : "Try other words, or clear the date and type filters."]
+    : ["library", "No photos yet", EMPTY_HINT];
+  const box = $("#empty"), i = el("span", "mx-empty-ic");
+  i.innerHTML = icon(ic);
+  box.replaceChildren(i, el("b", null, title), ...(hint ? [el("span", "mx-empty-hint", hint)] : []));
+}
 const DELETED = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
 
 function buildSections() {
@@ -1737,8 +1750,8 @@ const PLATFORM = {
 const trashKeyLabel = () => PLATFORM.os === "darwin" ? "⌘⌫" : "Delete";
 /* A command for the terminal on the computer Photos runs on: run.bat on Windows, ./run.command elsewhere. */
 // People with no faces yet. Every rescan looks for faces by itself once the face models are installed.
-const PEOPLE_WAIT = "No people yet. Photos finds faces in the background after each scan; check back soon.";
-const PEOPLE_NO_MODELS = "No people yet. Finding faces needs the face models, which aren't installed on this computer.";
+const PEOPLE_WAIT = "Photos finds faces in the background after each scan. Check back soon.";
+const PEOPLE_NO_MODELS = "Finding faces needs the face models, which aren't installed on this computer.";
 function applyPlatform(p) {
   if (p && typeof p === "object") Object.assign(PLATFORM, p);
   const fm = PLATFORM.file_manager || "Finder";

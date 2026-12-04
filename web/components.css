@@ -80,6 +80,16 @@
 .mx-sec-head p { margin: 0; color: var(--faint); font-size: 13px; }
 .mx-sec-head .spacer { flex: 1; }
 .mx-empty { color: var(--faint); font-size: 13.5px; padding: 18px 0; margin: 0; }
+/* The large form, for a whole view with nothing in it (photos.js emptyState): centred icon, title, one hint. */
+.mx-empty.block { display: grid; justify-items: center; gap: 6px; max-width: 420px; margin: 0 auto; padding: 72px 16px;
+  text-align: center; animation: mx-empty-in var(--dur-3) var(--ease) both; }
+.mx-empty.block[hidden] { display: none; }
+.mx-empty-ic { display: grid; place-items: center; width: 56px; height: 56px; margin-bottom: 8px; border-radius: 50%;
+  background: var(--hover); color: var(--ink-3); }
+.mx-empty-ic svg { width: 26px; height: 26px; }
+.mx-empty.block b { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); }
+.mx-empty-hint { font-size: 13.5px; line-height: 1.45; color: var(--faint); text-wrap: pretty; }
+@keyframes mx-empty-in { from { opacity: 0; transform: translateY(6px); } }
 .mx-select, select.mx-sel { appearance: none; -webkit-appearance: none; height: var(--ctl); padding: 0 28px 0 12px; border-radius: 999px; border: 1px solid var(--chip-border);
   color: var(--ink-2); font: 12.5px var(--font); cursor: pointer;
   background-color: var(--surface);
