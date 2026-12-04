@@ -305,3 +305,12 @@ CREATE TABLE IF NOT EXISTS best_removed (
   media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
   at       INTEGER NOT NULL
 );
+
+-- A photo you took out of one of the people albums (photolib/people_albums.py: "Asha growing up", "Portraits"):
+-- out of that album only, so it can still be picked for the others. Undo deletes the row.
+CREATE TABLE IF NOT EXISTS smart_removed (
+  album    TEXT NOT NULL,
+  media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+  at       INTEGER NOT NULL,
+  PRIMARY KEY (album, media_id)
+);

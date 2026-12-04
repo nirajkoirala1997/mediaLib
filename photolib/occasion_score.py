@@ -835,6 +835,7 @@ def album_remove(db, album_id, ids):
 
 
 _RESTORABLE = ("suggested", "accepted", "edited")
+NAME_MAX = 120                  # as a rename allows
 
 
 def album_restore(db, undo):
@@ -853,7 +854,13 @@ def album_restore(db, undo):
             r = db.execute("SELECT rejected FROM event_occasion WHERE key = ?", (u.get("key"),)).fetchone()
             if r is None:
                 continue
-            left = [x for x in json.loads(r["rejected"] or "[]") if x != u["occasion"]]
+            said = json.loads(r["rejected"] or "[]")
+            # Undo only what Remove did: the occasion must still be on this folder's "Not this" list, or the request
+            # could put any label on any folder. The name comes back from the client, so cap it like a rename.
+            if u["occasion"] not in said or (u.get("name") is not None and (not isinstance(u["name"], str)
+                                                                             or len(u["name"]) > NAME_MAX)):
+                continue
+            left = [x for x in said if x != u["occasion"]]
             db.execute("""UPDATE event_occasion SET state = ?, status = ?, occasion = ?, name = ?, level = ?,
                           rejected = ?, updated = ? WHERE key = ?""",
                        (u["state"], u.get("status") or "labelled", u["occasion"], u.get("name"), u.get("level"),

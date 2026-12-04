@@ -1138,13 +1138,21 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/recent":
                 return self.send_json(added_today())
             if path == "/api/albums":
-                from . import best_album, occasion_score        # automatic albums (Best of, Dashain) first
-                return self.send_json({"albums": best_album.albums(db()) + occasion_score.albums(db())
+                from . import best_album, occasion_score, people_albums   # automatic albums (Best of, Dashain) first
+                best = best_album.albums(db())
+                return self.send_json({"albums": best + people_albums.albums(db(), [a["cover"] for a in best])
+                                       + occasion_score.albums(db())
                                        + albums.list_albums(db())["albums"]})
             if parts[:2] == ["api", "albums"] and len(parts) == 3 and parts[2].startswith("best-"):
                 from . import best_album
                 try:
                     return self.send_json(best_album.album(db(), parts[2]))
+                except LookupError as e:
+                    return self.send_err(404, str(e))
+            if parts[:2] == ["api", "albums"] and len(parts) == 3 and people_albums_id(parts[2]):
+                from . import people_albums
+                try:
+                    return self.send_json(people_albums.album(db(), parts[2]))
                 except LookupError as e:
                     return self.send_err(404, str(e))
             if parts[:2] == ["api", "albums"] and len(parts) == 3 and parts[2].startswith("occ-"):
@@ -1574,6 +1582,14 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/albums/restore" and str(body.get("id", "")).startswith("best-"):
                 from . import best_album
                 self.send_json(best_album.restore(db(), body.get("undo")))
+            elif path == "/api/albums/remove" and people_albums_id(body.get("id")):
+                from . import people_albums                     # that album only
+                self.send_json(people_albums.remove(db(), body["id"], body.get("ids")))
+            elif path == "/api/albums/restore" and people_albums_id(body.get("id")):
+                from . import people_albums
+                self.send_json(people_albums.restore(db(), body["id"], body.get("undo")))
+            elif path == "/api/albums/restore" and getattr(self, "_phone_role", None) == phone.GUEST:
+                return self.send_err(403, "only an admin can put folders back in automatic albums")
             elif path == "/api/albums/restore":
                 from . import occasion_score
                 self.send_json(occasion_score.album_restore(db(), body.get("undo") or body.get("keys") or []))
@@ -1612,20 +1628,28 @@ class Handler(BaseHTTPRequestHandler):
 
 # ---------- Connect Phone ----------
 # What a phone may GET: the page, its assets, and read-only browsing. Everything else is a 403.
+def people_albums_id(album_id):
+    """An id of photolib/people_albums.py ("family", "grow-3"), without importing it (and numpy) for every request."""
+    s = str(album_id or "")
+    return s in ("family", "portraits", "gems") or bool(re.fullmatch(r"grow-\d+|pair-\d+-\d+", s))
+
+
 # What each phone role may do. Anything not listed is a 403. GETs are read only.
 # People, search and face crops were added for the mobile UI's tabs.
 PHONE_GET = re.compile(r"^/(|index\.html|web/[^/.][^/]*|api/(state|timeline|recent|folders|memories|albums|people|search)"
-                       r"|api/(item|albums|people)/\d+|api/albums/best-\d{4}|face/\d+\.webp|(thumb|prev)/[0-9a-f]{64}(\.webp)?|original/\d+|video/\d+\.mp4|share/\d+\.jpg)$")
+                       r"|api/(item|albums|people)/\d+|api/albums/(best-\d{4}|occ-[a-z_]+|family|portraits|gems|grow-\d+|pair-\d+-\d+)|face/\d+\.webp|(thumb|prev)/[0-9a-f]{64}(\.webp)?|original/\d+|video/\d+\.mp4|share/\d+\.jpg)$")
 PHONE_GET_ADMIN = re.compile(r"^/api/(trash|hidden|organised|organised/(items|empty|undated|similar|dupes|approvals|tags))$")
 # Database only (ratings, rotation overrides, virtual albums): no file changes.
+# /api/albums/restore: a Guest may Undo their own remove from Best of and the people albums; putting back an
+# occasion album's folders is refused in the handler (taking them out is admin only too).
 PHONE_POST_GUEST = frozenset({"/api/rate", "/api/rotate", "/api/albums/create", "/api/albums/rename", "/api/albums/add",
-                              "/api/albums/remove", "/api/albums/delete"})
+                              "/api/albums/remove", "/api/albums/restore", "/api/albums/delete"})
 # Couch organizing: every one of these is journaled and can be undone (move_log, trash batches, approvals).
 PHONE_POST_ADMIN = PHONE_POST_GUEST | frozenset({
     "/api/move", "/api/move/preview", "/api/undo", "/api/folders/remove-empty", "/api/folders/delete", "/api/mkdir",
     "/api/folders/move", "/api/folders/move/preview", "/api/trash", "/api/restore",
     "/api/hide", "/api/unhide",
-    "/api/organised/approve", "/api/organised/unapprove", "/api/organised/edit", "/api/organised/undated", "/api/albums/restore",
+    "/api/organised/approve", "/api/organised/unapprove", "/api/organised/edit", "/api/organised/undated",
     "/api/organised/dupes/trash", "/api/organised/empty/remove", "/api/organised/empty/undo",
     "/api/people/name", "/api/people/reject", "/api/people/restore", "/api/people/rename", "/api/people/merge", "/api/people/group"})
 # Never from a phone, whatever the role: /api/shutdown, /api/shutdown/status, /api/client (+ /bye), /api/rescan,

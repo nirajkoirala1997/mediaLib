@@ -62,7 +62,7 @@ function route() {
   if (h === "albums") return { view: "albums", albumId: null, folder: "ALB" };
   if (h.startsWith("albums/")) {                // a number, or "occ-dashain" / "best-2025" (an automatic album)
     const a = h.slice(7);
-    return { view: "albums", albumId: /^(occ-[a-z_]+|best-\d{4})$/.test(a) ? a : Number(a) || null, folder: h };
+    return { view: "albums", albumId: /^(occ-[a-z_]+|best-\d{4}|family|portraits|gems|grow-\d+|pair-\d+-\d+)$/.test(a) ? a : Number(a) || null, folder: h };
   }
   if (h === "people") return { view: "people", personId: null, folder: "PPL" };
   if (h.startsWith("people/")) return { view: "people", personId: Number(h.slice(7)) || null, folder: h };
