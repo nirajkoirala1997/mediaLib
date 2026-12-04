@@ -250,6 +250,16 @@ Still open:
   (`WinError 5`) while the database is open, so the unplug needs another way to be simulated.
 - Setup could check for the VC++ runtime (`msvcp140.dll`) before installing packages, not only after the import fails.
 
+## Offline setup from runtime zips (2026-12-04, Windows 11 VM, branch `runtime-zips`)
+Release `runtime-5ca335660b74` (CI): windows-x64 75 MB, macos-arm64 89 MB, linux-x64 138 MB.
+A folder with only `app\`, `bundle.zip` and `runtime-zips\photolib-runtime-windows-x64-5ca335660b74.zip`; `setup.bat`
+run with HTTP(S)_PROXY pointing at a dead port (no internet), no Python on PATH:
+- Python 3.12.16 unpacked from the zip; packages kept (the zip's stamp matched); models + GeoNames from the bundle,
+  nothing fetched. Exit 0.
+- onnxruntime 1.32.0 ran `det_10g.onnx`. Every VC++ DLL loaded came from `runtime\windows-x64\` (MSVCP140,
+  MSVCP140_1, VCRUNTIME140, VCRUNTIME140_1) or numpy's own copy; none from System32, so a Windows without the
+  VC++ Redistributable works.
+
 ## How to check
 
 - **Locally:**
