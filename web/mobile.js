@@ -12,7 +12,7 @@
 const M = { session: null, role: null, searchOpen: false, cols: 4 };
 const M_COLS = [2, 7];                                   // pinch range (2.7b steps through it)
 const M_TITLES = { photos: "Photos", search: "Search", favourites: "Favourites", albums: "Albums", people: "People",
-                   memories: "Memories", folders: "Folders", organised: "Review", trash: "Trash", library: "Library" };
+                   memories: "Memories", folders: "Folders", organised: "Organised", trash: "Trash", library: "Library" };
 // Everything the Library tab holds: the hub itself and the views it opens (photos.js HUB_KIDS: Back returns to the hub).
 const M_LIB = new Set(["library", ...HUB_KIDS]);
 
@@ -149,7 +149,7 @@ async function mHubDraw() {
   const favTile = mHubTile("#favourites", "heart", "Favourites", st.favourites != null ? mPlural(st.favourites, "photo", "photos") : "Your hearts");
   const hidTile = mHubTile("#hidden", "eyeoff", "Hidden", st.hidden != null ? mCount(st.hidden, "Nothing hidden") : "Out of sight", "admin-only");
   const trashTile = mHubTile("#trash", "trash", "Trash", st.trash != null ? mCount(st.trash, "Empty") : "Deleted items", "admin-only");
-  quick.append(favTile, memTile, mHubTile("#organised", "review", "Review", "Proposed folders", "admin-only"), hidTile, trashTile);
+  quick.append(favTile, memTile, mHubTile("#organised", "review", "Organised", "Proposed folders", "admin-only"), hidTile, trashTile);
   const newBtn = el("button", "hub-new");
   newBtn.type = "button";
   newBtn.innerHTML = `${icon("plus")}<span>New</span>`;
