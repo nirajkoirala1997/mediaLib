@@ -28,6 +28,7 @@ HILLS_LAT = 26.8                     # West Bengal north of this is the Darjeeli
 SLACK_DAYS = 1                       # traditions differ by a day: hills and plains, sunrise and evening rules
 
 FESTIVAL, LIFE, OUTING = "festival", "life", "outing"
+FAMILY, CROWD, PERSON = "family", "crowd", "person"
 
 # Image prompts every occasion has to beat: a photo counts towards an occasion only if it matches the occasion's
 # prompts clearly better than these (and the junk ones).
@@ -44,8 +45,14 @@ class Occasion:
     prompts: tuple                   # what its photos look like, for the image model
     words: tuple                     # clue words on banners, cakes, cards, signs (matched case-blind)
     festival: str | None = None      # key in festivals.json: the label needs its date to fit
-    needs_person: bool = False       # a birthday is someone's: needs one named person in most photos
+    faces: str | None = None         # which faces count as a clue: FAMILY (several named people), CROWD (many faces
+                                     # in many photos) or PERSON (one named person in most photos: a birthday)
     min_days: int = 1                # a trek is a trip, not an afternoon
+
+    @property
+    def needs_person(self):
+        """A birthday is someone's: it needs one named person in most photos, and is named after them."""
+        return self.faces == PERSON
 
 
 def _o(key, kind, names, prompts, words, **kw):
@@ -60,80 +67,80 @@ OCCASIONS = (
        ["people receiving red tika on the forehead from elders", "a family in red and yellow clothes with jamara grass",
         "a Hindu goddess Durga idol in a decorated pandal"],
        ["विजया दशमी", "बिजया दशमी", "दशैं", "दशैँ", "dashain", "dasain", "vijaya dashami", "bijaya dashami",
-        "navratri", "durga puja", "dussehra", "dasara"], festival="dashain"),
+        "navratri", "durga puja", "dussehra", "dasara"], festival="dashain", faces=FAMILY),
     _o("tihar", FESTIVAL, {NEPALI: "Tihar", INDIA: "Diwali", "": "Tihar"},
        ["rows of lit oil lamps and diyas at night", "a colourful rangoli pattern on the floor",
         "marigold garlands and festive lights on a house", "a sister putting tika on her brother's forehead"],
        ["तिहार", "भाइटीका", "भाई टीका", "दीपावली", "tihar", "bhai tika", "bhaitika", "bhai dooj", "deusi", "bhailo",
-        "diwali", "deepawali", "deepavali", "laxmi puja", "lakshmi puja"], festival="tihar"),
+        "diwali", "deepawali", "deepavali", "laxmi puja", "lakshmi puja"], festival="tihar", faces=FAMILY),
     _o("holi", FESTIVAL, "Holi",
        ["people with coloured powder on their faces and clothes", "friends throwing coloured powder at Holi"],
-       ["होली", "फागु", "holi", "fagu purnima"], festival="holi"),
+       ["होली", "फागु", "holi", "fagu purnima"], festival="holi", faces=CROWD),
     _o("teej", FESTIVAL, "Teej",
        ["women in red saris dancing together", "women in red saris queueing at a temple"],
-       ["तीज", "teej"], festival="teej"),
+       ["तीज", "teej"], festival="teej", faces=CROWD),
     _o("chhath", FESTIVAL, "Chhath",
        ["women standing in a river at sunset holding offerings", "baskets of fruit offerings by a pond at dawn"],
-       ["छठ", "chhath", "chhat puja"], festival="chhath"),
+       ["छठ", "chhath", "chhat puja"], festival="chhath", faces=FAMILY),
     _o("janai_purnima", FESTIVAL, {NEPALI: "Janai Purnima", INDIA: "Raksha Bandhan", "": "Janai Purnima"},
        ["a sister tying a rakhi on her brother's wrist", "a sacred yellow thread tied on a wrist"],
-       ["जनै पूर्णिमा", "जनै", "राखी", "janai purnima", "rakhi", "raksha bandhan"], festival="janai_purnima"),
+       ["जनै पूर्णिमा", "जनै", "राखी", "janai purnima", "rakhi", "raksha bandhan"], festival="janai_purnima", faces=FAMILY),
     _o("ganesh_chaturthi", FESTIVAL, "Ganesh Chaturthi",
        ["a decorated Ganesh idol", "a procession carrying a Ganesh idol"],
-       ["गणेश चतुर्थी", "गणेश", "ganesh chaturthi", "ganpati", "ganapati bappa"], festival="ganesh_chaturthi"),
+       ["गणेश चतुर्थी", "गणेश", "ganesh chaturthi", "ganpati", "ganapati bappa"], festival="ganesh_chaturthi", faces=CROWD),
     _o("losar", FESTIVAL, "Losar",
        ["people in traditional Tibetan and Sikkimese dress with khada scarves", "prayer flags and a monastery celebration",
         "a table of khapse and new year offerings"],
-       ["ल्होसार", "losar", "lhosar", "tashi delek"], festival="losar"),
+       ["ल्होसार", "losar", "lhosar", "tashi delek"], festival="losar", faces=FAMILY),
     _o("sonam_lhosar", FESTIVAL, "Sonam Lhosar",
        ["people in traditional Tamang dress dancing", "a Tamang selo dance with damphu drums"],
-       ["सोनाम ल्होसार", "sonam lhosar", "sonam losar"], festival="sonam_lhosar"),
+       ["सोनाम ल्होसार", "sonam lhosar", "sonam losar"], festival="sonam_lhosar", faces=FAMILY),
     _o("tamu_lhosar", FESTIVAL, "Tamu Lhosar",
        ["people in traditional Gurung dress at a cultural programme"],
-       ["तमु ल्होसार", "tamu lhosar", "tamu losar"], festival="tamu_lhosar"),
+       ["तमु ल्होसार", "tamu lhosar", "tamu losar"], festival="tamu_lhosar", faces=FAMILY),
     _o("losoong", FESTIVAL, "Losoong",
        ["masked chaam dancers in a monastery courtyard", "archery competition in traditional dress"],
-       ["losoong", "namsoong", "loosong"], festival="losoong"),
+       ["losoong", "namsoong", "loosong"], festival="losoong", faces=CROWD),
     _o("saga_dawa", FESTIVAL, "Saga Dawa",
        ["a Buddhist procession carrying holy books through town", "many butter lamps lit in a monastery"],
-       ["saga dawa"], festival="saga_dawa"),
+       ["saga dawa"], festival="saga_dawa", faces=CROWD),
     _o("pang_lhabsol", FESTIVAL, "Pang Lhabsol",
        ["masked warrior dancers at a palace monastery", "a Buddhist mask dance with a crowd watching"],
-       ["pang lhabsol", "lhabsol", "pangtoed"], festival="pang_lhabsol"),
+       ["pang lhabsol", "lhabsol", "pangtoed"], festival="pang_lhabsol", faces=CROWD),
     _o("bumchu", FESTIVAL, "Bumchu",
-       ["pilgrims crowding a hilltop monastery"], ["bumchu", "bhumchu", "tashiding"], festival="bumchu"),
+       ["pilgrims crowding a hilltop monastery"], ["bumchu", "bhumchu", "tashiding"], festival="bumchu", faces=CROWD),
     _o("drukpa_tshechi", FESTIVAL, "Drukpa Tshechi",
        ["pilgrims climbing to a cave monastery"], ["drukpa tshechi", "drukpa tsheshi", "tshechi"],
-       festival="drukpa_tshechi"),
+       festival="drukpa_tshechi", faces=CROWD),
     _o("lhabab_duechen", FESTIVAL, "Lhabab Duechen",
        ["many butter lamps lit in a monastery", "monks praying in a monastery hall"],
-       ["lhabab", "duechen", "duchen"], festival="lhabab_duechen"),
+       ["lhabab", "duechen", "duchen"], festival="lhabab_duechen", faces=CROWD),
     _o("maghe_sankranti", FESTIVAL, "Maghe Sankranti",
        ["a winter fair by a river", "a feast of sweet potatoes, yam, ghee and chaku"],
-       ["माघे संक्रान्ति", "माघे", "maghe sankranti", "makar sankranti", "maghi"], festival="maghe_sankranti"),
+       ["माघे संक्रान्ति", "माघे", "maghe sankranti", "makar sankranti", "maghi"], festival="maghe_sankranti", faces=FAMILY),
     _o("nepali_new_year", FESTIVAL, "Nepali New Year",
        ["a new year celebration with a crowd in a town square"],
-       ["नयाँ वर्ष", "नववर्ष", "naya barsha", "nepali new year"], festival="nepali_new_year"),
+       ["नयाँ वर्ष", "नववर्ष", "naya barsha", "nepali new year"], festival="nepali_new_year", faces=CROWD),
     _o("christmas", FESTIVAL, "Christmas",
        ["a decorated Christmas tree with lights", "a street decorated with Christmas lights"],
-       ["merry christmas", "christmas", "क्रिसमस"], festival="christmas"),
+       ["merry christmas", "christmas", "क्रिसमस"], festival="christmas", faces=FAMILY),
     _o("new_year", FESTIVAL, "New Year's Eve",
        ["fireworks in the night sky", "a new year's eve party with a countdown"],
-       ["happy new year", "new year"], festival="new_year"),
+       ["happy new year", "new year"], festival="new_year", faces=CROWD),
     # ---------- life events ----------
     _o("wedding", LIFE, "Wedding",
        ["a bride and groom at a wedding", "a wedding mandap decorated with flowers", "a wedding reception stage",
         "a bride with sindoor and red bridal dress"],
-       ["शुभ विवाह", "विवाह", "wedding", "weds", "reception", "marriage", "shubh vivah"]),
+       ["शुभ विवाह", "विवाह", "wedding", "weds", "reception", "marriage", "shubh vivah"], faces=CROWD),
     _o("birthday", LIFE, "Birthday",
        ["a birthday cake with lit candles", "a birthday party with balloons"],
-       ["happy birthday", "जन्मदिन", "birthday", "bday"], needs_person=True),
+       ["happy birthday", "जन्मदिन", "birthday", "bday"], faces=PERSON),
     _o("puja", LIFE, "Puja",
        ["a priest performing a Hindu ritual with a fire", "offerings arranged for a puja",
         "a boy with a shaved head at a bratabandha ceremony", "a baby being fed rice at a pasni ceremony"],
-       ["पूजा", "व्रतबन्ध", "ब्रतबन्ध", "पास्नी", "puja", "pooja", "bratabandha", "pasni", "annaprashan", "griha pravesh"]),
+       ["पूजा", "व्रतबन्ध", "ब्रतबन्ध", "पास्नी", "puja", "pooja", "bratabandha", "pasni", "annaprashan", "griha pravesh"], faces=CROWD),
     _o("graduation", LIFE, "Graduation",
-       ["graduates in gowns and caps", "a convocation ceremony"], ["convocation", "graduation"]),
+       ["graduates in gowns and caps", "a convocation ceremony"], ["convocation", "graduation"], faces=CROWD),
     # ---------- outings ----------
     _o("snow", OUTING, "Snow and high passes",
        ["snow covered mountains and a frozen lake", "people playing in snow on a high mountain road"],
@@ -154,13 +161,13 @@ OCCASIONS = (
     _o("picnic", OUTING, "Picnic",
        ["a group having a picnic on the grass", "cooking outdoors at a picnic spot"], ["picnic", "पिकनिक"]),
     _o("concert", OUTING, "Concert",
-       ["a crowd at a concert with a stage and lights"], ["concert", "music festival", "live in concert"]),
+       ["a crowd at a concert with a stage and lights"], ["concert", "music festival", "live in concert"], faces=CROWD),
     _o("school_event", OUTING, "School event",
        ["children performing on a school stage", "students in uniform at a school function"],
-       ["annual day", "prize distribution", "school", "parents day"]),
+       ["annual day", "prize distribution", "school", "parents day"], faces=CROWD),
     _o("sports_day", OUTING, "Sports day",
        ["children running a race on a school field", "a football match on a field"],
-       ["sports day", "sports meet", "tournament"]),
+       ["sports day", "sports meet", "tournament"], faces=CROWD),
 )
 BY_KEY = {o.key: o for o in OCCASIONS}
 
