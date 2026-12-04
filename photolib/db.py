@@ -254,6 +254,10 @@ def _migrate(con):
         con.execute("ALTER TABLE media ADD COLUMN favourite INTEGER NOT NULL DEFAULT 0")
     if "rotation" not in cols:
         con.execute("ALTER TABLE media ADD COLUMN rotation INTEGER NOT NULL DEFAULT 0")
+    if "added_ms" not in cols:     # left NULL on existing rows: the library already there is not "added today"
+        con.execute("ALTER TABLE media ADD COLUMN added_ms INTEGER")
+    # Here, not in schema.sql: that script runs before the column above exists on an older library.
+    con.execute("CREATE INDEX IF NOT EXISTS media_added ON media(added_ms)")
     if "score" not in {r[1] for r in con.execute("PRAGMA table_info(face)")}:
         con.execute("ALTER TABLE face ADD COLUMN score REAL")
     if "auto" not in {r[1] for r in con.execute("PRAGMA table_info(person)")}:     # "Unnamed N": a saved group

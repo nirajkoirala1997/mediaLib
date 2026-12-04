@@ -8,6 +8,7 @@
                               see "the library drive" near the end of this file.
   GET  /api/timeline          every unique media item, columnar, newest first
   GET  /api/timeline?folder=P files directly in folder P, oldest first
+  GET  /api/recent            "Added today": media first indexed since local midnight, columnar, newest first
   GET  /api/folders           folder tree with counts, date ranges, covers
   GET  /api/item/<id>         details for the viewer's info panel
   GET  /api/hidden            hidden photos (PLAN 3.5), columnar; POST /api/hide {ids, confirm?, preview?}, /api/unhide {ids}
@@ -200,11 +201,12 @@ def db():
     return _local.con
 
 
-def timeline(fav_only=False):
+def timeline(fav_only=False, extra="", args=(), order="taken_ms IS NULL, taken_ms DESC, rel_path DESC"):
     # One tile per unique content: many files exist at two or more paths. The
     # representative is the alphabetically first path ("Photos from 2019" beats "...2026").
     # Paired Live Photo .mov videos are hidden here and shown through their still tile.
-    extra = " AND favourite = 1" if fav_only else ""
+    if fav_only:
+        extra += " AND favourite = 1"
     rows = db().execute(f"""
         SELECT id, content_hash, taken_ms, kind, duration_s, width, height, thumb_ok, error,
                paired, favourite, rating, rotation FROM (
@@ -214,7 +216,7 @@ def timeline(fav_only=False):
           WHERE content_hash IS NOT NULL AND {VISIBLE}
             AND NOT (kind = 'video' AND {live_paired()}){extra})
         WHERE rn = 1
-        ORDER BY taken_ms IS NULL, taken_ms DESC, rel_path DESC""").fetchall()
+        ORDER BY {order}""", args).fetchall()
     # Columnar: ~4x smaller than a list of objects at 44k rows.
     return {
         "id": [r[0] for r in rows],
@@ -228,6 +230,16 @@ def timeline(fav_only=False):
         "r": [r[11] or 0 for r in rows],
         "ro": [r[12] or 0 for r in rows],
     }
+
+
+def added_today():
+    """Photos the library first saw since local midnight, newest first: the "Added today" strip.
+    Same columns as /api/timeline, plus `day` (the client clears the strip when it changes) and `stamp`
+    (unchanged = nothing new, so the minute poll needn't redraw)."""
+    start = datetime.datetime.combine(datetime.date.today(), datetime.time()).timestamp() * 1000
+    out = timeline(extra=" AND added_ms >= ?", args=(int(start),), order="added_ms DESC, rel_path DESC")
+    top = db().execute("SELECT max(added_ms) FROM media WHERE added_ms >= ?", (int(start),)).fetchone()[0]
+    return {**out, "day": datetime.date.today().isoformat(), "stamp": f"{len(out['id'])}:{top or 0}"}
 
 
 def hidden_items():
@@ -1093,6 +1105,8 @@ class Handler(BaseHTTPRequestHandler):
                 folder = qs.get("folder", [None])[0]
                 fav_only = qs.get("fav", ["0"])[0] == "1"
                 return self.send_json(folder_items(folder) if folder else timeline(fav_only=fav_only))
+            if path == "/api/recent":
+                return self.send_json(added_today())
             if path == "/api/albums":
                 from . import occasion_score                    # automatic albums (Dashain, School events) first
                 return self.send_json({"albums": occasion_score.albums(db()) + albums.list_albums(db())["albums"]})
@@ -1555,7 +1569,7 @@ class Handler(BaseHTTPRequestHandler):
 # What a phone may GET: the page, its assets, and read-only browsing. Everything else is a 403.
 # What each phone role may do. Anything not listed is a 403. GETs are read only.
 # People, search and face crops were added for the mobile UI's tabs.
-PHONE_GET = re.compile(r"^/(|index\.html|web/[^/.][^/]*|api/(state|timeline|folders|memories|albums|people|search)"
+PHONE_GET = re.compile(r"^/(|index\.html|web/[^/.][^/]*|api/(state|timeline|recent|folders|memories|albums|people|search)"
                        r"|api/(item|albums|people)/\d+|face/\d+\.webp|(thumb|prev)/[0-9a-f]{64}(\.webp)?|original/\d+|video/\d+\.mp4|share/\d+\.jpg)$")
 PHONE_GET_ADMIN = re.compile(r"^/api/(trash|hidden|organised|organised/(items|empty|undated|similar|dupes|approvals|tags))$")
 # Database only (ratings, rotation overrides, virtual albums): no file changes.
@@ -2429,6 +2443,43 @@ def _drive_back():
         return False
 
 
+NEW_FILES_POLL_S = 60      # "Added today" refreshes once a minute; files copied in by Finder should show by then
+
+
+def folder_stamp(base=None):
+    """Every library folder's modified time, as one value. Adding, removing or renaming a file changes its folder's
+    mtime, so an unchanged stamp means nothing was copied in: no rescan needed. Reads folders only (one stat each),
+    never a photo, so it costs a few ms even on a large library. Same folders as scan.walk (the Trash is skipped)."""
+    base = base or (scan.VOLUME / organize.LIB)
+    hidden = str(scan.VOLUME / organize.HIDDEN)
+    sig = []
+    for d, dirs, _files in os.walk(base):
+        dirs[:] = [x for x in dirs if x not in media.SKIP_NAMES
+                   and (not x.startswith(".") or os.path.join(d, x) == hidden)]
+        try:
+            sig.append((d, os.stat(d).st_mtime_ns))
+        except OSError:
+            pass
+    return hash(tuple(sig))
+
+
+def new_files_watch(poll=NEW_FILES_POLL_S, stamp=folder_stamp, rescan=lambda: start_rescan(wait_for_lock=False)):
+    """Files copied into the library outside the app (Finder, a card reader) get indexed within a minute, so they
+    reach "Added today" without a restart. Rescans only when a folder changed; a busy library tries next minute."""
+    last = stamp()
+    while not _stopping.wait(poll):
+        if _storage["state"] != "online":
+            return
+        now = stamp()
+        if now == last:
+            continue
+        try:
+            if rescan().get("started"):              # one already running may have walked before the copy
+                last = now
+        except RescanBusyError:
+            pass                                         # a move or trash holds the lock: look again next minute
+
+
 def storage_watch(restart=_restart, poll=STORAGE_POLL_S, misses=STORAGE_MISSES):
     """Online: restart into waiting mode once the library has been unreachable for `misses` checks in a row.
     Waiting: restart into the full library once the drive is found (it may come back under another name, like
@@ -2503,6 +2554,7 @@ def main():
     threading.Thread(target=storage_watch, daemon=True, name="photolib-storage").start()
     if not waiting:
         start_rescan(wait_for_lock=True)
+        threading.Thread(target=new_files_watch, daemon=True, name="photolib-new-files").start()
     try:
         _server.serve_forever()
     finally:

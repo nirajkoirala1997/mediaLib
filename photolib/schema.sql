@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS media (
   rotation INTEGER NOT NULL DEFAULT 0,   -- clockwise degrees override (0|90|180|270)
   live_pair_id INTEGER REFERENCES media(id),  -- HEIC<->MOV Live Photo partner
   thumb_ok INTEGER DEFAULT 0, prev_ok INTEGER DEFAULT 0,
-  error        TEXT                      -- unreadable files stay, with the reason
+  error        TEXT,                     -- unreadable files stay, with the reason
+  added_ms     INTEGER                   -- when the library first saw this content ("Added today"); NULL = before it was recorded
 );
 CREATE INDEX IF NOT EXISTS media_taken ON media(taken_ms);
 CREATE INDEX IF NOT EXISTS media_hash ON media(content_hash);
