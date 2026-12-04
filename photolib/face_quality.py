@@ -212,13 +212,39 @@ def _finish(main, lead):
     return 0.04 * straight + 0.03 * crisp + 0.03 * fills + 0.02 * placed + 0.02 * grin + 0.01 * bright
 
 
+_CACHE = {}
+
+
+def _stamp(db):
+    """What scores() depends on, in a few C-speed aggregate queries: faces measured (or measured again), faces rejected or moved
+    between people, favourites and ratings. When it hasn't changed, the last scores still hold, so the Albums page
+    doesn't redo the maths for every face on every visit (it would take seconds on a large library)."""
+    q = db.execute("""SELECT count(*), coalesce(max(face_id), 0), total(yaw) + total(pitch) + total(roll) + total(eyes)
+                             + total(smile) + total(sharp) FROM face_quality""").fetchone()
+    f = db.execute("""SELECT count(*), coalesce(sum(source = 'rejected'), 0), coalesce(sum(id * coalesce(person_id, 0)), 0),
+                             coalesce(sum(coalesce(score, 0)), 0) FROM face""").fetchone()
+    m = db.execute("SELECT coalesce(sum(id * favourite), 0), coalesce(sum(id * coalesce(rating, 0)), 0) FROM media "
+                   "WHERE favourite != 0 OR coalesce(rating, 0) != 0").fetchone()
+    # id(db) too: every in-memory database has the same (empty) path.
+    return (id(db), db.execute("PRAGMA database_list").fetchone()[2], *q, *f, *m)
+
+
 def scores(db):
+    """Cached _scores(db): worked out again only when _stamp changes. Callers must not change what it returns."""
+    k = _stamp(db)
+    if _CACHE.get("k") != k:
+        _CACHE.clear()
+        _CACHE.update(k=k, v=_scores(db))
+    return _CACHE["v"]
+
+
+def _scores(db):
     """{media_id: (score, detail)} for every photo with measured faces. Faces under a third of the photo's
     biggest face, much blurrier than the sharpest, or cut off at the edge are background and don't count, nor does
     anything the detector wasn't sure was a face. The weakest face decides most (one blink spoils a group photo),
     the average the rest; a small bonus for smiles; finer points to break ties (_finish); favourites and ratings on top
     (about 0..1.25, a favourite 1.5 more)."""
-    rows = db.execute("""SELECT f.media_id, f.x, f.y, f.w, f.h, q.yaw, q.pitch, q.roll, q.eyes, q.smile, q.sharp,
+    rows = db.execute("""SELECT f.id, f.media_id, f.x, f.y, f.w, f.h, q.yaw, q.pitch, q.roll, q.eyes, q.smile, q.sharp,
                                 f.score, m.favourite, m.rating
                          FROM face f JOIN face_quality q ON q.face_id = f.id JOIN media m ON m.id = f.media_id
                          WHERE f.source != 'rejected'""").fetchall()
@@ -247,7 +273,9 @@ def scores(db):
         s = 0.7 * min(each) + 0.3 * sum(each) / len(each) + 0.1 * smiles + _finish(main, lead)
         # Your own choice wins: a favourite ranks above any photo that isn't one (the maths tops out near 1.25).
         s += 1.5 * bool(fs[0]["favourite"]) + 0.05 * (fs[0]["rating"] or 0)
-        out[mid] = (s, {"faces": len(main), "weakest": round(min(each), 2), "smile": round(smiles, 2)})
+        # main: the face ids that count, so albums about people can tell a subject from someone in the background.
+        out[mid] = (s, {"faces": len(main), "weakest": round(min(each), 2), "smile": round(smiles, 2),
+                        "main": [r["id"] for r in main], "lead_w": lead["w"]})
     return out
 
 
