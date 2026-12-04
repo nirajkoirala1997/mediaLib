@@ -3,7 +3,7 @@
   ./run.command photolib.occasion_score check 2025-10-02      every event on that day, with its evidence
   ./run.command photolib.occasion_score report [--year 2024]  what it would suggest for every event (dry run)
 
-Read-only: nothing here writes to the database. Storing labels and showing them in Review come later.
+Read-only: the commands open library.db read-only (no schema upgrade either), and nothing here writes to it. Storing labels and showing them in Review come later.
 
 Four kinds of clue, each judged over the whole event, never one photo:
   date   the event's days fit a festival that year (festivals.json, a day either side)
@@ -13,7 +13,9 @@ Four kinds of clue, each judged over the whole event, never one photo:
 plus, for occasions that span days (a trek), "days": the event lasts that long.
 
 A label needs two kinds of clue to agree ("likely", asked as a question) and three for "sure". A festival always needs
-its date; a birthday always needs its person; the date alone never labels anything. With no image index the best an
+its date and something in the photos themselves (looks or text): a date with family around is just a family day. A
+birthday always needs its person. Festivals of one region (Losoong, Saga Dawa...) only count there. A folder you named
+yourself ("Meghalaya trip") only takes a "sure" suggestion. With no image index the best an
 event gets is "likely". When the two best occasions are about as strong, nothing is suggested.
 
 score(Evidence) -> Result is pure (no database, no models) so the rules can be tested and tuned on their own;
@@ -21,6 +23,8 @@ evidence(db, proposal_id, clip_index) gathers an Evidence from the library.
 """
 import argparse
 import json
+import re
+import sqlite3
 import statistics
 import sys
 from dataclasses import asdict, dataclass, field
@@ -39,6 +43,7 @@ CROWD_SHARE = 0.3         # ...and this share of crowd photos makes a crowd
 FAMILY_NAMED = 3          # named people, each in...
 FAMILY_MIN_PHOTOS = 2     # ...at least this many photos, make a family gathering
 PERSON_SHARE = 0.5        # a birthday's person is in at least this share of the photos
+BROADER = {"graduation": "school_event"}   # too close between these two: say the broader one
 TIE = 0.15                # the two best occasions closer than this (same level): too close to call
 DAY_START_H = 4           # a day runs 04:00 -> 04:00, as in group.DAY_START_H
 
@@ -58,6 +63,7 @@ class Evidence:
     named: dict = field(default_factory=dict)    # content hash -> {person id} named in it
     names: dict = field(default_factory=dict)    # person id -> name
     region: str | None = None                    # occasions.NEPALI | INDIA | None (home)
+    folder_named: bool = False                   # the folder already has a name you gave it: only "sure" will do
 
 
 @dataclass
@@ -152,12 +158,14 @@ def _strength(c):
 
 def _level(ev, o, c):
     """sure | likely | None for occasion o with clues c."""
+    if not o.held_in(ev.region):
+        return None                              # Losoong in Guwahati is a December day in Guwahati
     if o.festival and "date" not in c:
         return None
     if o.needs_person and "faces" not in c:
         return None
-    if not o.festival and not ({"looks", "text"} & set(c)):
-        return None                              # company and length alone say nothing about what happened
+    if not ({"looks", "text"} & set(c)):
+        return None                              # date, company and length alone say nothing about what happened
     n = len(c)
     if n >= 3 and ev.has_index:
         return SURE
@@ -188,11 +196,18 @@ def score(ev):
         return Result("none", candidates=listing)
     o, lvl, s, c = cands[0]
     if len(cands) > 1:
-        o2, lvl2, s2, _ = cands[1]
+        o2, lvl2, s2, c2 = cands[1]
         if lvl2 == lvl and s - s2 < TIE:
-            return Result("too_close", runner_up=o2.key, candidates=listing)
+            if BROADER.get(o.key) == o2.key:
+                o, c = o2, c2                    # graduation or school event: a school event
+            elif BROADER.get(o2.key) != o.key:
+                return Result("too_close", runner_up=o2.key, candidates=listing)
+            cands = [t for t in cands if t[0] is o] + [t for t in cands if t[0] is not o]
+    if ev.folder_named and lvl != SURE:
+        return Result("kept_name", candidates=listing)
+    others = [t[0].key for t in cands if t[0] is not o]
     return Result("labelled", o.key, name_of(o, ev, c), lvl, c,
-                  runner_up=cands[1][0].key if len(cands) > 1 else None, candidates=listing)
+                  runner_up=others[0] if others else None, candidates=listing)
 
 
 # ---------- gathering evidence from the library ----------
@@ -222,11 +237,14 @@ def _default_junk():
 
 
 def photos_of(db, proposal_id):
-    """Visible photos of an event, or of a trip with its events: one row per content hash."""
+    """Visible photos of an event, or of a trip with its events: one row per content hash. proposal_id: an id, or
+    a list of ids (the proposals of one folder)."""
     from .organize import VISIBLE, live_paired
     vis = VISIBLE.replace("rel_path", "m.rel_path")
-    pids = [proposal_id] + [r[0] for r in db.execute(
-        "SELECT id FROM proposal WHERE parent_id = ? AND status IN ('proposed', 'approved')", (proposal_id,))]
+    ids = list(proposal_id) if isinstance(proposal_id, (list, tuple)) else [proposal_id]
+    pids = ids + [r[0] for r in db.execute(
+        f"SELECT id FROM proposal WHERE parent_id IN ({','.join('?' * len(ids))}) "
+        "AND status IN ('proposed', 'approved')", ids)]
     marks = ",".join("?" * len(pids))
     return db.execute(f"""
         SELECT * FROM (
@@ -252,8 +270,14 @@ def _region(rows, geo_name=None):
     return oc.region_of(g.get("state"), g.get("country"), lat)
 
 
+def _has(db, table):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (table,)).fetchone() is not None
+
+
 def _texts(db, hashes):
     out = {}
+    if not _has(db, "ocr_scan"):
+        return out                               # text not read yet in this library
     for chunk in _chunks(hashes):
         for h, t in db.execute(f"""SELECT s.content_hash, t.text FROM ocr_scan s JOIN ocr_text t ON t.rowid = s.id
                                    WHERE s.content_hash IN ({','.join('?' * len(chunk))})""", chunk):
@@ -263,6 +287,8 @@ def _texts(db, hashes):
 
 def _faces(db, hashes):
     faces, named, names = {}, {}, {}
+    if not _has(db, "face"):
+        return faces, named, names
     for chunk in _chunks(hashes):
         q = ",".join("?" * len(chunk))
         for h, n in db.execute(f"""SELECT m.content_hash, count(*) FROM face f JOIN media m ON m.id = f.media_id
@@ -298,13 +324,13 @@ def looks_counts(clip_index, hashes, margin=LOOK_MARGIN):
     return {k: int(passed[:, j].sum()) for j, k in enumerate(keys) if passed[:, j].any()}, len(rows)
 
 
-def evidence(db, proposal_id, clip_index=None, junk=None, geo_name=None):
+def evidence(db, proposal_id, clip_index=None, junk=None, geo_name=None, folder_named=False):
     """Evidence for one event or trip (proposal id). clip_index: a clip.Index or None (no looks clue);
     junk(row, paper) -> bool: photos to leave out (default: screenshots, forwards, documents, paper-white)."""
     rows = photos_of(db, proposal_id)
     junk = junk or _default_junk()
     paper = {}
-    for chunk in _chunks([r["content_hash"] for r in rows]):
+    for chunk in _chunks([r["content_hash"] for r in rows] if _has(db, "look") else []):
         paper.update(db.execute(f"SELECT content_hash, paper FROM look WHERE content_hash IN "
                                 f"({','.join('?' * len(chunk))})", chunk).fetchall())
     rows = [r for r in rows if not junk(r, paper.get(r["content_hash"]))]
@@ -319,26 +345,84 @@ def evidence(db, proposal_id, clip_index=None, junk=None, geo_name=None):
     looks, indexed = looks_counts(clip_index, hashes)
     return Evidence(days=sorted({local_day(r["taken_ms"]) for r in rows}), photos=len(rows), indexed=indexed,
                     has_index=clip_index is not None,
-                    looks=looks, text=text, faces=faces, named=named, names=names, region=_region(rows, geo_name))
+                    looks=looks, text=text, faces=faces, named=named, names=names, region=_region(rows, geo_name),
+                    folder_named=folder_named)
+
+
+MONTHS = {m.lower() for m in ("January February March April May June July August September October November December "
+                                "Jan Feb Mar Apr Jun Jul Aug Sep Sept Oct Nov Dec").split()}
+_DATE_PREFIX = re.compile(r"^\d{4}-\d{2}(?:-\d{2})?(?:\s*[-–—]\s*\d{1,2})?\s*")
+
+
+def folder_label(path):
+    """The words of a folder's name after its date: '2024-03-30 Meghalaya trip' -> 'Meghalaya trip'."""
+    return _DATE_PREFIX.sub("", path.rstrip("/").rsplit("/", 1)[-1]).strip(" -–—_")
+
+
+def month_folder(path):
+    """'2017/2017-07 July' or '2017-07': a month's leftovers, not one occasion."""
+    base = path.rstrip("/").rsplit("/", 1)[-1]
+    return bool(re.match(r"^\d{4}-\d{2}(?!-\d)", base)) and folder_label(path).lower() in MONTHS | {""}
+
+
+def is_named(path, place, edited=0):
+    """True when the folder's name says more than its date and place: someone named it ('Meghalaya trip')."""
+    words = folder_label(path)
+    for p in re.split(r"\s*[,—–]\s*|\s+-\s+", place or ""):
+        if p:
+            words = re.sub(re.escape(p), "", words, flags=re.I)
+    return bool(edited) or bool(re.search(r"[^\W\d_]", re.sub(r"[\s,&—–-]+", " ", words).strip()))
 
 
 def events(db, day=None, year=None):
-    """Events and trips (proposed or approved) to label: a trip stands for the events inside it."""
-    rows = db.execute("""SELECT id, parent_id, kind, path, name, place, t0, t1, status FROM proposal
-                         WHERE kind IN ('event', 'trip') AND status IN ('proposed', 'approved') AND t0 IS NOT NULL
-                         ORDER BY t0, id""").fetchall()
+    """What to label, one entry per folder: [{"ids", "kind", "path", "place", "t0", "t1", "named"}]. The proposals of
+    one folder are one unit (an approved folder can hold several events); a trip stands for the events inside it;
+    month folders (a month's leftovers) are left out. `day` keeps folders whose span covers that day (the caller
+    checks the photos themselves); `year` those that touch the year."""
+    cols = {r[1] for r in db.execute("PRAGMA table_info(proposal)")}
+    edited = "edited" if "edited" in cols else "0"
+    rows = db.execute(f"""SELECT id, parent_id, kind, path, name, place, t0, t1, status, {edited} AS edited
+                          FROM proposal WHERE kind IN ('event', 'trip') AND status IN ('proposed', 'approved')
+                          AND t0 IS NOT NULL ORDER BY t0, id""").fetchall()
     trips = {r["id"] for r in rows if r["kind"] == "trip"}
-    out = []
+    units = {}
     for r in rows:
-        if r["parent_id"] in trips:
+        if r["parent_id"] in trips or month_folder(r["path"]):
             continue
-        d0, d1 = local_day(r["t0"]), local_day(r["t1"] or r["t0"])
+        u = units.get(r["path"])
+        if u is None:
+            units[r["path"]] = {"ids": [r["id"]], "kind": r["kind"], "path": r["path"], "place": r["place"],
+                                "t0": r["t0"], "t1": r["t1"] or r["t0"], "edited": r["edited"]}
+        else:
+            u["ids"].append(r["id"])
+            u["t0"], u["t1"] = min(u["t0"], r["t0"]), max(u["t1"], r["t1"] or r["t0"])
+            u["place"] = u["place"] or r["place"]
+            u["edited"] = u["edited"] or r["edited"]
+            if r["kind"] == "trip":
+                u["kind"] = "trip"
+    out = []
+    for u in units.values():
+        d0, d1 = local_day(u["t0"]), local_day(u["t1"])
         if day and not d0 <= day <= d1:
             continue
         if year and not (d0.year <= year <= d1.year):
             continue
-        out.append(r)
+        u["id"] = u["ids"][0]
+        u["named"] = is_named(u["path"], u["place"], u.pop("edited"))
+        out.append(u)
+    out.sort(key=lambda u: (u["t0"], u["id"]))
     return out
+
+
+def connect_readonly():
+    """library.db opened read-only: no schema upgrade, no writes (a dry run must leave the library as it was)."""
+    from pathlib import Path
+    from . import db as pdb
+    if not pdb.FOUND:
+        raise pdb.NoLibrary(pdb.NOT_FOUND)
+    con = sqlite3.connect(Path(pdb.DB_PATH).resolve().as_uri() + "?mode=ro", uri=True, timeout=60)
+    con.row_factory = sqlite3.Row
+    return con
 
 
 # ---------- command line ----------
@@ -346,6 +430,8 @@ def events(db, day=None, year=None):
 def _summary(res):
     if res.status != "labelled":
         extra = f" ({res.runner_up} vs {res.candidates[0][0]})" if res.status == "too_close" else ""
+        if res.status == "kept_name" and res.candidates:
+            extra = f" (best: {res.candidates[0][0]} {res.candidates[0][1]})"
         return res.status + extra
     why = []
     for k, d in res.clues.items():
@@ -371,43 +457,59 @@ def _clip():
         return None
 
 
+def _unit_evidence(db, u, ix):
+    return evidence(db, u["ids"], ix, folder_named=u["named"])
+
+
 def main(argv=None):
-    from . import db as pdb
     ap = argparse.ArgumentParser(prog="photolib.occasion_score")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    ck = sub.add_parser("check", help="every event on one day, with its evidence")
+    ck = sub.add_parser("check", help="every folder with photos on one day, with its evidence")
     ck.add_argument("day", type=date.fromisoformat)
-    rp = sub.add_parser("report", help="what would be suggested for every event (dry run, nothing is stored)")
+    rp = sub.add_parser("report", help="what would be suggested for every folder (dry run, nothing is stored)")
     rp.add_argument("--year", type=int)
     rp.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
-    db, ix = pdb.connect(), _clip()
+    db, ix = connect_readonly(), _clip()
     if a.cmd == "check":
-        evs = events(db, day=a.day)
-        print(f"{a.day}: {len(evs)} event(s); festivals that day: {oc.festivals_on(a.day) or 'none'}")
-        for r in evs:
-            ev = evidence(db, r["id"], ix)
+        print(f"{a.day}: festivals that day: {oc.festivals_on(a.day) or 'none'}")
+        for u in events(db, day=a.day):
+            ev = _unit_evidence(db, u, ix)
+            if a.day not in ev.days:
+                continue                         # a stray photo date stretched the folder over this day
             res = score(ev)
-            print(f"\n== {r['kind']} {r['id']}  {r['path']}")
-            print(f"   days {ev.days[0] if ev.days else '-'}..{ev.days[-1] if ev.days else '-'}, {ev.photos} photos, "
-                  f"{ev.indexed} indexed, region {ev.region or 'home'}")
+            print(f"\n== {u['kind']} {','.join(map(str, u['ids']))}  {u['path']}"
+                  + ("  (named by you)" if u["named"] else ""))
+            print(f"   days {ev.days[0]}..{ev.days[-1]}, {ev.photos} photos, {ev.indexed} indexed, "
+                  f"region {ev.region or 'home (no GPS or no place data)'}")
             print(f"   suggestion: {_summary(res)}")
-            for key, lvl, s, kinds in res.candidates[:5]:
-                print(f"     {key:18} {lvl:6} {s:4}  {', '.join(kinds)}")
+            for key, lvl, st, kinds in res.candidates[:5]:
+                print(f"     {key:18} {lvl:6} {st:4}  {', '.join(kinds)}")
             if res.clues:
                 print("   clues: " + json.dumps(res.clues, ensure_ascii=False, default=str))
+            top = sorted(ev.looks.items(), key=lambda kv: -kv[1])[:6]
+            print(f"   looks (photos per occasion; needs {LOOK_MIN_HITS}+ and {LOOK_SHARE:.0%} of {ev.indexed}): "
+                  + (", ".join(f"{k} {n}" for k, n in top) or "none"))
+            if ev.text:
+                print("   text: " + "; ".join(f"{k}: {sorted({w for ws in v.values() for w in ws})[:3]}"
+                                           for k, v in ev.text.items()))
+            crowd = sum(1 for n in ev.faces.values() if n >= CROWD_FACES)
+            print(f"   faces: {len(ev.faces)} photos with faces, {crowd} with {CROWD_FACES}+, "
+                  f"named: {sorted({ev.names[p] for ps in ev.named.values() for p in ps})[:8]}")
         return
     counts = {}
-    for r in events(db, year=a.year):
-        ev = evidence(db, r["id"], ix)
+    for u in events(db, year=a.year):
+        ev = _unit_evidence(db, u, ix)
+        if not ev.photos:
+            continue
         res = score(ev)
         counts[res.status] = counts.get(res.status, 0) + 1
         if a.json:
-            print(json.dumps({"id": r["id"], "kind": r["kind"], "path": r["path"], "photos": ev.photos,
-                              **asdict(res)}, ensure_ascii=False, default=str))
+            print(json.dumps({"ids": u["ids"], "kind": u["kind"], "path": u["path"], "named": u["named"],
+                              "photos": ev.photos, "region": ev.region, **asdict(res)}, ensure_ascii=False, default=str))
         else:
-            print(f"{local_day(r['t0'])}  {r['path'][:60]:60}  {ev.photos:5}  {_summary(res)}")
-    print(f"\n{sum(counts.values())} events: " + ", ".join(f"{v} {k}" for k, v in sorted(counts.items())),
+            print(f"{ev.days[0]}  {u['path'][:60]:60}  {ev.photos:5}  {_summary(res)}")
+    print(f"\n{sum(counts.values())} folders: " + ", ".join(f"{v} {k}" for k, v in sorted(counts.items())),
           file=sys.stderr if a.json else sys.stdout)
 
 

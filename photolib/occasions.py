@@ -48,11 +48,16 @@ class Occasion:
     faces: str | None = None         # which faces count as a clue: FAMILY (several named people), CROWD (many faces
                                      # in many photos) or PERSON (one named person in most photos: a birthday)
     min_days: int = 1                # a trek is a trip, not an afternoon
+    regions: tuple = ()              # held only in these regions (a Sikkim festival is not one in Guwahati); an
+                                     # event with no known region counts as home (HOME_REGION). () = anywhere
 
     @property
     def needs_person(self):
         """A birthday is someone's: it needs one named person in most photos, and is named after them."""
         return self.faces == PERSON
+
+    def held_in(self, region):
+        return not self.regions or (region or HOME_REGION) in self.regions
 
 
 def _o(key, kind, names, prompts, words, **kw):
@@ -94,33 +99,33 @@ OCCASIONS = (
        ["ल्होसार", "losar", "lhosar", "tashi delek"], festival="losar", faces=FAMILY),
     _o("sonam_lhosar", FESTIVAL, "Sonam Lhosar",
        ["people in traditional Tamang dress dancing", "a Tamang selo dance with damphu drums"],
-       ["सोनाम ल्होसार", "sonam lhosar", "sonam losar"], festival="sonam_lhosar", faces=FAMILY),
+       ["सोनाम ल्होसार", "sonam lhosar", "sonam losar"], festival="sonam_lhosar", regions=(NEPALI,), faces=FAMILY),
     _o("tamu_lhosar", FESTIVAL, "Tamu Lhosar",
        ["people in traditional Gurung dress at a cultural programme"],
-       ["तमु ल्होसार", "tamu lhosar", "tamu losar"], festival="tamu_lhosar", faces=FAMILY),
+       ["तमु ल्होसार", "tamu lhosar", "tamu losar"], festival="tamu_lhosar", regions=(NEPALI,), faces=FAMILY),
     _o("losoong", FESTIVAL, "Losoong",
        ["masked chaam dancers in a monastery courtyard", "archery competition in traditional dress"],
-       ["losoong", "namsoong", "loosong"], festival="losoong", faces=CROWD),
+       ["losoong", "namsoong", "loosong"], festival="losoong", regions=(NEPALI,), faces=CROWD),
     _o("saga_dawa", FESTIVAL, "Saga Dawa",
        ["a Buddhist procession carrying holy books through town", "many butter lamps lit in a monastery"],
-       ["saga dawa"], festival="saga_dawa", faces=CROWD),
+       ["saga dawa"], festival="saga_dawa", regions=(NEPALI,), faces=CROWD),
     _o("pang_lhabsol", FESTIVAL, "Pang Lhabsol",
        ["masked warrior dancers at a palace monastery", "a Buddhist mask dance with a crowd watching"],
-       ["pang lhabsol", "lhabsol", "pangtoed"], festival="pang_lhabsol", faces=CROWD),
+       ["pang lhabsol", "lhabsol", "pangtoed"], festival="pang_lhabsol", regions=(NEPALI,), faces=CROWD),
     _o("bumchu", FESTIVAL, "Bumchu",
-       ["pilgrims crowding a hilltop monastery"], ["bumchu", "bhumchu", "tashiding"], festival="bumchu", faces=CROWD),
+       ["pilgrims crowding a hilltop monastery"], ["bumchu", "bhumchu", "tashiding"], festival="bumchu", regions=(NEPALI,), faces=CROWD),
     _o("drukpa_tshechi", FESTIVAL, "Drukpa Tshechi",
        ["pilgrims climbing to a cave monastery"], ["drukpa tshechi", "drukpa tsheshi", "tshechi"],
-       festival="drukpa_tshechi", faces=CROWD),
+       festival="drukpa_tshechi", regions=(NEPALI,), faces=CROWD),
     _o("lhabab_duechen", FESTIVAL, "Lhabab Duechen",
        ["many butter lamps lit in a monastery", "monks praying in a monastery hall"],
-       ["lhabab", "duechen", "duchen"], festival="lhabab_duechen", faces=CROWD),
+       ["lhabab", "duechen", "duchen"], festival="lhabab_duechen", regions=(NEPALI,), faces=CROWD),
     _o("maghe_sankranti", FESTIVAL, "Maghe Sankranti",
        ["a winter fair by a river", "a feast of sweet potatoes, yam, ghee and chaku"],
        ["माघे संक्रान्ति", "माघे", "maghe sankranti", "makar sankranti", "maghi"], festival="maghe_sankranti", faces=FAMILY),
     _o("nepali_new_year", FESTIVAL, "Nepali New Year",
        ["a new year celebration with a crowd in a town square"],
-       ["नयाँ वर्ष", "नववर्ष", "naya barsha", "nepali new year"], festival="nepali_new_year", faces=CROWD),
+       ["नयाँ वर्ष", "नववर्ष", "naya barsha", "nepali new year"], festival="nepali_new_year", regions=(NEPALI,), faces=CROWD),
     _o("christmas", FESTIVAL, "Christmas",
        ["a decorated Christmas tree with lights", "a street decorated with Christmas lights"],
        ["merry christmas", "christmas", "क्रिसमस"], festival="christmas", faces=FAMILY),

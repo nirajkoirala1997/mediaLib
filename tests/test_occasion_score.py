@@ -61,9 +61,10 @@ class ScoreRules(unittest.TestCase):
         r = sc.score(ev(["2024-10-12"]))
         self.assertEqual(r.status, "none")
 
-    def test_date_and_family_is_only_a_question(self):
-        r = sc.score(ev(["2024-10-12"], family=4))
-        self.assertEqual((r.occasion, r.level), ("dashain", "likely"))
+    def test_date_and_company_is_just_a_family_day(self):
+        """The real library had Saga Dawa for 1 photo and Losoong for a trip, on date and faces alone."""
+        self.assertEqual(sc.score(ev(["2024-10-12"], family=4)).status, "none")
+        self.assertEqual(sc.score(ev(["2024-05-23"], crowd=30)).status, "none")
 
     def test_looks_need_enough_photos(self):
         # 2 of 40 photos look festive: below both the share and the minimum count.
@@ -75,7 +76,7 @@ class ScoreRules(unittest.TestCase):
         self.assertEqual(r.status, "none")
 
     def test_wedding_during_tihar_is_a_wedding(self):
-        r = sc.score(ev(["2024-11-01"], looks={"wedding": 20}, text={"wedding": ["शुभ विवाह"]}, crowd=20))
+        r = sc.score(ev(["2024-11-01"], looks={"wedding": 20, "tihar": 12}, text={"wedding": ["शुभ विवाह"]}, crowd=20))
         self.assertEqual((r.occasion, r.level), ("wedding", "sure"))
         self.assertIn("tihar", [c[0] for c in r.candidates])       # Tihar was considered, and lost
 
@@ -110,9 +111,55 @@ class ScoreRules(unittest.TestCase):
         r = sc.score(ev(["2023-04-10"], looks={"trek": 25}))          # an afternoon walk is not a trek
         self.assertNotEqual(r.occasion, "trek")
 
+    def test_regional_festival_only_in_its_region(self):
+        """Losoong is a Sikkim festival: the same December day in Guwahati is not Losoong."""
+        e = dict(looks={"losoong": 12}, text={"losoong": ["losoong"]}, crowd=20)
+        self.assertEqual(sc.score(ev(["2024-12-31"], region=oc.INDIA, **e)).status, "none")
+        self.assertEqual(sc.score(ev(["2024-12-31"], region=oc.NEPALI, **e)).occasion, "losoong")
+        self.assertEqual(sc.score(ev(["2024-12-31"], region=None, **e)).occasion, "losoong")    # no GPS: home
+        # A festival of both regions still counts away from home, under the local name.
+        r = sc.score(ev(["2024-11-01"], region=oc.INDIA, looks={"tihar": 12}, family=4))
+        self.assertEqual(r.name, "Diwali")
+
+    def test_named_folder_needs_sure(self):
+        e = dict(looks={"wedding": 12}, crowd=20)
+        self.assertEqual(sc.score(ev(["2024-03-30"], **e)).occasion, "wedding")
+        r = sc.score(sc.Evidence(**{**ev(["2024-03-30"], **e).__dict__, "folder_named": True}))
+        self.assertEqual((r.status, r.candidates[0][0]), ("kept_name", "wedding"))
+        e["text"] = {"wedding": ["wedding"]}
+        r = sc.score(sc.Evidence(**{**ev(["2024-03-30"], **e).__dict__, "folder_named": True}))
+        self.assertEqual((r.status, r.level), ("labelled", "sure"))
+
+    def test_graduation_or_school_event_is_a_school_event(self):
+        r = sc.score(ev(["2025-08-13"], looks={"graduation": 12, "school_event": 12}, crowd=20))
+        self.assertEqual((r.status, r.occasion), ("labelled", "school_event"))
+        self.assertEqual(r.runner_up, "graduation")
+
     def test_company_alone_says_nothing(self):
         r = sc.score(ev(["2024-06-03"], crowd=30, family=5))
         self.assertEqual(r.status, "none")
+
+
+class Folders(unittest.TestCase):
+    def test_label(self):
+        self.assertEqual(sc.folder_label("2024/2024-03-30 Meghalaya trip"), "Meghalaya trip")
+        self.assertEqual(sc.folder_label("2024/2024-08-12"), "")
+        self.assertEqual(sc.folder_label("2017/2017-07 July"), "July")
+
+    def test_month_folders(self):
+        self.assertTrue(sc.month_folder("2017/2017-07 July"))
+        self.assertTrue(sc.month_folder("2017/2017-07"))
+        self.assertFalse(sc.month_folder("2017/2017-07-23"))
+        self.assertFalse(sc.month_folder("2017/2017-07-23 July"))
+        self.assertFalse(sc.month_folder("2017/2017-07 Goa trip"))
+
+    def test_named(self):
+        self.assertTrue(sc.is_named("2024/2024-03-30 Meghalaya trip", None))
+        self.assertTrue(sc.is_named("2022/2022-12-19 Tamil Nadu & Meghalaya trip", "Chennai"))
+        self.assertFalse(sc.is_named("2024/2024-10-31 Guwahati", "Guwahati"))
+        self.assertFalse(sc.is_named("2024/2024-10-31 Singtam, Sikkim", "Singtam, Sikkim"))
+        self.assertFalse(sc.is_named("2024/2024-08-12", None))
+        self.assertTrue(sc.is_named("2024/2024-08-12", None, edited=1))
 
 
 # ---------- gathering ----------
@@ -205,6 +252,40 @@ class Gathering(unittest.TestCase):
         self.assertEqual((e.indexed, e.has_index, e.looks, e.region), (0, False, {}, None))
         r = sc.score(e)
         self.assertEqual((r.occasion, r.level, r.name), ("dashain", "likely", "Dashain"))
+
+    def test_folder_is_one_unit(self):
+        """Two proposals for one approved folder (the real library split 'Meghalaya trip' this way) are scored as one."""
+        with self.db:
+            self.db.execute("""INSERT INTO proposal(id, key, kind, path, place, t0, t1, status, created)
+                               VALUES (2, 'event:2024-10-12:2', 'event', '2024/2024-10-12 Gangtok', 'Gangtok', ?, ?,
+                               'approved', 0)""", (_ms(2024, 10, 12, 18), _ms(2024, 10, 12, 19)))
+            self.db.execute("UPDATE proposal_item SET proposal_id = 2 WHERE media_id IN (11, 12)")
+            self.db.execute("""INSERT INTO proposal(id, key, kind, path, t0, t1, status, created)
+                               VALUES (3, 'event:2017-07-23:1', 'event', '2017/2017-07 July', ?, ?, 'approved', 0)""",
+                            (_ms(2017, 7, 23), _ms(2026, 3, 22)))
+        units = sc.events(self.db)
+        self.assertEqual([(u["ids"], u["named"]) for u in units], [([1, 2], False)])    # the month folder left out
+        e = sc.evidence(self.db, units[0]["ids"], None, junk=self.junk, geo_name=lambda lat, lon: {})
+        self.assertEqual(e.photos, 12)
+
+    def test_readonly_connection(self):
+        """The dry run must not upgrade or write the library (it once would have added the text tables)."""
+        from unittest import mock
+        path = Path(self.td.name) / "t.db"
+        with self.db:
+            self.db.execute("DROP TABLE ocr_text")
+            self.db.execute("DROP TABLE ocr_scan")
+        before = path.read_bytes()
+        with mock.patch.object(pdb, "DB_PATH", path), mock.patch.object(pdb, "FOUND", True):
+            con = sc.connect_readonly()
+        try:
+            e = sc.evidence(con, 1, None, junk=self.junk, geo_name=lambda lat, lon: {})
+            self.assertEqual(e.text, {})                             # no text tables: no text clue, no error
+            with self.assertRaises(Exception):
+                con.execute("CREATE TABLE x(y)")
+        finally:
+            con.close()
+        self.assertEqual(path.read_bytes(), before)
 
     def test_events_listing(self):
         self.assertEqual([r["id"] for r in sc.events(self.db, day=date(2024, 10, 12))], [1])
