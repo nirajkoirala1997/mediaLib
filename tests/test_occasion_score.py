@@ -181,6 +181,22 @@ class ScoreRules(unittest.TestCase):
 
 
 class Folders(unittest.TestCase):
+    def test_folder_for(self):
+        self.assertEqual(sc.folder_for("2025/2025-10-02 Gangtok", "Dashain", "Gangtok"), "2025-10-02 Dashain at Gangtok")
+        self.assertEqual(sc.folder_for("2025/2025-10-02", "Dashain", None), "2025-10-02 Dashain")
+        self.assertEqual(sc.folder_for("2025/2025-10-02 Singtam", "Dashain", "Singtam, Sikkim"),
+                         "2025-10-02 Dashain at Singtam")
+        self.assertEqual(sc.folder_for("2024/2024-10-31 Guwahati", "Diwali in Guwahati", "Guwahati"),
+                         "2024-10-31 Diwali in Guwahati")
+
+    def test_why_never_shows_other_text(self):
+        w = sc.why({"date": {"fit": "main", "festival": "dashain"}, "text": {"photos": 2, "words": ["विजया दशमी"]},
+                    "looks": {"photos": 21, "of": 24, "share": 0.88, "lift": 3.8},
+                    "faces": {"kind": "family", "named": 5, "who": ["Aama", "Baba", "Didi", "Bhai", "Mama"]}})
+        self.assertEqual(w, ["Its date: Dashain (the main day)", "Words in the photos: “विजया दशमी”",
+                             "How the photos look: 21 of 24, 3.8× more than usual for you",
+                             "Family: Aama, Baba, Didi, Bhai and others"])
+
     def test_label(self):
         self.assertEqual(sc.folder_label("2024/2024-03-30 Meghalaya trip"), "Meghalaya trip")
         self.assertEqual(sc.folder_label("2024/2024-08-12"), "")
@@ -425,6 +441,32 @@ class Storing(unittest.TestCase):
             self.db.execute("DELETE FROM proposal")
         self.refresh()
         self.assertEqual(self.row()["state"], "accepted")
+
+    def p(self):
+        return self.db.execute("SELECT id, key, path, place FROM proposal WHERE key = ?", (self.KEY,)).fetchone()
+
+    def test_review_accept_renames_the_folder(self):
+        self.refresh()
+        shown = sc.for_review(self.db, [self.KEY])[self.KEY]
+        self.assertEqual((shown["name"], shown["state"]), ("Dashain", "suggested"))
+        self.assertTrue(shown["why"][0].startswith("Its date: Dashain"))
+        r = sc.review_edit(self.db, self.p(), "accept")
+        self.assertEqual(r["path"], "2024/2024-10-12 Dashain at Gangtok")
+        over = self.db.execute("SELECT folder FROM review_override WHERE key = ?", (self.KEY,)).fetchone()
+        self.assertEqual(over[0], "2024-10-12 Dashain at Gangtok")        # kept across regroups like any rename
+        self.assertEqual(sc.for_review(self.db, [self.KEY])[self.KEY]["state"], "accepted")
+
+    def test_review_edit_and_reject(self):
+        self.refresh()
+        r = sc.review_edit(self.db, self.p(), "edit", "Didi's wedding")
+        self.assertEqual(r["path"], "2024/2024-10-12 Didi's wedding at Gangtok")
+        self.assertEqual(self.row()["state"], "edited")
+        sc.undo(self.db, self.KEY)
+        self.refresh()
+        sc.review_edit(self.db, self.p(), "reject")
+        self.assertEqual(sc.for_review(self.db, [self.KEY]), {})                # nothing left to show
+        with self.assertRaises(sc.LabelError):
+            sc.review_edit(self.db, self.p(), "accept")
 
     def test_nothing_to_accept(self):
         with self.assertRaises(sc.LabelError):

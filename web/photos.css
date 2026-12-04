@@ -934,3 +934,11 @@ button.lb-face:hover, button.lb-face:focus-visible { background: var(--lb-surfac
 .lb-face small { font-size: 11px; color: var(--lb-muted); }
 .lb-face.ask { border-style: dashed; border-color: color-mix(in srgb, var(--accent) 60%, var(--lb-border)); }
 .lb-face.ask > span { color: var(--accent); font-weight: 600; }
+/* Occasion labels in Review: "Was this Dashain?" with its reasons, and the suggestion on a folder card */
+.occasion { margin: 4px 0 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--accent-tint); max-width: 760px; }
+.occasion .occ-head { margin: 0 0 6px; color: var(--ink); }
+.occasion .occ-q { color: var(--ink-2); }
+.occasion .occ-why { margin: 0 0 10px; padding-left: 18px; color: var(--ink-3); font-size: 13px; line-height: 1.5; }
+.occasion .actions { margin: 0; }
+.fcard small.occ-chip { color: var(--accent); }

@@ -199,6 +199,8 @@ function card(n) {
   else if (p) { const h = howShort(p); if (h) meta.push(h); }
   else { const s = n.t0 && span(n); if (s) meta.push(s); }
   a.append(cv, el("b", null, n.name), el("small", null, meta.join(" · ")));
+  const o = p?.occasion;
+  if (o && o.state === "suggested") a.append(el("small", "occ-chip", o.level === "sure" ? o.name : `${o.name}?`));
   const hint = p?.info?.hints?.[0];
   if (hint) { const h = el("small", "hint"); h.innerHTML = icon("arrow-up-right"); h.append(hint.folder); h.title = hintLine(hint); a.append(h); }
   return a;
@@ -303,6 +305,7 @@ function drawNodeInfo(n, box) {
   row("Folder", `organised/${p.path}`);
   box.replaceChildren(dl);
   if (p.kind !== "category") addTagIdeas(p.path, dl);
+  if (p.status === "proposed" && p.occasion) box.append(occasionBox(p));
   if (p.status === "proposed") box.append(editButtons(p));
   else {                                                    // an approved trip that later runs added open days to
     const d = el("div", "actions"), a = el("a", "mx-btn small", "Open the trip folder");
@@ -487,6 +490,43 @@ ASK.el.addEventListener("click", e => {
   if (act === "ok") submitAsk();
   else if (act === "cancel" || e.target === ASK.el) closeAsk();
 });
+
+/* What the folder was (Dashain, a school event): a suggestion from photolib/occasion_score.py with its reasons.
+   Accept renames the folder ("2025-10-02 Dashain at Gangtok"); nothing is renamed without this click. */
+function occasionBox(p) {
+  const o = p.occasion, box = el("div", "occasion");
+  const done = o.state === "accepted" || o.state === "edited";
+  const head = el("p", "occ-head");
+  head.append(el("span", "occ-q", done ? "What it was: " : o.level === "sure" ? "This looks like " : "Was this "),
+              el("b", null, o.name), el("span", "occ-q", done ? "" : o.level === "sure" ? "" : "?"));
+  box.append(head);
+  if (!done && o.why?.length) {
+    const ul = el("ul", "occ-why");
+    for (const w of o.why) ul.append(el("li", null, w));
+    box.append(ul);
+  }
+  if (done) return box;
+  const row = el("div", "actions"), act = async (action, name) => {
+    const r = await orgPost({ op: "occasion", id: p.id, action, name });
+    await orgAfterEdit(r.path);
+    return r;
+  };
+  const b = (label, title, fn, cls = "") => { const x = el("button", `mx-btn small ${cls}`, label); x.title = title; x.onclick = fn; row.append(x); };
+  b("Accept", "Name the folder after it", async () => {
+    try { const r = await act("accept"); toast(`Renamed to ${lastPart(r.path)}`); }
+    catch (e) { toast(`Couldn't rename: ${e.message}`); }
+  }, "primary");
+  b("Edit…", "Say what it was in your own words", () => askText({
+    title: "What was it?", label: "For example: Didi's wedding", value: o.name, ok: "Save",
+    run: async v => { const r = await act("edit", v); toast(`Renamed to ${lastPart(r.path)}`); },
+  }));
+  b("Not this", "Don't suggest this again for this folder", async () => {
+    try { await act("reject"); toast(`Won't suggest ${o.name} here again`); }
+    catch (e) { toast(e.message); }
+  });
+  box.append(row);
+  return box;
+}
 
 function editButtons(p) {
   const box = el("div", "actions");

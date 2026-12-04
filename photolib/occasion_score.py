@@ -608,6 +608,78 @@ def undo(db, key):
     return {"ok": True}
 
 
+# ---------- for Review ----------
+
+def why(clues):
+    """Plain reasons for a suggestion, from its stored clues. Only the occasion's own clue words are ever shown, never
+    other text read in the photos (an ID card's number must never appear here)."""
+    out = []
+    for k, d in (clues or {}).items():
+        if k == "date":
+            f = oc.name(d["festival"])
+            out.append(f"Its date: {f} ({'the main day' if d['fit'] == 'main' else 'the days around it'})")
+        elif k == "looks":
+            lift = f", {d['lift']:g}× more than usual for you" if d.get("lift") else ""
+            out.append(f"How the photos look: {d['photos']} of {d['of']}{lift}")
+        elif k == "text":
+            out.append("Words in the photos: " + ", ".join(f"“{w}”" for w in d["words"][:3]))
+        elif k == "faces":
+            if d["kind"] == oc.PERSON:
+                out.append(f"{d['who']} is in {d['photos']} of the photos")
+            elif d.get("who"):
+                out.append("Family: " + ", ".join(d["who"][:4]) + (" and others" if d.get("named", 0) > 4 else ""))
+            else:
+                out.append(f"A crowd: groups of people in {d.get('crowd_photos', 0)} photos")
+    return out
+
+
+def folder_for(path, name, place=None):
+    """The folder name a label gives: '2025/2025-10-02 Gangtok' + Dashain -> '2025-10-02 Dashain at Gangtok'."""
+    base = path.rstrip("/").rsplit("/", 1)[-1]
+    m = _DATE_PREFIX.match(base)
+    date_part = m.group(0).strip() if m else ""
+    place = (place or "").split(",")[0].strip()
+    label = name if not place or place.lower() in name.lower() else f"{name} at {place}"
+    return f"{date_part} {label}".strip()
+
+
+def for_review(db, keys):
+    """{proposal key: {name, occasion, level, state, why}} for keys with something to show: a suggestion, or a label
+    you accepted or edited."""
+    if not keys or not _has(db, "event_occasion"):
+        return {}
+    out = {}
+    for chunk in _chunks(keys):
+        for r in db.execute(f"SELECT * FROM event_occasion WHERE key IN ({','.join('?' * len(chunk))})", chunk):
+            if r["state"] in ("accepted", "edited") or (r["state"] == "suggested" and r["status"] == "labelled"):
+                out[r["key"]] = {"name": r["name"], "occasion": r["occasion"], "level": r["level"], "state": r["state"],
+                                 "why": why(json.loads(r["evidence"])) if r["evidence"] else []}
+    return out
+
+
+def review_edit(db, p, action, name=None):
+    """Review's buttons, for open proposal row p (id, key, path, place): accept renames the folder to the label
+    (through proposals.rename, so the rename is kept across regroups like any other); edit renames it to your words;
+    reject is "Not this". Never called by auto mode."""
+    from . import proposals
+    r = _stored(db, p["key"])
+    if action == "accept":
+        if r["status"] != "labelled" or not r["name"]:
+            raise LabelError("nothing suggested to accept")
+        res = proposals.rename(db, p["id"], folder_for(p["path"], r["name"], p["place"]))
+        accept(db, p["key"])
+        return {**res, "name": r["name"]}
+    if action == "edit":
+        if not isinstance(name, str) or not name.strip():
+            raise LabelError("name: 1-120 characters")
+        res = proposals.rename(db, p["id"], folder_for(p["path"], name.strip(), p["place"]))
+        edit(db, p["key"], name)
+        return res
+    if action == "reject":
+        return reject(db, p["key"])
+    raise LabelError(f"unknown action {action!r}")
+
+
 def connect_readonly():
     """library.db opened read-only: no schema upgrade, no writes (a dry run must leave the library as it was)."""
     from pathlib import Path

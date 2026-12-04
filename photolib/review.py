@@ -60,6 +60,11 @@ def tree(db):
         "cover": pools[r["id"]][0][1] if pools.get(r["id"]) else None,
         "covers": [h for _, h in pools.get(r["id"], ())], "cs": [s for s, _ in pools.get(r["id"], ())],
     } for r in rows]
+    from . import occasion_score
+    occ = occasion_score.for_review(db, [p["key"] for p in out if p["kind"] in ("event", "trip")])
+    for p in out:
+        if p["key"] in occ:
+            p["occasion"] = occ[p["key"]]
     approved = db.execute("SELECT count(*) FROM proposal WHERE status = 'approved' AND kind <> 'trip'").fetchone()[0]
     return {"p": out, "n": sum(p["n"] for p in out), "check": sum(p["check"] for p in out), "approved": approved}
 

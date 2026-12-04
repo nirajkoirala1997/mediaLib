@@ -17,7 +17,7 @@
                               (check=1 adds cl/cp: CLIP's guess meme|document|screenshot|photo)
   GET  /api/organised/tags    ?under=PATH   a few CLIP words that fit those photos, as name ideas
   POST /api/organised/edit    {op, ...}   review edits, open proposals only, nothing moves on disk:
-                              rename {id, folder} · place {id, place} · move {ids, to} · leave_out {ids} ·
+                              rename {id, folder} · place {id, place} · occasion {id, action: accept|edit|reject, name?} · move {ids, to} · leave_out {ids} ·
                               put_back {ids} · merge {id, into} · split {id, at}
   POST /api/organised/approve {ids | under | month, preview?}   make the folders and MOVE the originals
                               in (journaled, one batch); preview=true only counts. Hand-made folders never move.
@@ -706,6 +706,16 @@ def organised_edit(con, body):
         return proposals.merge(con, body.get("id"), body.get("into"))
     if op == "split":
         return proposals.split(con, body.get("id"), body.get("at"))
+    if op == "occasion":                                     # the label's Accept / Edit / Not this (occasion_score)
+        from . import occasion_score
+        p = con.execute("SELECT id, key, path, place FROM proposal WHERE id = ? AND status = 'proposed'",
+                        (body.get("id"),)).fetchone()
+        if p is None:
+            raise ValueError("that folder is no longer proposed")
+        try:
+            return occasion_score.review_edit(con, p, body.get("action"), body.get("name"))
+        except occasion_score.LabelError as e:
+            raise ValueError(str(e)) from None
     raise ValueError("unknown edit op")
 
 
