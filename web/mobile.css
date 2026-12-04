@@ -219,6 +219,8 @@ body.mobile .lightbox .mx-btn:focus:not(:focus-visible) { outline: none; }
 
 /* ---------- Stories on the phone ---------- */
 body.mobile .st-home { margin: 0 var(--edge); padding: 12px 0 0; }
+body.mobile .rc-home { margin: 0 2px; padding: 12px 0 14px; }        /* the grid's edges: tiles line up below */
+body.mobile .rc-head { padding: 0 calc(var(--edge) - 2px); }
 body.mobile .st-card.compact { --w: 108px; border-radius: 12px; }
 body.mobile .st-card.compact .st-cap { left: 8px; right: 8px; }
 body.mobile .st-card.compact .st-cap b { font-size: 12.5px; }

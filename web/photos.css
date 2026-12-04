@@ -482,6 +482,21 @@ body.in-memories .lightbox .stars { display: none; }
    Cards carry a "spine": one tick per slide, the same segments as the player's progress bar, filled once watched.
    Unwatched cards get an accent ring with a gap of page colour. Text over photos is always white on a dark scrim. */
 .st-home { margin: 0 48px 0 16px; padding: 16px 0 8px; }            /* the same edges as #space */
+
+/* ---------- Added today (recent.js) ----------
+   Uses the dated grid's own columns, cell and gap, so its tiles line up with the grid's below; the heading
+   matches the grid's section heads. A photo that arrives while the page is open fades in, never jumps in. */
+.rc-home { margin: 0 48px 0 16px; padding: 16px 0 18px; }            /* the same edges as #space */
+.rc-head { display: flex; align-items: center; gap: 10px; min-height: 30px; margin: 0 0 10px;
+  padding-left: 32px; }                     /* under the dated heads, which leave room for their select circle */
+.rc-head h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); }
+.rc-head small { font-size: 12px; font-weight: 500; color: var(--faint); font-variant-numeric: tabular-nums; }
+.rc-more { margin-left: auto; }
+.rc-grid { display: grid; gap: 3px; grid-template-columns: repeat(var(--rc-cols, 6), var(--rc-cell, 1fr)); }
+.rc-tile { aspect-ratio: 1; padding: 0; border: 0; font: inherit; }
+.rc-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rc-new { animation: rc-in var(--dur-4) var(--ease) both; }
+@keyframes rc-in { from { opacity: 0; transform: scale(0.96); } }
 .st-head { display: flex; align-items: center; gap: 10px; min-height: 30px; margin: 0 0 8px; }
 .st-head h2 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; color: var(--ink); }
 .st-state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--accent); }

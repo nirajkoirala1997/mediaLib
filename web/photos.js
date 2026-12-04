@@ -207,7 +207,8 @@ function applyFilters() {
     ? `${fmtN(S.n)} of ${fmtN(S.rawD.id.length)} items`
     : countLabel(r, D);
   $("#empty").hidden = S.n > 0 || r.view === "folders" || r.view === "organised" || r.view === "library";
-  storiesSync(true);                                     // a filter hides today's stories; clearing it brings them back
+  storiesSync(true);
+  if (typeof recentSync === "function") recentSync(true);   // "Added today" (recent.js), also above the grid                                     // a filter hides today's stories; clearing it brings them back
   buildSections();
   relayout(true);
 }
@@ -607,6 +608,7 @@ function relayout(fresh) {
   else if (scroller.scrollTop > maxTop) scroller.scrollTop = maxTop;
   render();
   drawMarks();
+  if (typeof recentFit === "function") recentFit();   // the "Added today" strip keeps the grid's tile size
 }
 
 /* ---------- windowed render ---------- */
@@ -1842,6 +1844,9 @@ async function refreshReady() {
     const FD = filterData(D);
     S.D = FD;
     S.n = FD.id.length;
+    // New files arrived (a scan, "Added today"): the count in the bar has to follow, as load() would set it.
+    $("#count").textContent = hasFilter() && !$("#filters").hidden
+      ? `${fmtN(S.n)} of ${fmtN(D.id.length)} items` : countLabel(r, FD);
     buildSections();
     relayout();
   }
