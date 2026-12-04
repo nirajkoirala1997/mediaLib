@@ -1,6 +1,6 @@
 # OCR: search the words in photos (plan)
 
-Status: **step 0 (prototype) and step 1 (`photolib/ocr.py` + `tests/test_ocr.py`) done, on branch `ocr`.** Decided 2026-12-04: OCR is the only new model worth adding now. Captions
+Status: **steps 0–2 done on branch `ocr`** (prototype; `photolib/ocr.py`; tables + index stage). Next: step 3. Decided 2026-12-04: OCR is the only new model worth adding now. Captions
 (Florence-2), speech in videos (Whisper) and an aesthetic scorer were looked at and left out for now (see
 "Not in this plan").
 
@@ -174,7 +174,15 @@ CREATE VIRTUAL TABLE IF NOT EXISTS ocr_text USING fts5(
 0. **Prototype and measure:** done on the Mac and the Windows VM (see "Step 0 results").
 1. `ocr.py` model code + unit tests. **Done:** `Reader`, `photolib.ocr read IMAGE…`, 20 tests (3 need the
    models and are skipped without them).
-2. Schema, index stage, `auto.py`.
+2. Schema, index stage, `auto.py`. **Done:**
+   - `ocr_scan` in schema.sql (`chars` −1 marks an unreadable preview, never retried).
+   - `ocr_text` made in `db._migrate`: FTS5 (checked: SQLite 3.54.1 on the Mac and Windows runtimes), else a plain
+     table; rowid = `ocr_scan.id`.
+   - `ocr.index` / `clear` / `text_for` / `stats`; `photolib.ocr index|stats`.
+   - `ocr_index` stage after `face_index` in `auto.index_stages` / `_index`; labels in upload.js ("Reading text")
+     and the rescan pill ("Text in photos").
+   - `server.rotate` clears the photo's text.
+   - Purge: like `face_scan`, OCR rows stay; search only returns visible media.
 3. `install.py` downloads, setup.json, bundle.
 4. Search merge + API + tests.
 5. Page: badge and Info drawer text.

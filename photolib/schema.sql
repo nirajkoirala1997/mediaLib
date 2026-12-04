@@ -62,6 +62,15 @@ CREATE TABLE IF NOT EXISTS face_scan (
   at           INTEGER NOT NULL
 );
 
+-- Photos OCR has read, with or without text: the index resumes from here. The text itself is in ocr_text
+-- (rowid = id), made by db._migrate: an FTS5 table where SQLite has FTS5, else a plain one.
+CREATE TABLE IF NOT EXISTS ocr_scan (
+  id           INTEGER PRIMARY KEY,
+  content_hash TEXT NOT NULL UNIQUE,
+  chars        INTEGER NOT NULL,         -- characters read; 0 = no text, -1 = the preview could not be read
+  at           INTEGER NOT NULL
+);
+
 -- Every file move, written BEFORE the rename ('pending') and marked after ('done').
 -- Gives undo, and lets an interrupted move be reconciled: whichever of src/dst exists wins.
 CREATE TABLE IF NOT EXISTS move_log (

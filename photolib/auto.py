@@ -61,7 +61,8 @@ def _open_ids(db):
 
 
 def index_stages():
-    """Which index stages _index will run: a subset of ["search_index", "face_index"] (installed models only)."""
+    """Which index stages _index will run: a subset of ["search_index", "face_index", "ocr_index"] (installed
+    models only)."""
     out = []
     try:
         from . import clip
@@ -73,6 +74,12 @@ def index_stages():
         from . import faces
         if faces.has_models():
             out.append("face_index")
+    except Exception:
+        pass
+    try:
+        from . import ocr
+        if ocr.has_models():
+            out.append("ocr_index")
     except Exception:
         pass
     return out
@@ -88,9 +95,9 @@ def _detail(step, stage, msg):
 
 
 def _index(db, progress, step=None, stop=None):
-    """CLIP and faces for whatever has no vectors yet. Skipped quietly when a model isn't installed, and a stage
-    with nothing to do never loads its model. step(stage, done, total[, detail]), optional: stage is
-    "search_index" or "face_index". stop(), optional: checked per batch / photo."""
+    """CLIP, faces and text (OCR) for whatever has not been done yet. Skipped quietly when a model isn't installed,
+    and a stage with nothing to do never loads its model. step(stage, done, total[, detail]), optional: stage is
+    "search_index", "face_index" or "ocr_index". stop(), optional: checked per batch / photo."""
     out, quiet = {}, progress or (lambda *a: None)
     sub = (lambda stage: (lambda d, t: step(stage, d, t))) if step else (lambda stage: None)
     with _indexing:
@@ -112,6 +119,13 @@ def _index(db, progress, step=None, stop=None):
                 out["faces"] = faces.index(db, progress=quiet, step=sub("face_index"), stop=stop)
         except Exception as e:
             out["faces"] = f"skipped ({type(e).__name__}: {e})"
+        try:
+            from . import ocr
+            if not (stop and stop()) and ocr.has_models():
+                _detail(step, "ocr_index", "Loading text model…")
+                out["ocr"] = ocr.index(db, progress=quiet, step=sub("ocr_index"), stop=stop)
+        except Exception as e:
+            out["ocr"] = f"skipped ({type(e).__name__}: {e})"
     _say(progress, f"index: {json.dumps(out)}")
     return out
 

@@ -1,6 +1,8 @@
 """Text in photos (OCR). Local only (onnxruntime + numpy + Pillow): no opencv, no yaml.
 
-  ./run.command photolib.ocr read IMAGE...     print the text found in image files (for testing)
+  ./run.command photolib.ocr index [--limit N]   read every photo not done yet (resumable)
+  ./run.command photolib.ocr stats
+  ./run.command photolib.ocr read IMAGE...       print the text found in image files (for testing)
 
 Models: PaddleOCR PP-OCRv5 mobile (Apache 2.0), PaddlePaddle's own ONNX exports, in models/ppocr-v5/:
   det/         text detector (DBNet), any script
@@ -14,18 +16,24 @@ How a photo is read (see docs/ocr-plan.md, "Step 0 results"):
   2. Every box is cropped from the full picture and read in English.
   3. Boxes the English reader is unsure of (< 0.8) are read again in Devanagari; that result wins when it is
      mostly Devanagari and sure (>= 0.8).
-Input is meant to be the 1600 px preview (cache/prev), already upright.
+Input is the 1600 px preview (cache/prev), already upright (camera orientation and the user's rotation).
+
+Stored per content hash: ocr_scan (one row per photo read, with or without text) and ocr_text (its text,
+rowid = ocr_scan.id; FTS5 where SQLite has it, see db._migrate). Rotating a photo clears both (clear()).
 """
 import argparse
 import json
 import math
 import os
 import sys
+import time
 
 import numpy as np
 from PIL import Image, ImageOps
 
 from . import db as pdb
+from .media import cache_paths
+from .organize import PRESENT
 
 MODEL_NAME = "ppocr-v5"
 DET, EN, DEVA = "det", "en", "devanagari"
@@ -280,6 +288,85 @@ def text_of(lines):
     return "\n".join(t for t, *_ in lines)
 
 
+# ---------- the index ----------
+
+def is_fts(db):
+    """Whether ocr_text is an FTS5 table (else a plain one, searched with LIKE)."""
+    r = db.execute("SELECT sql FROM sqlite_master WHERE name = 'ocr_text'").fetchone()
+    return bool(r and "fts5" in (r[0] or "").lower())
+
+
+def _todo(db):
+    return [r[0] for r in db.execute(f"""SELECT content_hash FROM media
+                                        WHERE kind = 'image' AND prev_ok = 1 AND content_hash IS NOT NULL AND {PRESENT}
+                                          AND content_hash NOT IN (SELECT content_hash FROM ocr_scan)
+                                        GROUP BY content_hash ORDER BY min(taken_ms) DESC""")]
+
+
+def _store(db, h, text, chars):
+    with db:
+        db.execute("DELETE FROM ocr_text WHERE rowid IN (SELECT id FROM ocr_scan WHERE content_hash = ?)", (h,))
+        db.execute("DELETE FROM ocr_scan WHERE content_hash = ?", (h,))
+        sid = db.execute("INSERT INTO ocr_scan(content_hash, chars, at) VALUES (?,?,?)",
+                         (h, chars, int(time.time()))).lastrowid
+        if text:
+            db.execute("INSERT INTO ocr_text(rowid, text) VALUES (?,?)", (sid, text))
+
+
+def index(db, limit=None, preview=None, reader=None, progress=print, step=None, stop=None):
+    """Read the text in every unique photo (images only) with a preview and no ocr_scan row yet, newest first.
+    The models are only loaded when there is something to do. step(done, total), optional: once per photo;
+    stop(), optional: checked per photo."""
+    preview = preview or (lambda h: cache_paths(h)[1])
+    todo = _todo(db)[:limit]
+    progress(f"ocr: {len(todo)} photos to read")
+    if step:
+        step(0, len(todo))
+    if not todo:
+        return {"photos": 0, "with_text": 0, "failed": 0}
+    reader = reader or Reader()
+    t0, looked, with_text, failed = time.time(), 0, 0, 0
+    for k, h in enumerate(todo, 1):
+        if stop and stop():
+            break
+        looked = k
+        try:
+            with Image.open(preview(h)) as im:
+                im.load()
+                im = im.convert("RGB")
+            text = text_of(reader(im))
+            chars = len(text)
+        except Exception as e:                       # unreadable preview: mark it, don't retry forever
+            failed += 1
+            text, chars = "", -1
+            progress(f"ocr: {h[:12]}… {type(e).__name__}: {e}")
+        _store(db, h, text, chars)
+        with_text += chars > 0
+        if step:
+            step(k, len(todo))
+        if k % 200 == 0 or k == len(todo):
+            progress(f"PROGRESS {k} {len(todo)}  with text: {with_text}, {k / max(time.time() - t0, 1e-6):.1f} photos/s")
+    return {"photos": looked, "with_text": with_text, "failed": failed}
+
+
+def clear(db, content_hash):
+    """Forget what was read in one photo (it was rotated): the next index run reads it again."""
+    db.execute("DELETE FROM ocr_text WHERE rowid IN (SELECT id FROM ocr_scan WHERE content_hash = ?)", (content_hash,))
+    db.execute("DELETE FROM ocr_scan WHERE content_hash = ?", (content_hash,))
+
+
+def text_for(db, content_hash):
+    r = db.execute("""SELECT t.text FROM ocr_scan s JOIN ocr_text t ON t.rowid = s.id
+                      WHERE s.content_hash = ?""", (content_hash,)).fetchone()
+    return r[0] if r else ""
+
+
+def stats(db):
+    r = db.execute("SELECT count(*), total(chars > 0), total(chars < 0) FROM ocr_scan").fetchone()
+    return {"read": r[0], "with_text": int(r[1]), "failed": int(r[2]), "to_read": len(_todo(db)),
+            "fts": is_fts(db), "models": has_models()}
+
+
 # ---------- command line ----------
 
 def main(argv=None):
@@ -288,7 +375,13 @@ def main(argv=None):
     rd = sub.add_parser("read", help="print the text found in image files")
     rd.add_argument("images", nargs="+")
     rd.add_argument("--json", action="store_true", help="one JSON line per image, with confidences and boxes")
+    ix = sub.add_parser("index", help="read every photo in the library not done yet")
+    ix.add_argument("--limit", type=int)
+    sub.add_parser("stats")
     a = ap.parse_args(argv)
+    if a.cmd == "stats":
+        print(json.dumps(stats(pdb.connect())))
+        return
     if not has_models():
         sys.exit(f"no OCR models in {model_dir()}")
     try:
@@ -296,6 +389,9 @@ def main(argv=None):
         pillow_heif.register_heif_opener()
     except ImportError:
         pass
+    if a.cmd == "index":
+        print(json.dumps(index(pdb.connect(), limit=a.limit)))
+        return
     reader = Reader()
     for p in a.images:
         with Image.open(p) as im:

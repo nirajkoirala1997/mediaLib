@@ -69,8 +69,9 @@ const UP_STEPS = { upload: ["Uploading", "Sending the files to the library"],
                    optimise: ["Optimising", "Previews, thumbnails and Live Photos"],
                    organise: ["Organising", "Events and folders"],
                    search_index: ["Search indexing", "So you can find them by what's in them"],
-                   face_index: ["Face indexing", "Finding faces for People"] };
-const UP_WEIGHT = { upload: 50, optimise: 25, organise: 5, search_index: 10, face_index: 10 };
+                   face_index: ["Face indexing", "Finding faces for People"],
+                   ocr_index: ["Reading text", "So you can find them by the words in them"] };
+const UP_WEIGHT = { upload: 50, optimise: 25, organise: 5, search_index: 10, face_index: 10, ocr_index: 5 };
 const upBtn = $("#upload");
 
 function upMode(m) {

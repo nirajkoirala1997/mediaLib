@@ -260,4 +260,9 @@ def _migrate(con):
         con.execute("ALTER TABLE person ADD COLUMN auto INTEGER NOT NULL DEFAULT 0")
     if "sharp" not in {r[1] for r in con.execute("PRAGMA table_info(near_dupe_hash)")}:
         con.execute("ALTER TABLE near_dupe_hash ADD COLUMN sharp REAL")
+    if con.execute("SELECT 1 FROM sqlite_master WHERE name = 'ocr_text'").fetchone() is None:
+        try:     # text read in photos (ocr.py), rowid = ocr_scan.id. unicode61 keeps Devanagari marks intact.
+            con.execute("CREATE VIRTUAL TABLE ocr_text USING fts5(text, tokenize = 'unicode61 remove_diacritics 0')")
+        except sqlite3.OperationalError:                   # an SQLite built without FTS5: searched with LIKE
+            con.execute("CREATE TABLE ocr_text (text TEXT NOT NULL)")
     return con

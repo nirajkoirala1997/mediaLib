@@ -801,6 +801,8 @@ def rotate(con, mid, delta=90, angle=None, volume=None):
         )
         from . import faces
         faces.rotate_boxes(con, row["content_hash"], new_rot - (row["rotation"] or 0))   # face boxes turn too (3.4)
+        from . import ocr
+        ocr.clear(con, row["content_hash"])          # text is read again from the upright preview
     out = con.execute("SELECT width, height FROM media WHERE id=?", (mid,)).fetchone()
     return {"ok": True, "id": mid, "rotation": new_rot, "width": out["width"], "height": out["height"]}
 

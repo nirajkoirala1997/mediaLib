@@ -160,6 +160,128 @@ class ReaderWithFakes(unittest.TestCase):
             self.assertTrue(ocr.has_models(d))                      # Devanagari is optional
 
 
+class FakeReader:
+    """Text depends on the picture's red value, so each test photo reads differently."""
+    def __init__(self):
+        self.calls = 0
+
+    def __call__(self, im):
+        self.calls += 1
+        r = im.getpixel((0, 0))[0]
+        if r == 60:
+            return [("Bhatbhateni Supermarket", 0.99, "en", (0, 0, 1, 0.1)), ("Total 1250", 0.9, "en", (0, 0.2, 1, 0.3))]
+        if r == 120:
+            return [("नेपाल राष्ट्र बैंक", 0.97, "deva", (0, 0, 1, 0.1))]
+        return []
+
+
+class Index(unittest.TestCase):
+    def setUp(self):
+        import os
+        from photolib import db as pdb
+        self.tmp = tempfile.TemporaryDirectory(prefix="photolib-ocr-")
+        self.dir = Path(self.tmp.name)
+        self.assertNotEqual(os.path.realpath(self.dir / "l.db"), os.path.realpath(pdb.DB_PATH))
+        self.db = pdb.connect(self.dir / "l.db")
+        with self.db:
+            for i in range(1, 4):
+                self.db.execute("INSERT INTO media(id, rel_path, content_hash, kind, prev_ok, taken_ms) VALUES (?,?,?, 'image', 1, ?)",
+                                (i, f"Photos/d/IMG_{i}.jpg", f"{i:064x}", i * 1000))
+                Image.new("RGB", (400, 300), (i * 60, 90, 90)).save(self.dir / f"{i}.png")   # lossless: FakeReader keys on the colour
+            self.db.execute("INSERT INTO media(id, rel_path, content_hash, kind, prev_ok) VALUES (4, 'Photos/e/copy.jpg', ?, 'image', 1)",
+                            (f"{1:064x}",))                                    # a copy: read once
+            self.db.execute("INSERT INTO media(id, rel_path, content_hash, kind, prev_ok) VALUES (5, 'Photos/v.mp4', ?, 'video', 1)",
+                            (f"{5:064x}",))                                    # videos: not in v1
+            self.db.execute("INSERT INTO media(id, rel_path, content_hash, kind, prev_ok) VALUES (6, 'Photos/broken.jpg', ?, 'image', 1)",
+                            (f"{6:064x}",))                                    # no preview file: fails once
+        self.preview = lambda h: self.dir / f"{int(h, 16)}.png"
+
+    def tearDown(self):
+        self.db.close()
+        self.tmp.cleanup()
+
+    def run_index(self, reader=None, **kw):
+        return ocr.index(self.db, preview=self.preview, reader=reader or FakeReader(), progress=lambda *a: None, **kw)
+
+    def test_reads_each_photo_once_and_resumes(self):
+        steps = []
+        out = self.run_index(step=lambda d, t: steps.append((d, t)))
+        self.assertEqual(out, {"photos": 4, "with_text": 2, "failed": 1})
+        self.assertEqual(steps[0], (0, 4))
+        self.assertEqual(steps[-1], (4, 4))
+        self.assertEqual(ocr.text_for(self.db, f"{1:064x}"), "Bhatbhateni Supermarket\nTotal 1250")
+        self.assertEqual(ocr.text_for(self.db, f"{2:064x}"), "नेपाल राष्ट्र बैंक")
+        self.assertEqual(ocr.text_for(self.db, f"{3:064x}"), "")
+        self.assertEqual(self.db.execute("SELECT chars FROM ocr_scan WHERE content_hash = ?", (f"{6:064x}",)).fetchone()[0], -1)
+        again = FakeReader()
+        self.assertEqual(self.run_index(reader=again), {"photos": 0, "with_text": 0, "failed": 0})
+        self.assertEqual(again.calls, 0)                            # nothing left: the failed one isn't retried
+        st = ocr.stats(self.db)
+        self.assertEqual((st["read"], st["with_text"], st["failed"], st["to_read"]), (4, 2, 1, 0))
+
+    def test_newest_first_limit_and_stop(self):
+        self.run_index(limit=1)
+        self.assertEqual([r[0] for r in self.db.execute("SELECT content_hash FROM ocr_scan")], [f"{3:064x}"])
+        self.assertEqual(self.run_index(stop=lambda: True)["photos"], 0)
+
+    def test_full_text_search(self):
+        self.run_index()
+        self.assertTrue(ocr.is_fts(self.db))
+        hit = lambda q: [r[0] for r in self.db.execute(
+            "SELECT s.content_hash FROM ocr_text t JOIN ocr_scan s ON s.id = t.rowid WHERE ocr_text MATCH ?", (q,))]
+        self.assertEqual(hit("bhatbhateni"), [f"{1:064x}"])                     # case-insensitive
+        self.assertEqual(hit("Super*"), [f"{1:064x}"])                          # prefix
+        self.assertEqual(hit("बैंक"), [f"{2:064x}"])                            # Devanagari word, marks kept
+        self.assertEqual(hit("Total 1250"), [f"{1:064x}"])
+
+    def test_clear_after_rotation(self):
+        self.run_index()
+        with self.db:
+            ocr.clear(self.db, f"{1:064x}")
+        self.assertEqual(ocr.text_for(self.db, f"{1:064x}"), "")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM ocr_text").fetchone()[0], 1)    # only photo 2's left
+        self.assertEqual(ocr.stats(self.db)["to_read"], 1)
+        self.run_index()
+        self.assertEqual(ocr.text_for(self.db, f"{1:064x}"), "Bhatbhateni Supermarket\nTotal 1250")
+
+    def test_server_rotate_clears_text(self):
+        from unittest import mock
+        from photolib import server
+        self.run_index()
+        with mock.patch("photolib.media.render", lambda *a, **k: {"width": 300, "height": 400}):
+            server.rotate(self.db, 1, 90, volume=self.dir)
+        self.assertEqual(ocr.text_for(self.db, f"{1:064x}"), "")
+        self.assertEqual(ocr.text_for(self.db, f"{2:064x}"), "नेपाल राष्ट्र बैंक")   # others untouched
+
+    def test_plain_table_without_fts5(self):
+        """An SQLite without FTS5 gets a plain ocr_text: indexing still works."""
+        from photolib import db as pdb
+        import sqlite3
+        con = sqlite3.connect(self.dir / "plain.db")
+        con.execute("CREATE TABLE ocr_text (text TEXT NOT NULL)")                  # as _migrate's fallback makes it
+        con.close()
+        db = pdb.connect(self.dir / "plain.db")
+        try:
+            self.assertFalse(ocr.is_fts(db))
+            with db:
+                db.execute("INSERT INTO media(id, rel_path, content_hash, kind, prev_ok, taken_ms) VALUES (1, 'a.jpg', ?, 'image', 1, 1)",
+                           (f"{1:064x}",))
+            ocr.index(db, preview=self.preview, reader=FakeReader(), progress=lambda *a: None)
+            self.assertEqual(ocr.text_for(db, f"{1:064x}"), "Bhatbhateni Supermarket\nTotal 1250")
+        finally:
+            db.close()
+
+
+class Stages(unittest.TestCase):
+    def test_ocr_stage_only_with_models(self):
+        from unittest import mock
+        from photolib import auto
+        with mock.patch("photolib.ocr.has_models", lambda d=None: False):
+            self.assertNotIn("ocr_index", auto.index_stages())
+        with mock.patch("photolib.ocr.has_models", lambda d=None: True):
+            self.assertEqual(auto.index_stages()[-1], "ocr_index")
+
+
 def _font(names, size):
     for n in names:
         try:
