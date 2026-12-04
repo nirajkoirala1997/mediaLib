@@ -129,6 +129,16 @@ class Stored(unittest.TestCase):
         self.assertEqual(s[3][1]["faces"], 1)                                # the 3% face is a passer-by
         self.assertAlmostEqual(s[3][0], s[1][0], delta=0.05)
 
+    def test_blurred_or_cut_off_background_faces_dont_count(self):
+        with self.db:                                       # photo 1 gets two people behind: one cut off, one blurred
+            self.db.execute("INSERT INTO face(id, media_id, x, y, w, h, source) VALUES (5, 1, 0.85, 0.7, 0.15, 0.3, 'ours')")
+            self.db.execute("INSERT INTO face(id, media_id, x, y, w, h, source) VALUES (6, 1, 0.6, 0.1, 0.15, 0.2, 'ours')")
+        self.run_index()
+        with self.db:
+            self.db.execute("UPDATE face_quality SET yaw = 60, sharp = sharp / 10 WHERE face_id = 6")
+            self.db.execute("UPDATE face_quality SET yaw = 60 WHERE face_id = 5")
+        self.assertEqual(Q.scores(self.db)[1][1]["faces"], 1)
+
     def test_the_weakest_face_decides(self):
         with self.db:                                       # photo 1 gets a second, equal-sized face that is turned away
             self.db.execute("INSERT INTO face(id, media_id, x, y, w, h, source) VALUES (5, 1, 0.6, 0.3, 0.2, 0.27, 'ours')")
@@ -145,6 +155,17 @@ class Stored(unittest.TestCase):
             self.db.execute("UPDATE media SET favourite = 1 WHERE id = 2")
         s = Q.scores(self.db)
         self.assertGreater(s[2][0], s[1][0])
+
+    def test_unsure_detections_are_not_faces(self):
+        with self.db:                                       # a "face" the detector doubted next to the good one
+            self.db.execute("INSERT INTO face(id, media_id, x, y, w, h, source, score) VALUES (5, 1, 0.6, 0.3, 0.2, 0.27, 'ours', 0.55)")
+            self.db.execute("UPDATE face SET score = 0.55 WHERE id = 2")
+        self.run_index()
+        with self.db:
+            self.db.execute("UPDATE face_quality SET yaw = 70 WHERE face_id = 5")
+        s = Q.scores(self.db)
+        self.assertEqual(s[1][1]["faces"], 1)
+        self.assertNotIn(2, s)                                                # nothing sure left
 
     def test_rejected_faces_are_ignored(self):
         with self.db:

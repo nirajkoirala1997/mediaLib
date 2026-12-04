@@ -182,18 +182,27 @@ def face_score(q, w):
         return 0.0
     facing = _ramp(abs(q["yaw"]), 45, 15) * _ramp(abs(q["pitch"]), 40, 15)
     # A laugh narrows the eyes to what a blink looks like: a real grin (not a soft smile, about 0.65) excuses them.
-    eyes = max(_ramp(q["eyes"], 0.13, 0.22), 0.8 * _ramp(q["smile"], 0.64, 0.72))
+    eyes = max(_ramp(q["eyes"], 0.15, 0.24), 0.8 * _ramp(q["smile"], 0.64, 0.72))
     sharp = _ramp(math.log10(max(q["sharp"], 1)), 1.3, 2.3)
     size = _ramp(w, 0.02, 0.08)
     return facing * (0.35 + 0.65 * eyes) * (0.3 + 0.7 * sharp) * (0.5 + 0.5 * size)
 
 
+SURE = 0.6       # detector confidence below this is mostly not a face (the back of a head, a camera): checked on
+                 # 174 faces in public photos, where real faces had a median of 0.87
+
+
+def _cut(r):
+    return r["x"] <= 0.005 or r["y"] <= 0.005 or r["x"] + r["w"] >= 0.995 or r["y"] + r["h"] >= 0.995
+
+
 def scores(db):
     """{media_id: (score, detail)} for every photo with measured faces. Faces under a third of the photo's
-    biggest face are passers-by and don't count. The weakest face decides most (one blink spoils a group photo),
+    biggest face, much blurrier than the sharpest, or cut off at the edge are background and don't count, nor does
+    anything the detector wasn't sure was a face. The weakest face decides most (one blink spoils a group photo),
     the average the rest; a small bonus for smiles; favourites and ratings on top (about 0..1.1, a favourite 1.2 more)."""
     rows = db.execute("""SELECT f.media_id, f.x, f.y, f.w, f.h, q.yaw, q.pitch, q.roll, q.eyes, q.smile, q.sharp,
-                                m.favourite, m.rating
+                                f.score, m.favourite, m.rating
                          FROM face f JOIN face_quality q ON q.face_id = f.id JOIN media m ON m.id = f.media_id
                          WHERE f.source != 'rejected'""").fetchall()
     by = {}
@@ -201,13 +210,21 @@ def scores(db):
         by.setdefault(r["media_id"], []).append(r)
     out = {}
     for mid, fs in by.items():
+        fs = [r for r in fs if r["score"] is None or r["score"] >= SURE]
+        if not fs:
+            continue
         big = max(r["w"] for r in fs)
-        main = [r for r in fs if r["w"] >= big / 3]
+        sharpest = max(r["sharp"] or 0 for r in fs)
+        lead = max(fs, key=lambda r: r["w"])
+        # Background, not subjects: a lot smaller than the biggest face, a lot blurrier than the sharpest (out of
+        # focus), or cut off at the frame's edge while someone else is the main face.
+        main = [r for r in fs if r is lead or (r["w"] >= big / 3 and (r["sharp"] or 0) >= sharpest / 5
+                                              and not _cut(r))]
         each = []
         for r in main:
-            s = face_score(r, r["w"])
-            if r["x"] <= 0.005 or r["y"] <= 0.005 or r["x"] + r["w"] >= 0.995 or r["y"] + r["h"] >= 0.995:
-                s *= 0.5                                   # cut off at the edge of the frame
+            s = face_score(r, r["w"]) * (1.0 if r["score"] is None else _ramp(r["score"], SURE, 0.8))
+            if _cut(r):
+                s *= 0.5                                   # the main face cut off at the edge of the frame
             each.append(s)
         smiles = sum(_ramp(r["smile"], 0.58, 0.72) for r in main) / len(main)
         s = 0.7 * min(each) + 0.3 * sum(each) / len(each) + 0.1 * smiles
