@@ -12,6 +12,9 @@ Four kinds of clue, each judged over the whole event, never one photo:
   faces  the occasion's kind of company: a family (several named people), a crowd, or one named person (birthday)
 plus, for occasions that span days (a trek), "days": the event lasts that long.
 
+Without the owner marking anything right or wrong, the rules lean to saying nothing: a missing label costs nothing,
+a wrong one is what people notice. An occasion without a date must be the event's clearly most unusual look.
+
 A label needs two kinds of clue to agree ("likely", asked as a question) and three for "sure". A festival always needs
 its date and something in the photos themselves (looks or text): a date with family around is just a family day. A
 birthday always needs its person and the words ("happy birthday" on a cake, card or banner). Festivals of one region (Losoong, Saga Dawa...) only count there. A folder you named
@@ -38,6 +41,8 @@ LOOK_SHARE = 0.25         # share of the event's indexed photos that must look t
 LOOK_MIN_HITS = 3         # ...and at least this many of them
 LOOK_LIFT = 2.0           # ...and at least this many times the share in the whole library: the image model sees
                           # "traditional clothes" on every family day, so only what is unusual for you counts
+LOOK_TOP = 1.25           # an occasion without a date (puja, wedding, school event...) must look more like itself
+                          # than like anything else: the most unusual look of the event, ahead of the next by this
 LOOK_MIN_PHOTOS = 6       # fewer indexed photos than this: looks can't count (too few to judge)
 INDEX_COVER = 0.6         # under this share indexed: "waiting for index" unless it is already sure
 CROWD_FACES = 4           # a photo with this many faces is a crowd photo...
@@ -118,6 +123,28 @@ def _person(ev):
     return None
 
 
+def _lifts(ev):
+    """{occasion key: lift} for the looks that pass the share rules: share here / share in the whole library."""
+    out = {}
+    if not ev.looks_base or ev.indexed < LOOK_MIN_PHOTOS:
+        return out
+    for k, n in ev.looks.items():
+        base = ev.looks_base.get(k)
+        if base and n >= LOOK_MIN_HITS and n / ev.indexed >= LOOK_SHARE:
+            out[k] = n / ev.indexed / base
+    return out
+
+
+def _top_look(ev, key):
+    """True when `key` is clearly the event's most unusual look (or there is no library baseline to judge by)."""
+    lifts = _lifts(ev)
+    if not lifts:
+        return True
+    mine = lifts.get(key, 0.0)
+    others = [v for k, v in lifts.items() if k != key]
+    return mine >= max(others, default=0.0) * LOOK_TOP
+
+
 def clues(ev, o):
     """{clue kind: detail} that hold for occasion `o` (an occasions.Occasion) on this event."""
     out = {}
@@ -127,7 +154,8 @@ def clues(ev, o):
             out["date"] = {"fit": fit, "festival": o.festival}
     n = ev.looks.get(o.key, 0)
     base = ev.looks_base.get(o.key, 0.0)
-    if ev.indexed >= LOOK_MIN_PHOTOS and n >= LOOK_MIN_HITS and n / ev.indexed >= max(LOOK_SHARE, LOOK_LIFT * base):
+    if ev.indexed >= LOOK_MIN_PHOTOS and n >= LOOK_MIN_HITS and n / ev.indexed >= max(LOOK_SHARE, LOOK_LIFT * base) \
+            and (o.festival or _top_look(ev, o.key)):
         out["looks"] = {"photos": n, "of": ev.indexed, "share": round(n / ev.indexed, 2)}
         if base:
             out["looks"]["lift"] = round(n / ev.indexed / base, 1)
@@ -173,7 +201,7 @@ def _level(ev, o, c):
                                                  # is not your birthday without "happy birthday" written somewhere
     if not ({"looks", "text"} & set(c)):
         return None                              # date, company and length alone say nothing about what happened
-    n = len(c)
+    n = len(set(c) - {"days"})                   # lasting two days is a condition for a trek, not evidence of one
     if n >= 3 and ev.has_index:
         return SURE
     return LIKELY if n >= 2 else None

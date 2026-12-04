@@ -108,9 +108,9 @@ class ScoreRules(unittest.TestCase):
 
     def test_trek(self):
         r = sc.score(ev(["2023-04-10", "2023-04-11", "2023-04-12"], looks={"trek": 25}))
-        self.assertEqual((r.occasion, r.level), ("trek", "likely"))
+        self.assertEqual(r.status, "none")                           # two days of hills: not evidence enough
         r = sc.score(ev(["2023-04-10", "2023-04-11", "2023-04-12"], looks={"trek": 25}, text={"trek": ["goechala"]}))
-        self.assertEqual((r.occasion, r.level), ("trek", "sure"))
+        self.assertEqual((r.occasion, r.level), ("trek", "likely"))
         r = sc.score(ev(["2023-04-10"], looks={"trek": 25}))          # an afternoon walk is not a trek
         self.assertNotEqual(r.occasion, "trek")
 
@@ -149,6 +149,24 @@ class ScoreRules(unittest.TestCase):
         e.looks_base = {"losar": 0.2}
         r = sc.score(e)
         self.assertEqual((sorted(r.clues), r.clues["looks"]["lift"]), (["date", "looks", "text"], 3.0))
+
+    def test_dateless_occasion_must_be_the_top_look(self):
+        """The real library, 2024-08-12: festive clothes lift every prompt; temple 7.9x, teej 4.6x, puja and wedding
+        lower, and puja vs wedding came out too close. Neither is the day's clear look: say nothing."""
+        base = {"temple": 0.07, "teej": 0.14, "puja": 0.12, "wedding": 0.10, "losar": 0.24}
+        e = ev(["2024-08-12"], photos=100, looks={"temple": 55, "teej": 65, "puja": 40, "wedding": 35, "losar": 73},
+               crowd=40)
+        e.looks_base = base
+        self.assertEqual(sc.score(e).status, "none")
+        # 2025-08-01: school event 100% vs 5% of the library (20x), the next 7x: a school event.
+        e = ev(["2025-08-01"], photos=24, looks={"school_event": 24, "janai_purnima": 22, "losar": 16}, crowd=9)
+        e.looks_base = {"school_event": 0.05, "janai_purnima": 0.13, "losar": 0.24}
+        self.assertEqual(sc.score(e).occasion, "school_event")
+        # A festival's look needn't be the top one: its date says which festival (Dashain 2022-10-05: 3.8x, puja 6.7x).
+        e = ev(["2022-10-05"], photos=100, looks={"dashain": 83, "puja": 80}, family=5)
+        e.looks_base = {"dashain": 0.22, "puja": 0.12}
+        r = sc.score(e)
+        self.assertEqual((r.occasion, r.level), ("dashain", "sure"))
 
     def test_company_alone_says_nothing(self):
         r = sc.score(ev(["2024-06-03"], crowd=30, family=5))
