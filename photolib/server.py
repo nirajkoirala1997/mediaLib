@@ -1094,7 +1094,14 @@ class Handler(BaseHTTPRequestHandler):
                 fav_only = qs.get("fav", ["0"])[0] == "1"
                 return self.send_json(folder_items(folder) if folder else timeline(fav_only=fav_only))
             if path == "/api/albums":
-                return self.send_json(albums.list_albums(db()))
+                from . import occasion_score                    # automatic albums (Dashain, School events) first
+                return self.send_json({"albums": occasion_score.albums(db()) + albums.list_albums(db())["albums"]})
+            if parts[:2] == ["api", "albums"] and len(parts) == 3 and parts[2].startswith("occ-"):
+                from . import occasion_score
+                try:
+                    return self.send_json(occasion_score.album(db(), parts[2]))
+                except LookupError as e:
+                    return self.send_err(404, str(e))
             if parts[:2] == ["api", "albums"] and len(parts) == 3 and parts[2].isdigit():
                 try:
                     return self.send_json(albums.get_album(db(), int(parts[2])))
@@ -1503,6 +1510,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(albums.rename_album(db(), body.get("id"), body.get("name")))
             elif path == "/api/albums/add":
                 self.send_json(albums.add_items(db(), body.get("id"), body.get("ids")))
+            elif path == "/api/albums/remove" and str(body.get("id", "")).startswith("occ-"):
+                if getattr(self, "_phone_role", None) == phone.GUEST:   # "Not this" is a Review decision: admin only
+                    return self.send_err(403, "only an admin can take folders out of automatic albums")
+                from . import occasion_score                    # "Not this" for the folders those photos are in
+                self.send_json(occasion_score.album_remove(db(), body["id"], body.get("ids")))
+            elif path == "/api/albums/restore":
+                from . import occasion_score
+                self.send_json(occasion_score.album_restore(db(), body.get("keys") or []))
             elif path == "/api/albums/remove":
                 self.send_json(albums.remove_items(db(), body.get("id"), body.get("ids")))
             elif path == "/api/albums/delete":
@@ -1551,7 +1566,7 @@ PHONE_POST_ADMIN = PHONE_POST_GUEST | frozenset({
     "/api/move", "/api/move/preview", "/api/undo", "/api/folders/remove-empty", "/api/folders/delete", "/api/mkdir",
     "/api/folders/move", "/api/folders/move/preview", "/api/trash", "/api/restore",
     "/api/hide", "/api/unhide",
-    "/api/organised/approve", "/api/organised/unapprove", "/api/organised/edit", "/api/organised/undated",
+    "/api/organised/approve", "/api/organised/unapprove", "/api/organised/edit", "/api/organised/undated", "/api/albums/restore",
     "/api/organised/dupes/trash", "/api/organised/empty/remove", "/api/organised/empty/undo",
     "/api/people/name", "/api/people/reject", "/api/people/restore", "/api/people/rename", "/api/people/merge", "/api/people/group"})
 # Never from a phone, whatever the role: /api/shutdown, /api/shutdown/status, /api/client (+ /bye), /api/rescan,
@@ -1663,6 +1678,7 @@ class PhoneHandler(Handler):
             except organize.MoveError as e:
                 return self.send_json({"error": str(e)}, 400)
         if u.path in (PHONE_POST_ADMIN if role == phone.ADMIN else PHONE_POST_GUEST):
+            self._phone_role = role                         # handlers that differ by role (occasion albums) read it
             return super().do_POST()                        # same handlers as the Mac, same journal
         return self._deny()
 

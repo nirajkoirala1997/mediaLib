@@ -487,6 +487,34 @@ class Storing(unittest.TestCase):
         sc.reject(self.db, self.KEY)
         self.assertEqual(sc.listing(self.db)["secs"], [])
 
+    def test_automatic_albums(self):
+        """One album per occasion, filled without approving anything; removing photos is "Not this" for their folder."""
+        with self.db:
+            self.db.execute("UPDATE proposal SET status = 'approved'")
+        self.refresh()
+        A = sc.albums(self.db)
+        self.assertEqual([(a["id"], a["name"], a["n"], a["folders"], a["auto"]) for a in A],
+                         [("occ-dashain", "Dashain", 13, 1, True)])
+        D = sc.album(self.db, "occ-dashain")
+        self.assertEqual((D["album"]["name"], len(D["id"])), ("Dashain", 13))
+        with self.assertRaises(LookupError):
+            sc.album(self.db, "occ-nope")
+        r = sc.album_remove(self.db, "occ-dashain", [D["id"][0]])
+        self.assertEqual((r["removed"], r["keys"]), (1, [self.KEY]))
+        self.assertEqual(sc.albums(self.db), [])
+        self.refresh()                                                 # stays out after the next indexing run
+        self.assertEqual(sc.albums(self.db), [])
+        self.assertEqual(json.loads(self.row()["rejected"]), ["dashain"])
+
+    def test_album_remove_undo(self):
+        self.refresh()
+        D = sc.album(self.db, "occ-dashain")
+        r = sc.album_remove(self.db, "occ-dashain", D["id"][:2])
+        sc.album_restore(self.db, r["keys"])
+        self.assertEqual([a["id"] for a in sc.albums(self.db)], ["occ-dashain"])
+        self.assertIsNone(self.row()["rejected"])
+        self.assertEqual(sc.album_remove(self.db, "occ-dashain", [999999])["removed"], 0)   # not in it: nothing
+
     def test_nothing_to_accept(self):
         with self.assertRaises(sc.LabelError):
             sc.accept(self.db, "event:nope")

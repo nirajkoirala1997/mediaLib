@@ -490,7 +490,7 @@ def events(db, day=None, year=None):
 
 # ---------- stored labels (event_occasion) ----------
 
-class LabelError(Exception):
+class LabelError(ValueError):
     pass
 
 
@@ -565,7 +565,7 @@ def accept(db, key):
     """Keep the suggestion. (Review then renames the folder through proposals.rename; this only records it.)"""
     with db:
         r = _stored(db, key)
-        if r["status"] != "labelled" or not r["occasion"]:
+        if r["status"] != "labelled" or not r["occasion"] or r["state"] == "rejected":
             raise LabelError("nothing suggested to accept")
         db.execute("UPDATE event_occasion SET state = 'accepted', updated = ? WHERE key = ?", (_now(), key))
     return {"ok": True, "name": r["name"]}
@@ -593,8 +593,8 @@ def reject(db, key):
         if not r["occasion"]:
             raise LabelError("nothing suggested to reject")
         rejected = sorted(set(json.loads(r["rejected"] or "[]")) | {r["occasion"]})
-        db.execute("""UPDATE event_occasion SET state = 'rejected', status = 'none', occasion = NULL, name = NULL,
-                      level = NULL, evidence = NULL, rejected = ?, updated = ? WHERE key = ?""",
+        # the suggestion stays stored (for undo) but is no longer shown; the next refresh replaces it
+        db.execute("UPDATE event_occasion SET state = 'rejected', rejected = ?, updated = ? WHERE key = ?",
                    (json.dumps(rejected), _now(), key))
     return {"ok": True, "rejected": rejected}
 
@@ -709,7 +709,7 @@ def review_edit(db, p, action, name=None):
     # its name. Renaming it on disk is a separate, explicit move.
     proposed = p["status"] == "proposed" if "status" in p.keys() else True
     if action == "accept":
-        if r["status"] != "labelled" or not r["name"]:
+        if r["status"] != "labelled" or not r["name"] or r["state"] == "rejected":
             raise LabelError("nothing suggested to accept")
         res = proposals.rename(db, p["id"], folder_for(p["path"], r["name"], p["place"])) if proposed \
             else {"ok": True, "path": p["path"]}
@@ -725,6 +725,122 @@ def review_edit(db, p, action, name=None):
     if action == "reject":
         return reject(db, p["key"])
     raise LabelError(f"unknown action {action!r}")
+
+
+# ---------- occasion albums: one automatic album per occasion, no approving ----------
+
+ALBUM_PREFIX = "occ-"
+
+
+def _album_keys(db):
+    """{occasion: [proposal keys]} of folders labelled with it: suggestions and labels you accepted or edited.
+    Folders you said "Not this" to are left out."""
+    out = {}
+    if not _has(db, "event_occasion"):
+        return out
+    for r in db.execute("""SELECT key, occasion FROM event_occasion WHERE occasion IS NOT NULL
+                           AND (state IN ('accepted', 'edited') OR (state = 'suggested' AND status = 'labelled'))"""):
+        out.setdefault(r["occasion"], []).append(r["key"])
+    return out
+
+
+def _album_rows(db, keys):
+    from .organize import VISIBLE, live_paired
+    vis = VISIBLE.replace("rel_path", "m.rel_path")
+    rows = []
+    for chunk in _chunks(keys, 400):
+        rows += db.execute(f"""
+            SELECT id, content_hash, taken_ms, kind, duration_s, thumb_ok, error, paired, favourite, rating, rotation
+            FROM (
+              SELECT m.*, {live_paired('m')} AS paired,
+                     row_number() OVER (PARTITION BY m.content_hash ORDER BY m.rel_path) AS rn
+              FROM proposal p JOIN proposal_item i ON i.proposal_id = p.id JOIN media m ON m.id = i.media_id
+              WHERE p.key IN ({','.join('?' * len(chunk))}) AND m.content_hash IS NOT NULL AND {vis}
+            ) WHERE rn = 1 AND NOT (kind = 'video' AND paired)""", chunk).fetchall()
+    seen, out = set(), []
+    for r in sorted(rows, key=lambda r: (r["taken_ms"] is None, -(r["taken_ms"] or 0))):
+        if r["content_hash"] not in seen:
+            seen.add(r["content_hash"])
+            out.append(r)
+    return out
+
+
+def _album_name(key):
+    o = oc.BY_KEY[key]
+    n = oc.name(key)
+    return n if o.kind == oc.FESTIVAL else {"school_event": "School events", "concert": "Concerts", "trek": "Treks",
+                                            "wedding": "Weddings", "birthday": "Birthdays", "puja": "Pujas",
+                                            "picnic": "Picnics", "graduation": "Graduations",
+                                            "sports_day": "Sports days"}.get(key, n)
+
+
+def albums(db):
+    """[{id, name, n, cover, t0, t1, auto: true}] for Albums: one per occasion with labelled folders."""
+    out = []
+    for key, keys in _album_keys(db).items():
+        if key not in oc.BY_KEY:
+            continue
+        rows = _album_rows(db, keys)
+        if not rows:
+            continue
+        ts = [r["taken_ms"] // 1000 for r in rows if r["taken_ms"] is not None]
+        cover = next((r["content_hash"] for r in rows if r["kind"] != "video" and r["thumb_ok"]), rows[0]["content_hash"])
+        out.append({"id": ALBUM_PREFIX + key, "name": _album_name(key), "n": len(rows), "cover": cover,
+                    "t0": min(ts) if ts else None, "t1": max(ts) if ts else None, "auto": True,
+                    "folders": len(keys)})
+    out.sort(key=lambda a: a["name"].lower())
+    return out
+
+
+def album(db, album_id):
+    """One occasion album, columnar like albums.get_album."""
+    key = album_id.removeprefix(ALBUM_PREFIX)
+    if key not in oc.BY_KEY:
+        raise LookupError("album not found")
+    rows = _album_rows(db, _album_keys(db).get(key, []))
+    return {
+        "album": {"id": album_id, "name": _album_name(key), "n": len(rows), "auto": True},
+        "id": [r["id"] for r in rows], "h": [r["content_hash"] for r in rows],
+        "t": [r["taken_ms"] // 1000 if r["taken_ms"] is not None else None for r in rows],
+        "v": [1 if r["kind"] == "video" else 0 for r in rows],
+        "d": [round(r["duration_s"]) if r["duration_s"] else 0 for r in rows],
+        "ok": [1 if r["thumb_ok"] else (2 if r["error"] else 0) for r in rows],
+        "l": [1 if r["paired"] else 0 for r in rows],
+        "f": [r["favourite"] for r in rows], "r": [r["rating"] for r in rows], "ro": [r["rotation"] for r in rows],
+    }
+
+
+def album_remove(db, album_id, ids):
+    """Removing photos from an occasion album says "Not this" to the folders they're in: the whole folder leaves the
+    album and is never suggested for that occasion again. Returns {removed: folders, name, keys}."""
+    key = album_id.removeprefix(ALBUM_PREFIX)
+    if key not in oc.BY_KEY:
+        raise LookupError("album not found")
+    if not isinstance(ids, list) or not ids:
+        raise LabelError("nothing selected")
+    labelled = set(_album_keys(db).get(key, []))
+    hit = set()
+    for chunk in _chunks([int(x) for x in ids], 400):
+        for (k,) in db.execute(f"""SELECT DISTINCT p.key FROM proposal_item i JOIN proposal p ON p.id = i.proposal_id
+                                   WHERE i.media_id IN ({','.join('?' * len(chunk))})""", chunk):
+            if k in labelled:
+                hit.add(k)
+    for k in sorted(hit):
+        reject(db, k)
+    return {"removed": len(hit), "name": _album_name(key), "keys": sorted(hit)}
+
+
+def album_restore(db, keys):
+    """Undo album_remove: those folders' suggestions come back (the occasion leaves their "Not this" list)."""
+    with db:
+        for k in keys:
+            r = db.execute("SELECT occasion, rejected, state FROM event_occasion WHERE key = ?", (k,)).fetchone()
+            if r is None or r["state"] != "rejected" or not r["occasion"]:
+                continue
+            left = [x for x in json.loads(r["rejected"] or "[]") if x != r["occasion"]]
+            db.execute("UPDATE event_occasion SET state = 'suggested', rejected = ?, updated = ? WHERE key = ?",
+                       (json.dumps(left) if left else None, _now(), k))
+    return {"ok": True}
 
 
 def connect_readonly():
