@@ -2,7 +2,7 @@
 
   ./run.command photolib.install [--init] [--config FILE] [--interactive]
                                  [--lib NAME] [--sources A,B] [--handmade C,D] [--all-dumps] [--no-auto]
-                                 [--clip mobileclip-s2|clip-vit-b32|both|none] [--no-faces] [--no-geo]
+                                 [--clip mobileclip-s2|clip-vit-b32|both|none] [--no-faces] [--no-ocr] [--no-geo]
                                  [--scan] [--no-organise] [--bundle ZIP] [--background] [--jobs N]
   ./run.command photolib.install --download-only [...]      only the downloads (what --background runs)
   ./run.command photolib.install --pack-bundle OUT.zip      models/ + geo/ into one zip (e.g. kept on the SSD)
@@ -13,13 +13,13 @@ app/setup.example.json), then upload-first defaults. Nothing is asked unless --i
   1. config.json   which folder is the library (made, with Inbox/, if missing), which folders inside it are unsorted
                    dumps (organised by the app) and which are your own (never touched); whether new photos are
                    organised automatically. An existing config.json is always kept.
-  2. downloads     the CLIP search model, the face models and the GeoNames place names, into the data folder, in
+  2. downloads     the CLIP search model, the face models, the text-reading (OCR) models and the GeoNames place names, into the data folder, in
                    parallel. Pinned versions, checked by sha256 (GeoNames changes daily: size + zip check instead).
                    Resumable (.part files): run setup again after a broken connection. A bundle zip (--pack-bundle)
                    is used first, so verified files are never downloaded. --background: in a detached process,
                    logging to setup-downloads.log, so the app can start right away.
   3. first build   only with "scan": true / --scan, and only when the library has files: scan (thumbnails, dates,
-                   Live Photos), organise the dumps (photolib.auto), search + faces index.
+                   Live Photos), organise the dumps (photolib.auto), search, faces and text index.
 
 Layout (README "Setup"):  <folder>/<library>/   and   <folder>/photolib/app/  (this repository).
 Uses only the standard library (and photolib.config), so it runs before anything else works.
@@ -80,6 +80,24 @@ FACES = {   # the two files photolib uses from buffalo_l.zip
     "w600k_r50.onnx": ("4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43", 174383860),
 }
 FACES_LICENCE = "InsightFace buffalo_l: non-commercial research use only (personal libraries are fine)"
+# Text in photos (ocr.py): PaddleOCR PP-OCRv5 mobile, PaddlePaddle's own ONNX exports, into models/ppocr-v5/<part>/.
+# part -> (Hugging Face repo, pinned revision, {file: (sha256, bytes)}). inference.yml holds the character list.
+OCR_DIR = "ppocr-v5"
+OCR = {
+    "det": ("PaddlePaddle/PP-OCRv5_mobile_det_onnx", "e6f4fa85f00e168c862bc462aebca69eef9b3d3d", {
+        "inference.onnx": ("a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d", 4826518),
+        "inference.yml": ("98069072e1b6b37d727fd9d9f11725faa46d6ea0de012f2ed26caea011c37699", 903),
+    }),
+    "en": ("PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx", "3fafbc3b5dcf93dd72add9f48368be8a3a2cd33b", {
+        "inference.onnx": ("b5f833dfc5d0eb71da397b4efa06ebeee9b431b690a47d6af40d77d8eabc557f", 7848423),
+        "inference.yml": ("27e91d0582f40168aa218303c76e184bc78fa7a5d105aad0cfbad8458b441067", 3964),
+    }),
+    "devanagari": ("PaddlePaddle/devanagari_PP-OCRv5_mobile_rec_onnx", "251aec19e36739540d35e2cc943f6aa7503b98e5", {
+        "inference.onnx": ("cb789212ce96c69d3e74728ae4309d179281d68cb3945d0616b67cafab41c986", 7912311),
+        "inference.yml": ("9bd172dd26440c8ce94d1cde5d5baea6aefdc7cf3c5c8492e0beedef656d4e54", 5027),
+    }),
+}
+OCR_LICENCE = "PaddleOCR PP-OCRv5, Apache 2.0"
 GEO = {"cities1000.zip": 9_000_000, "admin1CodesASCII.txt": 100_000, "countryInfo.txt": 20_000}   # minimum sizes
 GEO_URL = "https://download.geonames.org/export/dump/{name}"
 GEO_LICENCE = "GeoNames, CC BY 4.0"
@@ -88,7 +106,7 @@ SKIP_TOP = {"organised"}   # made by the app: neither a dump nor yours
 CONFIG_KEYS = ("lib_dir", "sources", "handmade", "inbox_dir", "auto_organise")
 # setup.json = config.json's keys + how to set up. Same values as app/setup.example.json (upload-first).
 SETUP_DEFAULTS = {"lib_dir": "Photos", "sources": [], "handmade": [], "inbox_dir": "Inbox", "auto_organise": True,
-                  "clip": "mobileclip-s2", "faces": True, "geo": True, "bundle": None,
+                  "clip": "mobileclip-s2", "faces": True, "ocr": True, "geo": True, "bundle": None,
                   "background_downloads": False, "scan": False}
 JOBS = 4                   # downloads at once
 LOG_NAME, PID_NAME, BUNDLE_NAME = "setup-downloads.log", "setup-downloads.pid", "bundle.zip"
@@ -144,6 +162,7 @@ def _parser():
     ap.add_argument("--no-auto", action="store_true", help="new photos wait for review instead of being organised")
     ap.add_argument("--clip", choices=[*CLIP, "both", "none"])
     ap.add_argument("--no-faces", action="store_true")
+    ap.add_argument("--no-ocr", action="store_true", help="no text-in-photos models")
     ap.add_argument("--no-geo", action="store_true")
     ap.add_argument("--scan", action="store_true", help="scan and organise the library now (when it has files)")
     ap.add_argument("--no-organise", action="store_true", help="stop after config and downloads")
@@ -181,7 +200,7 @@ def read_setup(path):
         raise SetupError(f"setup: {e}")
     if "clip" in raw and raw["clip"] not in (*CLIP, "both", "none"):
         raise SetupError(f"setup: clip in {path} must be one of {', '.join([*CLIP, 'both', 'none'])}")
-    for k in ("faces", "geo", "background_downloads", "scan"):
+    for k in ("faces", "ocr", "geo", "background_downloads", "scan"):
         if k in raw and not isinstance(raw[k], bool):
             raise SetupError(f"setup: {k} in {path} must be true or false")
     if raw.get("bundle") is not None and (not isinstance(raw["bundle"], str) or not raw["bundle"].strip()):
@@ -214,6 +233,7 @@ def load_settings(argv=None):
         auto_organise=False if a.no_auto else raw.get("auto_organise"),     # None: ask / default true
         clip=a.clip or f["clip"],
         faces=f["faces"] and not a.no_faces,
+        ocr=f["ocr"] and not a.no_ocr,
         geo=f["geo"] and not a.no_geo,
         bundle=Path(bundle) if bundle else None,
         background=(a.background or f["background_downloads"]) and not a.download_only,
@@ -442,20 +462,30 @@ class Job:
         self.label, self.url, self.dest, self.size, self.done, self.verify = label, url, Path(dest), size, done, verify
 
 
-def clip_jobs(name, models):
-    repo, rev, _, files = CLIP[name]
+def _hf_jobs(label, repo, rev, files, out):
+    """One job per pinned Hugging Face file, into `out`; label/<file> names it in messages."""
     jobs = []
     for rel, (want, size) in files.items():
-        dest = models / name / rel
+        dest = out / rel
 
         def verify(dest=dest, want=want, size=size, rel=rel):
             if _ok(dest, want, size):
                 return None
             winfs.unlink(dest, missing_ok=True)
-            return f"{name}/{rel} failed its sha256 check (deleted; run setup again)"
-        jobs.append(Job(f"{name}/{rel}", HF.format(repo=repo, rev=rev, path=rel), dest, size,
+            return f"{label}/{rel} failed its sha256 check (deleted; run setup again)"
+        jobs.append(Job(f"{label}/{rel}", HF.format(repo=repo, rev=rev, path=rel), dest, size,
                         lambda dest=dest, want=want, size=size: _ok(dest, want, size), verify))
     return jobs
+
+
+def clip_jobs(name, models):
+    repo, rev, _, files = CLIP[name]
+    return _hf_jobs(name, repo, rev, files, models / name)
+
+
+def ocr_jobs(models):
+    return [j for part, (repo, rev, files) in OCR.items()
+            for j in _hf_jobs(f"{OCR_DIR}/{part}", repo, rev, files, models / OCR_DIR / part)]
 
 
 def faces_job(models):
@@ -580,6 +610,9 @@ def plan_downloads(s):
              for n in clips]
     if s.faces:
         items.append(("faces buffalo_l (People)", FACES_ZIP[1], FACES_LICENCE))
+    if s.ocr:
+        items.append(("text in photos PP-OCRv5 (search)", sum(sz for *_, f in OCR.values() for _, sz in f.values()),
+                      OCR_LICENCE))
     if s.geo:
         items.append(("GeoNames cities (place names)", 11_500_000, GEO_LICENCE))
     return clips, items
@@ -590,6 +623,8 @@ def all_jobs(s):
     jobs = [j for n in _clips(s) for j in clip_jobs(n, models)]
     if s.faces:
         jobs.append(faces_job(models))
+    if s.ocr:
+        jobs += ocr_jobs(models)
     if s.geo:
         jobs += geo_jobs(ROOT / "geo")
     return jobs
@@ -633,6 +668,8 @@ def downloads(s, opener=urllib.request.urlopen):
         print(f"  {n}: ok")
     if s.faces:
         print("  buffalo_l: ok")
+    if s.ocr:
+        print(f"  {OCR_DIR}: ok")
     if s.geo:
         print("  geonames: ok")
     return True
@@ -686,6 +723,8 @@ def _pinned():
     """bundle path -> sha256 for every file whose hash is pinned here."""
     want = {f"models/{n}/{rel}": sha for n, (_, _, _, files) in CLIP.items() for rel, (sha, _) in files.items()}
     want.update({f"models/buffalo_l/{n}": sha for n, (sha, _) in FACES.items()})
+    want.update({f"models/{OCR_DIR}/{part}/{rel}": sha for part, (_, _, files) in OCR.items()
+                 for rel, (sha, _) in files.items()})
     return want
 
 
@@ -810,6 +849,8 @@ def _forward(s):
     args = ["--clip", s.clip, "--jobs", str(s.jobs)]
     if not s.faces:
         args.append("--no-faces")
+    if not s.ocr:
+        args.append("--no-ocr")
     if not s.geo:
         args.append("--no-geo")
     if s.bundle:

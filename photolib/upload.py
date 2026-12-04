@@ -195,7 +195,7 @@ class Importer:
         queued, when the oldest queued id has waited MAX_WAIT seconds, or when uploads have been quiet for
         `settle` seconds. touch()/begin() never hold a batch back longer than MAX_WAIT, so a long multi-file
         upload shows previews live instead of waiting for the last file.
-      * one finishing batch (stages "organise", then "search_index" / "face_index"): the whole-library work
+      * one finishing batch (stages "organise", then "search_index" / "face_index" / "ocr_index"): the whole-library work
         (auto.run, or group.run without auto_organise) runs once the queue is empty and no upload has been
         arriving for `settle` seconds, never once per derive batch.
     A batch that fails keeps its unrendered ids: transient DB errors are retried, anything else is reported
@@ -217,7 +217,7 @@ class Importer:
         self._first = 0.0                          # when the oldest queued id arrived
         self._active = 0                           # upload bodies streaming in right now
         self._stop = threading.Event()
-        # stage: idle | optimise | organise | search_index | face_index; stage_done/stage_total count items in
+        # stage: idle | optimise | organise | search_index | face_index | ocr_index; stage_done/stage_total count items in
         # that stage, stage_detail says what is happening when there are no counts yet ("Loading face model…").
         # stages: the stages this run goes through (indexing only with auto_organise and installed models).
         # last: what the last batch did (rendered, live / events, organised), for the upload summary.
@@ -418,7 +418,7 @@ def process(db, ids=None, regroup=True, step=None, stop=None):
     """Render thumbnails + read metadata for these media ids (default: everything not yet rendered in Inbox),
     pair Live Photos and, with regroup, organise (finish()). Rendering uses a few worker processes when there is
     more than one file. step(stage, done, total[, detail]), optional: "optimise" per rendered item, then
-    "organise", "search_index" / "face_index". stop(), optional: ends the work at the next check."""
+    "organise", "search_index" / "face_index" / "ocr_index". stop(), optional: ends the work at the next check."""
     if ids is None:
         ids = [r[0] for r in db.execute(
             "SELECT id FROM media WHERE rel_path LIKE ? AND (thumb_ok = 0 OR prev_ok = 0) AND error IS NULL",

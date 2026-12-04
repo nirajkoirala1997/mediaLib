@@ -341,6 +341,8 @@ def item(mid):
         WHERE f.media_id IN (SELECT id FROM media WHERE content_hash = ?) AND p.name IS NOT NULL AND p.name <> ''
         ORDER BY p.name""", (r["content_hash"],))] if r["content_hash"] else []
     out["faces"] = item_faces(r["content_hash"])
+    from . import ocr
+    out["text"] = ocr.text_for(db(), r["content_hash"]) if r["content_hash"] else ""     # read in the photo (OCR)
     out["proposal"] = review.of_media(db(), mid)
     return out
 
@@ -611,10 +613,11 @@ def _dated_hashes(con, t0=None, t1=None):
 
 
 def search(con, q, model=None, k=300, under=None, place=None, t0=None, t1=None, index=None):
-    """CLIP text search. Columnar like /api/timeline, best match first, plus s = score.
-    With a date range (t0/t1, epoch seconds) only photos taken in it are ranked, so a narrow range still
-    gets its best matches. The type and star filters are applied in the page, as in the other views."""
-    from . import clip
+    """Text search: photos whose own text (OCR) has the words come first, then CLIP matches. Columnar like
+    /api/timeline, plus s = score (1 for a text match) and tx = 1 for a text match. With a date range (t0/t1, epoch
+    seconds) only photos taken in it are ranked, so a narrow range still gets its best matches. The type and star
+    filters are applied in the page, as in the other views. LookupError: no CLIP index and no text match."""
+    from . import clip, ocr
     q = (q or "").strip()
     if not q:
         raise ValueError("empty query")
@@ -634,15 +637,19 @@ def search(con, q, model=None, k=300, under=None, place=None, t0=None, t1=None, 
         hits = sorted(((h, 1.0) for h in hs if h in tiles), key=lambda x: -(tiles[x[0]]["taken_ms"] or 0))
         ix = None
     else:
+        # Ask for extra: some hashes are only in the Trash or hidden and drop out below.
+        texts = ocr.search(con, q, within=within, k=k + 200)
         ix = index or clip.get(model)
-        if ix is None:
+        if ix is None and not texts:
             raise LookupError("no CLIP index yet: run "
                               + ("run.bat" if os.name == "nt" else "./run.command") + " photolib.clip index")
-        # Ask for extra: some hashes are only in the Trash and drop out below.
-        hits = ix.search(q, k=k + 200, within=within) if within is None or within else []
-    if ix is not None:
+        seen = set(texts)
+        hits = [(h, 1.0) for h in texts]
+        if ix is not None and (within is None or within):
+            hits += [(h, s) for h, s in ix.search(q, k=k + 200, within=within) if h not in seen]
         tiles = _tiles_for_hashes(con, [h for h, _ in hits])
-    rows = [(tiles[h], s) for h, s in hits if h in tiles][:k if ix is not None else None]
+    text_hit = set() if who and not q else set(texts)
+    rows = [(tiles[h], s) for h, s in hits if h in tiles][:None if who and not q else k]
     return {
         "id": [r["id"] for r, _ in rows], "h": [r["content_hash"] for r, _ in rows],
         "t": [r["taken_ms"] // 1000 if r["taken_ms"] is not None else None for r, _ in rows],
@@ -654,6 +661,7 @@ def search(con, q, model=None, k=300, under=None, place=None, t0=None, t1=None, 
         "r": [r["rating"] or 0 for r, _ in rows],
         "ro": [r["rotation"] or 0 for r, _ in rows],
         "s": [round(s, 4) for _, s in rows],
+        "tx": [1 if r["content_hash"] in text_hit else 0 for r, _ in rows],
         "model": ix.name if ix else None, "models": clip.available(),
         "people": [r[0] for r in con.execute(f"SELECT name FROM person WHERE id IN ({','.join('?' * len(who))})", who)],
     }
@@ -801,6 +809,8 @@ def rotate(con, mid, delta=90, angle=None, volume=None):
         )
         from . import faces
         faces.rotate_boxes(con, row["content_hash"], new_rot - (row["rotation"] or 0))   # face boxes turn too (3.4)
+        from . import ocr
+        ocr.clear(con, row["content_hash"])          # text is read again from the upright preview
     out = con.execute("SELECT width, height FROM media WHERE id=?", (mid,)).fetchone()
     return {"ok": True, "id": mid, "rotation": new_rot, "width": out["width"], "height": out["height"]}
 

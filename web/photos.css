@@ -36,7 +36,7 @@ button { font: inherit; cursor: pointer; }
   text-shadow: 0 1px 3px #000c; font-variant-numeric: tabular-nums; pointer-events: none; }
 .tile.vid .dur::before { content: ""; display: inline-block; margin: 0 5px 1px 0; border-left: 7px solid currentColor;
   border-top: 4.5px solid transparent; border-bottom: 4.5px solid transparent; vertical-align: middle; filter: drop-shadow(0 1px 2px #000a); }
-.tile.best .dur { padding: 1px 7px; border-radius: 999px; background: var(--sel-bg); color: var(--sel-fg); text-shadow: none; }
+.tile.best .dur, .tile.txt .dur { padding: 1px 7px; border-radius: 999px; background: var(--sel-bg); color: var(--sel-fg); text-shadow: none; }
 .tile .live { display: none; position: absolute; left: 6px; bottom: 5px; padding: 1px 6px; border-radius: 999px;
   background: #000a; color: #fff; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
   pointer-events: none; }
@@ -287,6 +287,8 @@ body.dragging .crumbs a { outline: 1px dashed var(--chip-border); outline-offset
 .lightbox .info dt { font-size: 12px; font-weight: 600; color: var(--lb-muted); margin-bottom: 3px; }
 .lightbox .info dd { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
 .lightbox .info a { color: var(--accent); }
+.lightbox .info .ocr-text { max-height: 12em; overflow-y: auto; user-select: text; -webkit-user-select: text; }
+.lightbox .info .ocr-copy { margin-top: 6px; padding: 3px 10px; font-size: 12px; }
 @media (max-width: 1100px) { .lightbox .info { width: 280px; } .lightbox:has(.info:not([hidden])) .nav.next, .lightbox:has(.info:not([hidden])) .close { right: 296px; } }
 
 /* ---------- trash ---------- */
