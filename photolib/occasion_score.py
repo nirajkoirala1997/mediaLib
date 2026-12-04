@@ -657,22 +657,69 @@ def for_review(db, keys):
     return out
 
 
+def listing(db, per_folder=24):
+    """Every folder with something to show (a suggestion, or a label you accepted or edited), approved folders too,
+    columnar like /api/organised/dupes: p = section index into `secs`, up to `per_folder` photos each."""
+    from .organize import VISIBLE, live_paired
+    out = {k: [] for k in ("id", "h", "t", "v", "d", "ok", "l", "p")}
+    out["secs"] = []
+    if not _has(db, "event_occasion"):
+        return out
+    rows = db.execute("""SELECT e.*, (SELECT min(id) FROM proposal p WHERE p.key = e.key) AS pid,
+                                (SELECT min(t0) FROM proposal p WHERE p.key = e.key) AS t0
+                         FROM event_occasion e
+                         WHERE e.state IN ('accepted', 'edited') OR (e.state = 'suggested' AND e.status = 'labelled')
+                         ORDER BY t0 DESC""").fetchall()
+    vis = VISIBLE.replace("rel_path", "m.rel_path")
+    for r in rows:
+        if r["pid"] is None:
+            continue
+        ids = [r["pid"]] + [x[0] for x in db.execute("SELECT id FROM proposal WHERE key = ? AND id <> ?",
+                                                     (r["key"], r["pid"]))]
+        photos = db.execute(f"""
+            SELECT m.id, m.content_hash, m.taken_ms, m.kind, m.duration_s, m.thumb_ok, m.error,
+                   (m.kind = 'image' AND {live_paired('m')}) AS live
+            FROM proposal_item i JOIN media m ON m.id = i.media_id
+            WHERE i.proposal_id IN ({','.join('?' * len(ids))}) AND m.content_hash IS NOT NULL AND {vis}
+              AND NOT (m.kind = 'video' AND {live_paired('m')})
+            GROUP BY m.content_hash ORDER BY m.taken_ms LIMIT ?""", ids + [per_folder]).fetchall()
+        if not photos:
+            continue
+        k = len(out["secs"])
+        out["secs"].append({"key": r["key"], "id": r["pid"], "path": r["path"], "name": r["name"], "level": r["level"],
+                            "state": r["state"], "why": why(json.loads(r["evidence"])) if r["evidence"] else []})
+        for m in photos:
+            out["id"].append(m["id"]); out["h"].append(m["content_hash"])
+            out["t"].append(m["taken_ms"] // 1000 if m["taken_ms"] is not None else None)
+            out["v"].append(1 if m["kind"] == "video" else 0)
+            out["d"].append(round(m["duration_s"]) if m["duration_s"] else 0)
+            out["ok"].append(1 if m["thumb_ok"] else (2 if m["error"] else 0))
+            out["l"].append(1 if m["live"] else 0)
+            out["p"].append(k)
+    return out
+
+
 def review_edit(db, p, action, name=None):
     """Review's buttons, for open proposal row p (id, key, path, place): accept renames the folder to the label
     (through proposals.rename, so the rename is kept across regroups like any other); edit renames it to your words;
     reject is "Not this". Never called by auto mode."""
     from . import proposals
     r = _stored(db, p["key"])
+    # An approved folder is already on disk (auto mode approves without Review): the label is kept, the folder keeps
+    # its name. Renaming it on disk is a separate, explicit move.
+    proposed = p["status"] == "proposed" if "status" in p.keys() else True
     if action == "accept":
         if r["status"] != "labelled" or not r["name"]:
             raise LabelError("nothing suggested to accept")
-        res = proposals.rename(db, p["id"], folder_for(p["path"], r["name"], p["place"]))
+        res = proposals.rename(db, p["id"], folder_for(p["path"], r["name"], p["place"])) if proposed \
+            else {"ok": True, "path": p["path"]}
         accept(db, p["key"])
         return {**res, "name": r["name"]}
     if action == "edit":
         if not isinstance(name, str) or not name.strip():
             raise LabelError("name: 1-120 characters")
-        res = proposals.rename(db, p["id"], folder_for(p["path"], name.strip(), p["place"]))
+        res = proposals.rename(db, p["id"], folder_for(p["path"], name.strip(), p["place"])) if proposed \
+            else {"ok": True, "path": p["path"]}
         edit(db, p["key"], name)
         return res
     if action == "reject":

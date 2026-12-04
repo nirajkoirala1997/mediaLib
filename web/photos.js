@@ -73,6 +73,7 @@ function route() {
   if (h === "organised-empty") return { view: "organised", mode: "empty", folder: ORG_ROOT + ":empty" };
   if (h === "organised-undated") return { view: "organised", mode: "undated", folder: ORG_ROOT + ":undated" };
   if (h === "organised-dupes") return { view: "organised", mode: "dupes", folder: ORG_ROOT + ":dupes" };
+  if (h === "organised-occasions") return { view: "organised", mode: "occasions", folder: ORG_ROOT + ":occasions" };
   if (h === "organised-similar" || h.startsWith("organised-similar/"))
     return { view: "organised", mode: "similar", spath: h.slice(18), folder: ORG_ROOT + ":similar" + (h.length > 18 ? "/" + h.slice(18) : "") };
   if (h === "organised-day" || h.startsWith("organised-day/")) return { view: "organised", mode: "day", day: h.slice(14) || null, folder: ORG_ROOT + ":day" };

@@ -468,6 +468,25 @@ class Storing(unittest.TestCase):
         with self.assertRaises(sc.LabelError):
             sc.review_edit(self.db, self.p(), "accept")
 
+    def test_occasions_listing_and_approved_folders(self):
+        """Auto mode approves without Review: the Occasions list shows approved folders too, and accepting there
+        keeps the label without renaming the folder on disk."""
+        with self.db:
+            self.db.execute("UPDATE proposal SET status = 'approved'")
+        self.refresh()
+        L = sc.listing(self.db)
+        self.assertEqual([(x["name"], x["state"], x["path"]) for x in L["secs"]],
+                         [("Dashain", "suggested", "2024/2024-10-12 Gangtok")])
+        self.assertEqual(len(L["id"]), 13)                                    # visible photos (no trash, one per copy)
+        self.assertEqual(set(L["p"]), {0})
+        p = self.db.execute("SELECT id, key, path, place, status FROM proposal WHERE key = ?", (self.KEY,)).fetchone()
+        r = sc.review_edit(self.db, p, "accept")
+        self.assertEqual(r["path"], "2024/2024-10-12 Gangtok")                   # not renamed
+        self.assertIsNone(self.db.execute("SELECT 1 FROM review_override").fetchone())
+        self.assertEqual(sc.listing(self.db)["secs"][0]["state"], "accepted")
+        sc.reject(self.db, self.KEY)
+        self.assertEqual(sc.listing(self.db)["secs"], [])
+
     def test_nothing_to_accept(self):
         with self.assertRaises(sc.LabelError):
             sc.accept(self.db, "event:nope")

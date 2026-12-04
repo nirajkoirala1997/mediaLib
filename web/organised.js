@@ -84,6 +84,7 @@ function nearestDay(day) {
 function orgDataURL(r) {
   if (r.mode === "check") return "/api/organised/items?check=1";
   if (r.mode === "dupes") return "/api/organised/dupes";
+  if (r.mode === "occasions") return "/api/organised/occasions";
   if (r.mode === "undated") return "/api/organised/undated";
   if (r.mode === "similar") return `/api/organised/similar${r.spath ? "?under=" + encodeURIComponent(r.spath) : ""}`;
   if (r.mode === "day") return `/api/organised/items?day=${r.day}`;
@@ -98,6 +99,7 @@ function orgCountLabel(r, D) {
   if (r.mode === "undated") return `${fmtN(D.id.length)} file${D.id.length === 1 ? "" : "s"}`;
   if (r.mode === "similar") return D.sets.length ? `${fmtN(D.sets.length)} sets · ${fmtN(D.id.length)} photos` : "No similar shots";
   if (r.mode === "dupes") return D.id.length ? `${fmtN(D.id.length)} spare copies · ${fmtBytes(D.bytes)}` : "No spare copies";
+  if (r.mode === "occasions") return D.secs.length ? `${fmtN(D.secs.length)} folder${D.secs.length === 1 ? "" : "s"}` : "Nothing suggested yet";
   const n = r.mode === "day" ? D.id.length : ORG.nodes.get(r.opath)?.n ?? 0;
   return `${fmtN(n)} item${n === 1 ? "" : "s"}`;
 }
@@ -128,6 +130,7 @@ function drawOrg(r, D) {
   if (r.mode === "tree" && r.opath) r.opath.split("/").forEach((s, k, a) => trail.push([s, a.slice(0, k + 1).join("/")]));
   if (r.mode === "check") trail.push(["Needs a look", null]);
   if (r.mode === "dupes") trail.push(["Already in your folders", null]);
+  if (r.mode === "occasions") trail.push(["Occasions", null]);
   if (r.mode === "undated") trail.push(["Undated", null]);
   if (r.mode === "empty") trail.push(["Empty folders", null]);
   if (r.mode === "similar") {                              // the last crumb is never a link
@@ -150,7 +153,8 @@ function drawOrg(r, D) {
                                          ["undated", "Undated", ORG.nodes.get("Undated")?.n || null, "#organised-undated"],
                                          ["similar", "Similar shots", simCount(""), "#organised-similar"],
                                          ...(ORG.empty || r.mode === "empty" ? [["empty", "Empty folders", ORG.empty, "#organised-empty"]] : []),
-                                         ["dupes", "Already in your folders", ORG.dupes.n, "#organised-dupes"]]) {
+                                         ["dupes", "Already in your folders", ORG.dupes.n, "#organised-dupes"],
+                                         ["occasions", "Occasions", null, "#organised-occasions"]]) {
     const b = el("button", null, label);
     b.setAttribute("aria-pressed", r.mode === mode);
     if (n != null) b.append(el("em", null, fmtN(n)));
@@ -171,6 +175,7 @@ function drawOrg(r, D) {
       "and photos that look like paper. Each section is the folder it's proposed for."));
     drawGuessChips(D, info);
   } else if (r.mode === "dupes") drawDupesInfo(D, info);
+  else if (r.mode === "occasions") drawOccasionsInfo(D, info);
   else if (r.mode === "similar") drawSimilarInfo(r, D, info);
   else if (r.mode === "undated") drawUndatedInfo(D, info);
   else if (r.mode === "empty") drawEmptyInfo(info);
@@ -355,6 +360,13 @@ function buildOrgSections() {
                   info: t[i] != null ? HM.format(new Date(t[i] * 1000)) : "", href: orgHref(x.path) });
       continue;
     }
+    if (r.mode === "occasions") {                             // P[i] is a section index here, not a proposal id
+      const x = S.D.secs[P[i]];
+      secs.push({ key: P[i], start: i, end: i + 1, year: null,
+                  label: x.state === "suggested" ? `${x.name}${x.level === "sure" ? "" : "?"}` : `${x.name} ✓`,
+                  info: `organised/${x.path}`, href: folderHref(`${ROOT_DIR}/organised/${x.path}`) });
+      continue;
+    }
     if (r.mode === "dupes") {                                 // P[i] is a section index here, not a proposal id
       const x = S.D.secs[P[i]];
       secs.push({ key: P[i], start: i, end: i + 1, year: null, label: `${x.from} → also in ${x.kept}`,
@@ -458,7 +470,7 @@ function orgDropTarget(e) {
   return t && orgDropId(t) != null ? t : null;
 }
 function orgDropId(t) {
-  if (["dupes", "similar", "undated"].includes(route().mode)) return null;   // nothing to drop onto there
+  if (["dupes", "similar", "undated", "occasions"].includes(route().mode)) return null;   // nothing to drop onto there
   const id = t.classList.contains("head") ? t._s?.key : ORG?.nodes.get(t.dataset.path.slice(ORG_ROOT.length + 1))?.prop?.id;
   const p = ORG?.byId.get(id);
   return p && p.status === "proposed" && p.kind !== "trip" ? id : null;
@@ -493,8 +505,9 @@ ASK.el.addEventListener("click", e => {
 
 /* What the folder was (Dashain, a school event): a suggestion from photolib/occasion_score.py with its reasons.
    Accept renames the folder ("2025-10-02 Dashain at Gangtok"); nothing is renamed without this click. */
-function occasionBox(p) {
+function occasionBox(p, folder) {
   const o = p.occasion, box = el("div", "occasion");
+  if (folder) box.append(el("small", "occ-folder", `organised/${folder}`));
   const done = o.state === "accepted" || o.state === "edited";
   const head = el("p", "occ-head");
   head.append(el("span", "occ-q", done ? "What it was: " : o.level === "sure" ? "This looks like " : "Was this "),
@@ -765,6 +778,18 @@ function rootApproveButtons(n) {
   return box;
 }
 const MONTHF = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
+
+/* ---------- Occasions: what each folder was, approved folders too (auto mode approves without Review).
+   Accepting keeps the label; an approved folder keeps its name on disk. ---------- */
+function drawOccasionsInfo(D, box) {
+  box.hidden = false;
+  box.replaceChildren(el("p", "pi-lead", "What the app thinks some of your folders were: a festival on its date, a school " +
+    "event, a concert. Only clear cases are suggested. Accept keeps the label; folders already approved keep their names."));
+  if (!D.secs.length) { box.append(el("p", "pi-lead", "Nothing suggested yet: suggestions appear after the next indexing run.")); return; }
+  const list = el("div", "occ-list");
+  for (const x of D.secs) list.append(occasionBox({ id: x.id, path: x.path, occasion: x }, x.path));
+  box.append(list);
+}
 
 /* ---------- "Already in your folders": spare dump copies go to the Trash ---------- */
 function drawDupesInfo(D, box) {

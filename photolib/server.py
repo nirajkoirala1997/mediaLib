@@ -708,10 +708,9 @@ def organised_edit(con, body):
         return proposals.split(con, body.get("id"), body.get("at"))
     if op == "occasion":                                     # the label's Accept / Edit / Not this (occasion_score)
         from . import occasion_score
-        p = con.execute("SELECT id, key, path, place FROM proposal WHERE id = ? AND status = 'proposed'",
-                        (body.get("id"),)).fetchone()
+        p = con.execute("SELECT id, key, path, place, status FROM proposal WHERE id = ?", (body.get("id"),)).fetchone()
         if p is None:
-            raise ValueError("that folder is no longer proposed")
+            raise ValueError("that folder no longer exists")
         try:
             return occasion_score.review_edit(con, p, body.get("action"), body.get("name"))
         except occasion_score.LabelError as e:
@@ -1146,6 +1145,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/organised/similar":
                 q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                 return self.send_json(review.similar(db(), under=q.get("under")))
+            if path == "/api/organised/occasions":
+                from . import occasion_score
+                return self.send_json(occasion_score.listing(db()))
             if path == "/api/organised/dupes":
                 return self.send_json(dupes.listing(db()))
             if path == "/api/organised/approvals":
