@@ -233,9 +233,12 @@ Also fixed (all OSes): **Switch library** was refused on a running app. The serv
 `PHOTOLIB_DATA` for its workers, which the picker reads as "fixed by the user". The server now uses
 `PHOTOLIB_FOUND_ROOT`, and a restart drops it. `setup.bat` now takes `--data PATH --remember` like setup.command.
 
-Not yet verified on Windows: AI search and People in the browser, Memories, video playback, uploads from the
-phone, move/trash/undo with locked files, backup to a second drive, Rescan, Show in File Explorer, and the
-automatic Wi-Fi address on a real PC (the VM's address was set by hand, see below).
+Checked by hand in the browser on the Windows 11 VM (2026-12-04), all working: the first-start page (choosing
+the library), backup to a second drive, the photo grid, AI search, People, Memories, video playback, Show in File
+Explorer, Rescan, uploads from the phone, and move/trash/undo.
+
+Not yet verified on Windows: move/trash/undo while a file is locked by another program, and the automatic Wi-Fi
+address on a real PC (the VM's address was set by hand, see below).
 
 Notes for testing:
 - **Moving the drive from Ubuntu:** run `sync` and unmount first. A drive pulled right after `git pull` once left

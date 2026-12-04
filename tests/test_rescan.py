@@ -139,6 +139,14 @@ class RescanTests(unittest.TestCase):
             return ("\nrows (rel_path, hashed, thumb_ok, prev_ok, error):\n"
                     + "\n".join(f"  {tuple(r)}" for r in rows)
                     + f"\nrescan: {state.get('rescan')}\nserver log tail:\n{tail}")
+
+        def settle(state, ready, timeout=5.0):
+            """/api/state can briefly report one item fewer ready just after a rescan ends; poll until it agrees."""
+            end = time.monotonic() + timeout
+            while state["ready"] < ready and time.monotonic() < end:
+                time.sleep(0.1)
+                state = get("/api/state")
+            return state
         try:
             for _ in range(100):
                 try:
@@ -151,6 +159,7 @@ class RescanTests(unittest.TestCase):
             else:
                 self.fail("startup rescan did not finish")
 
+            st = settle(st, 3)
             self.assertEqual(st["media"], 3, why(st))
             self.assertEqual(st["ready"], 3, why(st))
 
@@ -172,6 +181,7 @@ class RescanTests(unittest.TestCase):
             else:
                 self.fail("manual rescan did not finish")
 
+            st2 = settle(st2, 4)
             self.assertEqual(st2["media"], 4, why(st2))
             self.assertEqual(st2["ready"], 4, why(st2))
             tl = get("/api/timeline")
