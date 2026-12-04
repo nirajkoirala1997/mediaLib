@@ -386,7 +386,7 @@ class RealModels(unittest.TestCase):
     def test_reads_devanagari(self):
         if self.reader.deva is None:
             self.skipTest("no Devanagari model")
-        f = _font(["/System/Library/Fonts/Kohinoor.ttc", "C:/Windows/Fonts/Nirmala.ttf",
+        f = _font(["/System/Library/Fonts/Kohinoor.ttc", "C:/Windows/Fonts/Nirmala.ttc", "C:/Windows/Fonts/Nirmala.ttf",
                    "/usr/share/fonts/truetype/lohit-devanagari/Lohit-Devanagari.ttf",
                    "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf"], 56)
         if f is None:
