@@ -26,6 +26,18 @@ function drawAlbums(r, D) {
     ALB_LIST = null;
     const home = el("a", null, "Albums");
     home.href = "#albums";
+    if (a.auto) {                                       // made automatically: nothing to rename or delete
+      crumbs.append(home, el("i", null, "›"), el("span", null, a.name));
+      info.hidden = false;
+      info.replaceChildren(el("p", "pi-lead", a.best
+        ? "The year's best photos of people, picked automatically: faces to the camera, eyes open, sharp, one per " +
+          "moment, and no one person filling it. Your favourites come first. A photo that shouldn't be here? " +
+          "Remove it: only that photo leaves, and the next best takes its place."
+        : "Made automatically from what your folders look like and when they were: " +
+          "it fills itself as new photos are indexed. A folder that doesn't belong here? Select any of its photos and " +
+          "remove them: the whole folder leaves this album and isn't suggested for it again."));
+      return;
+    }
     const ren = el("button", "mx-btn small crumb-act", "Rename");
     ren.onclick = () => albRenamePrompt(a);
     const del = el("button", "mx-btn small crumb-act", "Delete album");
@@ -52,7 +64,8 @@ function drawAlbums(r, D) {
       cv.append(img);
     }
     const meta = a.n ? [`${fmtN(a.n)} item${a.n === 1 ? "" : "s"}`, span(a)].filter(Boolean).join(" · ") : "Empty album";
-    cardEl.append(cv, el("b", null, a.name), el("small", null, meta));
+    if (a.auto) cv.append(el("span", "badge", "Automatic"));
+    cardEl.append(cv, el("b", null, a.name), el("small", null, a.auto && a.folders ? `${meta} · ${fmtN(a.folders)} day${a.folders === 1 ? "" : "s"}` : meta));
     return cardEl;
   }));
 }
@@ -124,6 +137,38 @@ async function albAddToExisting(albumId, albumName, ids) {
 async function albRemoveSelected(ids) {
   const r = route();
   if (r.view !== "albums" || !r.albumId || !ids.length) return;
+  if (typeof r.albumId === "string" && r.albumId.startsWith("best-")) {    // Best of: those photos only
+    try {
+      const res = await post("/api/albums/remove", { id: r.albumId, ids });
+      ALB_LIST = null;
+      clearSel();
+      await reloadView();
+      toast(`Removed ${fmtN(res.removed)} from “${res.name}”`, "Undo", async () => {
+        await post("/api/albums/restore", { id: r.albumId, undo: res.undo });
+        ALB_LIST = null;
+        load();
+      });
+    } catch (e) {
+      toast(`Couldn't remove: ${e.message}`);
+    }
+    return;
+  }
+  if (typeof r.albumId === "string") {                // an automatic album: "Not this" for those photos' folders
+    try {
+      const res = await post("/api/albums/remove", { id: r.albumId, ids });
+      ALB_LIST = null;
+      clearSel();
+      await reloadView();
+      toast(`${fmtN(res.removed)} folder${res.removed === 1 ? "" : "s"} taken out of “${res.name}”`, "Undo", async () => {
+        await post("/api/albums/restore", { undo: res.undo });
+        ALB_LIST = null;
+        load();
+      });
+    } catch (e) {
+      toast(`Couldn't remove: ${e.message}`);
+    }
+    return;
+  }
   try {
     const res = await post("/api/albums/remove", { id: r.albumId, ids });
     ALB_LIST = null;
@@ -167,7 +212,7 @@ function buildAlbPicker() {
   const ql = q.toLowerCase();
   const r = route();
   const curId = r.view === "albums" ? r.albumId : null;
-  const list = (ALB_LIST || []).filter(a => !ql || a.name.toLowerCase().includes(ql));
+  const list = (ALB_LIST || []).filter(a => !a.auto && (!ql || a.name.toLowerCase().includes(ql)));   // can't add to automatic ones
   const items = [];
   for (const a of list) {
     items.push({ album: a, here: a.id === curId });

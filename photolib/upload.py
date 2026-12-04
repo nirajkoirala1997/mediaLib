@@ -160,10 +160,10 @@ def receive(db, rfile, length, dest=None, name=None, mtime_ms=None, confirm=(), 
                 st = os.stat(VOLUME / final)
                 with db:
                     mid = db.execute("""INSERT INTO media(rel_path, size, mtime_ns, kind, format, content_hash,
-                                                          taken_ms, lat, lon) VALUES (?,?,?,?,?,?,?,?,?)""",
+                                                          taken_ms, lat, lon, added_ms) VALUES (?,?,?,?,?,?,?,?,?,?)""",
                                      (final, st.st_size, st.st_mtime_ns, kind, fmt, digest,
                                       taken_ms if taken_ms and taken_ms >= scan.MIN_DATE_MS else None,
-                                      lat, lon)).lastrowid
+                                      lat, lon, scan.added_ms(db, digest, int(time.time() * 1000)))).lastrowid
             else:
                 mid = None
         return {"status": "uploaded", "id": mid, "path": final, "renamed": final.rsplit("/", 1)[1] != name,

@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS media (
   rotation INTEGER NOT NULL DEFAULT 0,   -- clockwise degrees override (0|90|180|270)
   live_pair_id INTEGER REFERENCES media(id),  -- HEIC<->MOV Live Photo partner
   thumb_ok INTEGER DEFAULT 0, prev_ok INTEGER DEFAULT 0,
-  error        TEXT                      -- unreadable files stay, with the reason
+  error        TEXT,                     -- unreadable files stay, with the reason
+  added_ms     INTEGER                   -- when the library first saw this content ("Added today"); NULL = before it was recorded
 );
 CREATE INDEX IF NOT EXISTS media_taken ON media(taken_ms);
 CREATE INDEX IF NOT EXISTS media_hash ON media(content_hash);
@@ -54,6 +55,18 @@ CREATE TABLE IF NOT EXISTS face_group_run (
   at        INTEGER NOT NULL,
   max_face  INTEGER NOT NULL,
   groups    INTEGER NOT NULL
+);
+
+-- How good each face looks (photolib/face_quality.py, buffalo_l's 3D 68-point and 2D 106-point models): for the best photo.
+CREATE TABLE IF NOT EXISTS face_quality (
+  face_id  INTEGER PRIMARY KEY REFERENCES face(id) ON DELETE CASCADE,
+  yaw      REAL,                               -- degrees, head turned left/right (0 = facing the camera)
+  pitch    REAL,                               -- degrees, head tilted up/down
+  roll     REAL,                               -- degrees, head leaning sideways
+  eyes     REAL,                               -- the less open eye: height / width (open about 0.25, shut 0.10-0.14)
+  smile    REAL,                               -- mouth width / outer-eye distance (wider = bigger smile)
+  sharp    REAL,                               -- Laplacian variance of the face at 128 px (higher = sharper)
+  at       INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS face_scan (
@@ -169,6 +182,20 @@ CREATE TABLE IF NOT EXISTS review_pin (        -- one photo's decision
   from_key   TEXT,                             -- where the grouping had it before the first edit (for "put back")
   created    INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS event_occasion (    -- what a folder was (Dashain, a wedding): photolib/occasion_score.py
+  key       TEXT PRIMARY KEY,                  -- the folder's proposal key (its first proposal), like review_override
+  path      TEXT,                              -- the folder when last scored (for showing; the key is the identity)
+  status    TEXT NOT NULL,                     -- what scoring found: labelled | none | waiting | too_close | kept_name
+  occasion  TEXT,                              -- occasions.py key; NULL: nothing to say (or your own words, edited)
+  name      TEXT,                              -- "Dashain", "Mira's birthday", or the name you typed
+  level     TEXT,                              -- sure | likely (labelled only)
+  evidence  TEXT,                              -- JSON: the clues behind it, shown as "why"
+  state     TEXT NOT NULL DEFAULT 'suggested', -- suggested | accepted | edited | rejected; accepted and edited are
+                                               -- never changed by a later run
+  rejected  TEXT,                              -- JSON list of occasions you said "Not this" to: never suggested again
+  rules     INTEGER NOT NULL,                  -- occasion_score.RULES when scored
+  updated   INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS review_group (      -- an event made by hand (split)
   key        TEXT PRIMARY KEY,
   kind       TEXT NOT NULL,
@@ -271,4 +298,10 @@ CREATE TABLE IF NOT EXISTS folder_move (
   dirs   TEXT NOT NULL,                          -- JSON list of folders it created (removed on undo if empty)
   paths  TEXT NOT NULL,                          -- JSON list of [proposal id, old path, new path] (organised/ moves)
   state  TEXT NOT NULL                           -- done | undone | partly undone
+);
+
+-- A photo you took out of a "Best of" album (photolib/best_album.py): it never comes back by itself.
+CREATE TABLE IF NOT EXISTS best_removed (
+  media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+  at       INTEGER NOT NULL
 );

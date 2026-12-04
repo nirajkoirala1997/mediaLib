@@ -60,7 +60,10 @@ function route() {
   if (h === "memories") return { view: "memories", eventId: null, folder: "MEM" };
   if (h.startsWith("memories/")) return { view: "memories", eventId: Number(h.slice(9)) || null, folder: h };
   if (h === "albums") return { view: "albums", albumId: null, folder: "ALB" };
-  if (h.startsWith("albums/")) return { view: "albums", albumId: Number(h.slice(7)) || null, folder: h };
+  if (h.startsWith("albums/")) {                // a number, or "occ-dashain" / "best-2025" (an automatic album)
+    const a = h.slice(7);
+    return { view: "albums", albumId: /^(occ-[a-z_]+|best-\d{4})$/.test(a) ? a : Number(a) || null, folder: h };
+  }
   if (h === "people") return { view: "people", personId: null, folder: "PPL" };
   if (h.startsWith("people/")) return { view: "people", personId: Number(h.slice(7)) || null, folder: h };
   if (h.startsWith("search/")) return { view: "search", q: h.slice(7) };
@@ -73,6 +76,7 @@ function route() {
   if (h === "organised-empty") return { view: "organised", mode: "empty", folder: ORG_ROOT + ":empty" };
   if (h === "organised-undated") return { view: "organised", mode: "undated", folder: ORG_ROOT + ":undated" };
   if (h === "organised-dupes") return { view: "organised", mode: "dupes", folder: ORG_ROOT + ":dupes" };
+  if (h === "organised-occasions") return { view: "organised", mode: "occasions", folder: ORG_ROOT + ":occasions" };
   if (h === "organised-similar" || h.startsWith("organised-similar/"))
     return { view: "organised", mode: "similar", spath: h.slice(18), folder: ORG_ROOT + ":similar" + (h.length > 18 ? "/" + h.slice(18) : "") };
   if (h === "organised-day" || h.startsWith("organised-day/")) return { view: "organised", mode: "day", day: h.slice(14) || null, folder: ORG_ROOT + ":day" };
@@ -202,8 +206,10 @@ function applyFilters() {
   $("#count").textContent = hasFilter() && S.view !== "trash" && S.view !== "organised"
     ? `${fmtN(S.n)} of ${fmtN(S.rawD.id.length)} items`
     : countLabel(r, D);
+  emptyState(r, S.rawD);
   $("#empty").hidden = S.n > 0 || r.view === "folders" || r.view === "organised" || r.view === "library";
   storiesSync(true);                                     // a filter hides today's stories; clearing it brings them back
+  if (typeof recentSync === "function") recentSync(true);   // and "Added today" (recent.js)
   buildSections();
   relayout(true);
 }
@@ -266,14 +272,7 @@ async function load() {
     document.body.classList.toggle("in-album", r.view === "albums" && !!r.albumId);
     document.body.classList.toggle("in-undated", r.view === "organised" && r.mode === "undated");
     document.body.classList.toggle("in-dupes", r.view === "organised" && (r.mode === "dupes" || r.mode === "similar"));
-    $("#empty").textContent = r.view === "trash" ? "Trash is empty. Deleted photos wait here until you restore them."
-      : r.view === "hidden" ? "Nothing hidden. Select photos, or press H in the viewer, and choose Hide."
-      : r.view === "favourites" ? "No favourites yet. Click the heart in the viewer to mark photos."
-      : r.view === "memories" ? "No memories on this day in past years yet."
-      : r.view === "albums" ? (r.albumId ? "This album is empty. Select photos anywhere in your library to add them."
-        : "No albums yet. Click + New album, or select photos and choose Add to album…")
-      : r.view === "people" ? (r.personId ? "No photos of this person yet." : `No people yet. The face scan finds them: ${runCmd("photolib.faces index")}`)
-      : r.view === "search" ? (D.error || "Nothing matched. Try other words, or clear the date and type filters.") : EMPTY_MSG;
+    emptyState(r, D);
     if (r.view === "search") syncSearch(r, D);
     else if (document.activeElement !== searchBox) searchBox.value = "";
     $("#empty").hidden = S.n > 0 || r.view === "vaults" || r.view === "folders" || r.view === "organised" || r.view === "library"
@@ -281,6 +280,7 @@ async function load() {
       || (r.view === "albums" && !r.albumId && (D.albums?.length || 0) > 0)
       || (r.view === "people" && !r.personId && ((D.people?.length || 0) + (D.groups?.length || 0)) > 0);
     storiesSync(true);                                   // today's stories above the grid (stories.js), before layout
+    if (typeof recentSync === "function") recentSync(true);   // and "Added today" (recent.js)
     buildSections();
     scroller.scrollTop = 0;
     relayout(true);
@@ -313,7 +313,8 @@ async function load() {
 }
 
 /* ---------- spatial folder motion (FLIP on on-screen nodes only) ---------- */
-const EASE_OUT = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+// From tokens.css, so the JS-driven motion (FLIP, swipes, story slides) eases like the CSS does.
+const EASE_OUT = getComputedStyle(document.documentElement).getPropertyValue("--ease-out").trim() || "cubic-bezier(0.2, 0.8, 0.2, 1)";
 let pendingOpen = null;               // {path, rect, src} of the folder card just clicked
 
 $("#fold .cards").addEventListener("click", e => {
@@ -509,7 +510,26 @@ function drawFolder(path, direct) {
 }
 const fold = $("#fold");
 
-const EMPTY_MSG = $("#empty").textContent;
+/* One empty state for every grid view: an icon, what is missing, and what to do about it. The page's own
+   #empty carries the Photos hint in data-hint (the desktop mentions Upload and Rescan; the phone has neither). */
+const EMPTY_HINT = $("#empty").dataset.hint || "";
+function emptyState(r, D) {
+  const [ic, title, hint] =
+    hasFilter() && !["trash", "search", "memories"].includes(r.view) ? ["search", "Nothing matches these filters", "Clear the filters to see everything."]
+    : r.view === "trash" ? ["trash", "Trash is empty", "Deleted photos wait here until you restore them."]
+    : r.view === "hidden" ? ["eyeoff", "Nothing hidden", "Select photos, or press H in the viewer, and choose Hide."]
+    : r.view === "favourites" ? ["heart", "No favourites yet", "Use the heart in the viewer to mark photos."]
+    : r.view === "memories" ? ["sparkle", "No memories today", "Photos taken on this day in past years show up here."]
+    : r.view === "albums" ? (r.albumId ? ["album", "This album is empty", "Select photos anywhere in your library to add them."]
+      : ["album", "No albums yet", "Choose + New album, or select photos and choose Add to album…"])
+    : r.view === "people" ? (r.personId ? ["people", "No photos of this person yet", ""]
+      : ["people", "No people yet", D?.face_models ? PEOPLE_WAIT : PEOPLE_NO_MODELS])
+    : r.view === "search" ? ["search", D?.error || "Nothing matched", D?.error ? "" : "Try other words, or clear the date and type filters."]
+    : ["library", "No photos yet", EMPTY_HINT];
+  const box = $("#empty"), i = el("span", "mx-empty-ic");
+  i.innerHTML = icon(ic);
+  box.replaceChildren(i, el("b", null, title), ...(hint ? [el("span", "mx-empty-hint", hint)] : []));
+}
 const DELETED = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
 
 function buildSections() {
@@ -539,6 +559,12 @@ function buildSections() {
 function buildTrashSections() {
   // One section per delete, newest first: "Deleted Mon 1 Dec, 15:40" · count · size · where from.
   const { b, batches } = S.D, secs = [];
+  // Every Trash refresh passes through here: an empty Trash has nothing to empty, so the button says so.
+  const empty = $("#empty-trash");
+  if (empty) {
+    empty.disabled = !S.n;
+    empty.title = S.n ? "Delete everything in the Trash for good" : "The Trash is empty";
+  }
   for (let i = 0; i < S.n; i++) {
     const last = secs[secs.length - 1];
     if (last && last.key === b[i]) { last.end = i + 1; continue; }
@@ -602,6 +628,7 @@ function relayout(fresh) {
   else if (scroller.scrollTop > maxTop) scroller.scrollTop = maxTop;
   render();
   drawMarks();
+  if (typeof recentFit === "function") recentFit();   // the "Added today" strip keeps the grid's tile size
 }
 
 /* ---------- windowed render ---------- */
@@ -1723,7 +1750,9 @@ const PLATFORM = {
 };
 const trashKeyLabel = () => PLATFORM.os === "darwin" ? "⌘⌫" : "Delete";
 /* A command for the terminal on the computer Photos runs on: run.bat on Windows, ./run.command elsewhere. */
-const runCmd = args => (PLATFORM.os === "win32" ? "run.bat " : "./run.command ") + args;
+// People with no faces yet. Every rescan looks for faces by itself once the face models are installed.
+const PEOPLE_WAIT = "Photos finds faces in the background after each scan. Check back soon.";
+const PEOPLE_NO_MODELS = "Finding faces needs the face models, which aren't installed on this computer.";
 function applyPlatform(p) {
   if (p && typeof p === "object") Object.assign(PLATFORM, p);
   const fm = PLATFORM.file_manager || "Finder";
@@ -1772,7 +1801,7 @@ async function pollStatus() {
     }
     if (rs.running) {
       pill.hidden = false;
-      const label = { derive: "Previews", search_index: "Search index", face_index: "Face index", ocr_index: "Text in photos" }[rs.phase];
+      const label = { derive: "Previews", search_index: "Search index", face_index: "Face index", face_quality: "Face quality", ocr_index: "Text in photos" }[rs.phase];
       pill.textContent = label && rs.phase_total ? `Rescan · ${label} ${fmtN(rs.phase_done || 0)} / ${fmtN(rs.phase_total)}`
         : rs.phase === "derive" && s.ready < s.media ? `Rescan · Previews ${fmtN(s.ready)} / ${fmtN(s.media)}`
         : label ? `Rescan · ${label}…` : rs.phase === "index" ? "Rescan · Indexing…" : "Rescanning…";
@@ -1837,6 +1866,9 @@ async function refreshReady() {
     const FD = filterData(D);
     S.D = FD;
     S.n = FD.id.length;
+    // New files arrived (a scan, "Added today"): the count in the bar has to follow, as load() would set it.
+    $("#count").textContent = hasFilter() && !$("#filters").hidden
+      ? `${fmtN(S.n)} of ${fmtN(D.id.length)} items` : countLabel(r, FD);
     buildSections();
     relayout();
   }

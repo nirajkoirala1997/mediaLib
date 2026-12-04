@@ -185,7 +185,7 @@ function stOpen(k, from) {
   document.body.classList.add("st-open");
   stEnd.hidden = true;
   if (!reduceMotion.matches) STP.animate([{ opacity: 0, transform: "scale(0.96)" }, { opacity: 1, transform: "none" }],
-                                         { duration: 260, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+                                         { duration: 260, easing: EASE_OUT });
   stGo(k, 0);
   $("[data-st=close]", STP).focus({ preventScroll: true, focusVisible: false });
 }
@@ -484,7 +484,7 @@ function stPointerEnd(e) {
   clearTimeout(ST.holdTimer);
   ST.hold = false;
   const dx = e.clientX - p.x, dy = e.clientY - p.y, back = () => {
-    stStage.style.transition = reduceMotion.matches ? "none" : "transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)";
+    stStage.style.transition = reduceMotion.matches ? "none" : `transform 220ms ${EASE_OUT}`;
     stStage.style.transform = "";
     STP.style.removeProperty("--st-fade");
   };

@@ -54,6 +54,13 @@ def _identify(rel):
 MTIME_SLACK_NS = 2_000_000_000
 
 
+def added_ms(db, h, now):
+    """When content h joined the library: an existing copy's time (a Finder move or a second copy is not new;
+    NULL stays NULL, so an old photo copied again doesn't show as "added today"), else now."""
+    n, first = db.execute("SELECT count(*), min(added_ms) FROM media WHERE content_hash = ?", (h,)).fetchone()
+    return first if n else now
+
+
 def ingest(db, root, only=None, workers=4, stop=None):
     """stop(), optional: ends the walk / hashing at the next file; what was hashed so far is still recorded."""
     # Trashed files live in a dot-folder the walk skips; they are not "missing". Hidden ones are walked.
@@ -104,21 +111,24 @@ def ingest(db, root, only=None, workers=4, stop=None):
                 else:
                     ex.shutdown(wait=True)
     added = 0
+    # The very first scan of a library finds everything at once: none of that counts as "added today".
+    now = int(time.time() * 1000) if db.execute("SELECT 1 FROM media LIMIT 1").fetchone() else None
     with db:
         for rel, size, mtime, fmt, h in rows:
             kind = media.kind_of(fmt)
             if kind is None:
                 continue                                    # pdf, lock files, unknown: not media
             db.execute("""
-                INSERT INTO media(rel_path, size, mtime_ns, kind, format, content_hash)
-                VALUES (?,?,?,?,?,?)
+                INSERT INTO media(rel_path, size, mtime_ns, kind, format, content_hash, added_ms)
+                VALUES (?,?,?,?,?,?,?)
                 ON CONFLICT(rel_path) DO UPDATE SET
                   size=excluded.size, mtime_ns=excluded.mtime_ns, kind=excluded.kind,
                   format=excluded.format,
                   thumb_ok = CASE WHEN content_hash IS excluded.content_hash THEN thumb_ok ELSE 0 END,
                   prev_ok  = CASE WHEN content_hash IS excluded.content_hash THEN prev_ok  ELSE 0 END,
                   error    = CASE WHEN content_hash IS excluded.content_hash THEN error    ELSE NULL END,
-                  content_hash=excluded.content_hash""", (rel, size, mtime, kind, fmt, h))
+                  content_hash=excluded.content_hash""",      # added_ms kept: an edited file is not a new one
+                       (rel, size, mtime, kind, fmt, h, added_ms(db, h, now)))
             added += 1
     gone = [r for r in known if r not in seen] if only is None and not stopped else []
     print(f"ingest {root}: {added} new/changed, {len(gone)} missing from disk", flush=True)

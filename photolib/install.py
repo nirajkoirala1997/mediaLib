@@ -75,9 +75,13 @@ CLIP = {
     }),
 }
 FACES_ZIP = ("https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip", 288621354)
-FACES = {   # the two files photolib uses from buffalo_l.zip
+FACES = {   # the files photolib uses from buffalo_l.zip
     "det_10g.onnx": ("5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91", 16923827),
     "w600k_r50.onnx": ("4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43", 174383860),
+    # face_quality.py, for picking the best photo: 68 points in 3D (head angle, smile), 106 in 2D (eyes open).
+    # A library set up before these lacks them, so setup fetches the zip once more; faces work meanwhile.
+    "1k3d68.onnx": ("df5c06b8a0c12e422b2ed8947b8869faa4105387f199c477af038aa01f9a45cc", 143607619),
+    "2d106det.onnx": ("f001b856447c413801ef5c42091ed0cd516fcd21f2d6b79635b1e733a7109dbf", 5030888),
 }
 FACES_LICENCE = "InsightFace buffalo_l: non-commercial research use only (personal libraries are fine)"
 # Text in photos (ocr.py): PaddleOCR PP-OCRv5 mobile, PaddlePaddle's own ONNX exports, into models/ppocr-v5/<part>/.

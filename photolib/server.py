@@ -8,6 +8,7 @@
                               see "the library drive" near the end of this file.
   GET  /api/timeline          every unique media item, columnar, newest first
   GET  /api/timeline?folder=P files directly in folder P, oldest first
+  GET  /api/recent            "Added today": media first indexed since local midnight, columnar, newest first
   GET  /api/folders           folder tree with counts, date ranges, covers
   GET  /api/item/<id>         details for the viewer's info panel
   GET  /api/hidden            hidden photos (PLAN 3.5), columnar; POST /api/hide {ids, confirm?, preview?}, /api/unhide {ids}
@@ -17,7 +18,7 @@
                               (check=1 adds cl/cp: CLIP's guess meme|document|screenshot|photo)
   GET  /api/organised/tags    ?under=PATH   a few CLIP words that fit those photos, as name ideas
   POST /api/organised/edit    {op, ...}   review edits, open proposals only, nothing moves on disk:
-                              rename {id, folder} · place {id, place} · move {ids, to} · leave_out {ids} ·
+                              rename {id, folder} · place {id, place} · occasion {id, action: accept|edit|reject, name?} · move {ids, to} · leave_out {ids} ·
                               put_back {ids} · merge {id, into} · split {id, at}
   POST /api/organised/approve {ids | under | month, preview?}   make the folders and MOVE the originals
                               in (journaled, one batch); preview=true only counts. Hand-made folders never move.
@@ -77,6 +78,7 @@
 
 Adapted from kairothq/claude-photo-sorter scripts/server.py (MIT).
 """
+import contextlib
 import datetime
 import html as _html
 import json
@@ -200,11 +202,20 @@ def db():
     return _local.con
 
 
-def timeline(fav_only=False):
+def close_db():
+    """Close this thread's connection. Each browser connection gets its own handler thread, so without this every
+    one that ended left an open database behind (Quit then warned about them: ResourceWarning)."""
+    con = _local.__dict__.pop("con", None)
+    if con is not None:
+        con.close()
+
+
+def timeline(fav_only=False, extra="", args=(), order="taken_ms IS NULL, taken_ms DESC, rel_path DESC"):
     # One tile per unique content: many files exist at two or more paths. The
     # representative is the alphabetically first path ("Photos from 2019" beats "...2026").
     # Paired Live Photo .mov videos are hidden here and shown through their still tile.
-    extra = " AND favourite = 1" if fav_only else ""
+    if fav_only:
+        extra += " AND favourite = 1"
     rows = db().execute(f"""
         SELECT id, content_hash, taken_ms, kind, duration_s, width, height, thumb_ok, error,
                paired, favourite, rating, rotation FROM (
@@ -214,7 +225,7 @@ def timeline(fav_only=False):
           WHERE content_hash IS NOT NULL AND {VISIBLE}
             AND NOT (kind = 'video' AND {live_paired()}){extra})
         WHERE rn = 1
-        ORDER BY taken_ms IS NULL, taken_ms DESC, rel_path DESC""").fetchall()
+        ORDER BY {order}""", args).fetchall()
     # Columnar: ~4x smaller than a list of objects at 44k rows.
     return {
         "id": [r[0] for r in rows],
@@ -228,6 +239,16 @@ def timeline(fav_only=False):
         "r": [r[11] or 0 for r in rows],
         "ro": [r[12] or 0 for r in rows],
     }
+
+
+def added_today():
+    """Photos the library first saw since local midnight, newest first: the "Added today" strip.
+    Same columns as /api/timeline, plus `day` (the client clears the strip when it changes) and `stamp`
+    (unchanged = nothing new, so the minute poll needn't redraw)."""
+    start = datetime.datetime.combine(datetime.date.today(), datetime.time()).timestamp() * 1000
+    out = timeline(extra=" AND added_ms >= ?", args=(int(start),), order="added_ms DESC, rel_path DESC")
+    top = db().execute("SELECT max(added_ms) FROM media WHERE added_ms >= ?", (int(start),)).fetchone()[0]
+    return {**out, "day": datetime.date.today().isoformat(), "stamp": f"{len(out['id'])}:{top or 0}"}
 
 
 def hidden_items():
@@ -706,6 +727,15 @@ def organised_edit(con, body):
         return proposals.merge(con, body.get("id"), body.get("into"))
     if op == "split":
         return proposals.split(con, body.get("id"), body.get("at"))
+    if op == "occasion":                                     # the label's Accept / Edit / Not this (occasion_score)
+        from . import occasion_score
+        p = con.execute("SELECT id, key, path, place, status FROM proposal WHERE id = ?", (body.get("id"),)).fetchone()
+        if p is None:
+            raise ValueError("that folder no longer exists")
+        try:
+            return occasion_score.review_edit(con, p, body.get("action"), body.get("name"))
+        except occasion_score.LabelError as e:
+            raise ValueError(str(e)) from None
     raise ValueError("unknown edit op")
 
 
@@ -819,6 +849,12 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "photolib"
     SESSION = "local"                                   # PhoneHandler: "phone"
+
+    def finish(self):                                   # the browser's connection is done: so is this thread
+        try:
+            super().finish()
+        finally:
+            close_db()
 
     def _hosts(self):
         return {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
@@ -1099,15 +1135,32 @@ class Handler(BaseHTTPRequestHandler):
                 folder = qs.get("folder", [None])[0]
                 fav_only = qs.get("fav", ["0"])[0] == "1"
                 return self.send_json(folder_items(folder) if folder else timeline(fav_only=fav_only))
+            if path == "/api/recent":
+                return self.send_json(added_today())
             if path == "/api/albums":
-                return self.send_json(albums.list_albums(db()))
+                from . import best_album, occasion_score        # automatic albums (Best of, Dashain) first
+                return self.send_json({"albums": best_album.albums(db()) + occasion_score.albums(db())
+                                       + albums.list_albums(db())["albums"]})
+            if parts[:2] == ["api", "albums"] and len(parts) == 3 and parts[2].startswith("best-"):
+                from . import best_album
+                try:
+                    return self.send_json(best_album.album(db(), parts[2]))
+                except LookupError as e:
+                    return self.send_err(404, str(e))
+            if parts[:2] == ["api", "albums"] and len(parts) == 3 and parts[2].startswith("occ-"):
+                from . import occasion_score
+                try:
+                    return self.send_json(occasion_score.album(db(), parts[2]))
+                except LookupError as e:
+                    return self.send_err(404, str(e))
             if parts[:2] == ["api", "albums"] and len(parts) == 3 and parts[2].isdigit():
                 try:
                     return self.send_json(albums.get_album(db(), int(parts[2])))
                 except LookupError as e:
                     return self.send_err(404, str(e))
             if path == "/api/people":
-                return self.send_json(people.list_people(db()))
+                from . import faces                             # the empty state says why there are none yet
+                return self.send_json({**people.list_people(db()), "face_models": faces.has_models()})
             if parts[:2] == ["api", "people"] and len(parts) == 3 and parts[2].isdigit():
                 try:
                     return self.send_json(people.get_person(db(), int(parts[2])))
@@ -1151,6 +1204,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/organised/similar":
                 q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                 return self.send_json(review.similar(db(), under=q.get("under")))
+            if path == "/api/organised/occasions":
+                from . import occasion_score
+                return self.send_json(occasion_score.listing(db()))
             if path == "/api/organised/dupes":
                 return self.send_json(dupes.listing(db()))
             if path == "/api/organised/approvals":
@@ -1507,6 +1563,20 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(albums.rename_album(db(), body.get("id"), body.get("name")))
             elif path == "/api/albums/add":
                 self.send_json(albums.add_items(db(), body.get("id"), body.get("ids")))
+            elif path == "/api/albums/remove" and str(body.get("id", "")).startswith("occ-"):
+                if getattr(self, "_phone_role", None) == phone.GUEST:   # "Not this" is a Review decision: admin only
+                    return self.send_err(403, "only an admin can take folders out of automatic albums")
+                from . import occasion_score                    # "Not this" for the folders those photos are in
+                self.send_json(occasion_score.album_remove(db(), body["id"], body.get("ids")))
+            elif path == "/api/albums/remove" and str(body.get("id", "")).startswith("best-"):
+                from . import best_album                        # those photos only, and they stay out
+                self.send_json(best_album.remove(db(), body["id"], body.get("ids")))
+            elif path == "/api/albums/restore" and str(body.get("id", "")).startswith("best-"):
+                from . import best_album
+                self.send_json(best_album.restore(db(), body.get("undo")))
+            elif path == "/api/albums/restore":
+                from . import occasion_score
+                self.send_json(occasion_score.album_restore(db(), body.get("undo") or body.get("keys") or []))
             elif path == "/api/albums/remove":
                 self.send_json(albums.remove_items(db(), body.get("id"), body.get("ids")))
             elif path == "/api/albums/delete":
@@ -1544,8 +1614,8 @@ class Handler(BaseHTTPRequestHandler):
 # What a phone may GET: the page, its assets, and read-only browsing. Everything else is a 403.
 # What each phone role may do. Anything not listed is a 403. GETs are read only.
 # People, search and face crops were added for the mobile UI's tabs.
-PHONE_GET = re.compile(r"^/(|index\.html|web/[^/.][^/]*|api/(state|timeline|folders|memories|albums|people|search)"
-                       r"|api/(item|albums|people)/\d+|face/\d+\.webp|(thumb|prev)/[0-9a-f]{64}(\.webp)?|original/\d+|video/\d+\.mp4|share/\d+\.jpg)$")
+PHONE_GET = re.compile(r"^/(|index\.html|web/[^/.][^/]*|api/(state|timeline|recent|folders|memories|albums|people|search)"
+                       r"|api/(item|albums|people)/\d+|api/albums/best-\d{4}|face/\d+\.webp|(thumb|prev)/[0-9a-f]{64}(\.webp)?|original/\d+|video/\d+\.mp4|share/\d+\.jpg)$")
 PHONE_GET_ADMIN = re.compile(r"^/api/(trash|hidden|organised|organised/(items|empty|undated|similar|dupes|approvals|tags))$")
 # Database only (ratings, rotation overrides, virtual albums): no file changes.
 PHONE_POST_GUEST = frozenset({"/api/rate", "/api/rotate", "/api/albums/create", "/api/albums/rename", "/api/albums/add",
@@ -1555,7 +1625,7 @@ PHONE_POST_ADMIN = PHONE_POST_GUEST | frozenset({
     "/api/move", "/api/move/preview", "/api/undo", "/api/folders/remove-empty", "/api/folders/delete", "/api/mkdir",
     "/api/folders/move", "/api/folders/move/preview", "/api/trash", "/api/restore",
     "/api/hide", "/api/unhide",
-    "/api/organised/approve", "/api/organised/unapprove", "/api/organised/edit", "/api/organised/undated",
+    "/api/organised/approve", "/api/organised/unapprove", "/api/organised/edit", "/api/organised/undated", "/api/albums/restore",
     "/api/organised/dupes/trash", "/api/organised/empty/remove", "/api/organised/empty/undo",
     "/api/people/name", "/api/people/reject", "/api/people/restore", "/api/people/rename", "/api/people/merge", "/api/people/group"})
 # Never from a phone, whatever the role: /api/shutdown, /api/shutdown/status, /api/client (+ /bye), /api/rescan,
@@ -1670,6 +1740,7 @@ class PhoneHandler(Handler):
             except organize.MoveError as e:
                 return self.send_json({"error": str(e)}, 400)
         if u.path in (PHONE_POST_ADMIN if role == phone.ADMIN else PHONE_POST_GUEST):
+            self._phone_role = role                         # handlers that differ by role (occasion albums) read it
             return super().do_POST()                        # same handlers as the Mac, same journal
         return self._deny()
 
@@ -2420,6 +2491,43 @@ def _drive_back():
         return False
 
 
+NEW_FILES_POLL_S = 60      # "Added today" refreshes once a minute; files copied in by Finder should show by then
+
+
+def folder_stamp(base=None):
+    """Every library folder's modified time, as one value. Adding, removing or renaming a file changes its folder's
+    mtime, so an unchanged stamp means nothing was copied in: no rescan needed. Reads folders only (one stat each),
+    never a photo, so it costs a few ms even on a large library. Same folders as scan.walk (the Trash is skipped)."""
+    base = base or (scan.VOLUME / organize.LIB)
+    hidden = str(scan.VOLUME / organize.HIDDEN)
+    sig = []
+    for d, dirs, _files in os.walk(base):
+        dirs[:] = [x for x in dirs if x not in media.SKIP_NAMES
+                   and (not x.startswith(".") or os.path.join(d, x) == hidden)]
+        try:
+            sig.append((d, os.stat(d).st_mtime_ns))
+        except OSError:
+            pass
+    return hash(tuple(sig))
+
+
+def new_files_watch(poll=NEW_FILES_POLL_S, stamp=folder_stamp, rescan=lambda: start_rescan(wait_for_lock=False)):
+    """Files copied into the library outside the app (Finder, a card reader) get indexed within a minute, so they
+    reach "Added today" without a restart. Rescans only when a folder changed; a busy library tries next minute."""
+    last = stamp()
+    while not _stopping.wait(poll):
+        if _storage["state"] != "online":
+            return
+        now = stamp()
+        if now == last:
+            continue
+        try:
+            if rescan().get("started"):              # one already running may have walked before the copy
+                last = now
+        except RescanBusyError:
+            pass                                         # a move or trash holds the lock: look again next minute
+
+
 def storage_watch(restart=_restart, poll=STORAGE_POLL_S, misses=STORAGE_MISSES):
     """Online: restart into waiting mode once the library has been unreachable for `misses` checks in a row.
     Waiting: restart into the full library once the drive is found (it may come back under another name, like
@@ -2472,7 +2580,7 @@ def main():
         IMPORTER = upload.Importer(connect)
         global PHONE
         PHONE = phone.Phone(PhoneHandler)
-        with connect() as c:                            # uploads the last run didn't finish rendering
+        with contextlib.closing(connect()) as c:        # uploads the last run didn't finish rendering
             for (mid,) in c.execute("SELECT id FROM media WHERE rel_path LIKE ? AND (thumb_ok = 0 OR prev_ok = 0) "
                                     "AND error IS NULL", (upload.INBOX + "/%",)):
                 IMPORTER.add(mid)
@@ -2494,6 +2602,7 @@ def main():
     threading.Thread(target=storage_watch, daemon=True, name="photolib-storage").start()
     if not waiting:
         start_rescan(wait_for_lock=True)
+        threading.Thread(target=new_files_watch, daemon=True, name="photolib-new-files").start()
     try:
         _server.serve_forever()
     finally:

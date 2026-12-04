@@ -80,6 +80,16 @@
 .mx-sec-head p { margin: 0; color: var(--faint); font-size: 13px; }
 .mx-sec-head .spacer { flex: 1; }
 .mx-empty { color: var(--faint); font-size: 13.5px; padding: 18px 0; margin: 0; }
+/* The large form, for a whole view with nothing in it (photos.js emptyState): centred icon, title, one hint. */
+.mx-empty.block { display: grid; justify-items: center; gap: 6px; max-width: 420px; margin: 0 auto; padding: 72px 16px;
+  text-align: center; animation: mx-empty-in var(--dur-3) var(--ease) both; }
+.mx-empty.block[hidden] { display: none; }
+.mx-empty-ic { display: grid; place-items: center; width: 56px; height: 56px; margin-bottom: 8px; border-radius: 50%;
+  background: var(--hover); color: var(--ink-3); }
+.mx-empty-ic svg { width: 26px; height: 26px; }
+.mx-empty.block b { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); }
+.mx-empty-hint { font-size: 13.5px; line-height: 1.45; color: var(--faint); text-wrap: pretty; }
+@keyframes mx-empty-in { from { opacity: 0; transform: translateY(6px); } }
 .mx-select, select.mx-sel { appearance: none; -webkit-appearance: none; height: var(--ctl); padding: 0 28px 0 12px; border-radius: 999px; border: 1px solid var(--chip-border);
   color: var(--ink-2); font: 12.5px var(--font); cursor: pointer;
   background-color: var(--surface);
@@ -92,7 +102,12 @@ select option { background: var(--raised); color: var(--ink); }
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
   .mx-rise { animation: none; }
   .mx-kpi .line { stroke-dashoffset: 0; }
+  /* The rule above stops every animation after one 1 ms run, which also froze the "still working" indicators:
+     a stopped spinner reads as a hang. They keep a slow fade instead, which moves nothing across the screen. */
+  .vlt-bar.busy i, .mfx-path, #stopped .qs-spin, body.desk #rescan.rs-indet .rs-ring {
+    animation: mx-busy 1.6s ease-in-out infinite alternate !important; }
 }
+@keyframes mx-busy { from { opacity: 1; } to { opacity: .35; } }
 
 /* Dropdown */
 .mxs { position: relative; display: inline-block; }
@@ -213,7 +228,7 @@ button.pp-pill[aria-pressed="true"] { background: var(--chip-on-bg); border-colo
 .vlt-prog pre { max-height: 180px; overflow: auto; font-size: 11.5px; margin: 6px 0 0; color: var(--ink-3); }
 .vlt-prog .mx-btn { align-self: flex-start; }
 .vlt-bar { height: 6px; border-radius: 3px; background: var(--hair); overflow: hidden; }
-.vlt-bar i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+.vlt-bar i { display: block; height: 100%; background: var(--accent); transition: width var(--dur-3) var(--ease); }
 .vlt-bar.busy i { animation: vlt-slide 1.2s ease-in-out infinite; }
 @keyframes vlt-slide { from { transform: translateX(-100%); } to { transform: translateX(1250%); } }
 .vlt-none { color: var(--ink-3); font-size: 13.5px; padding: 18px 0; }

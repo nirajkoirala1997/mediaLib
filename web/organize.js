@@ -197,6 +197,7 @@ async function reloadView() {
     : countLabel(r, FD);
   S.D = FD;
   S.n = FD.id.length;
+  emptyState(r, D);
   $("#empty").hidden = S.n > 0 || ["folders", "organised", "library", "vaults"].includes(r.view)
     || (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId) || r.view === "memories";
   buildSections();
@@ -346,7 +347,7 @@ async function deleteFolder(path) {
   card?.classList.add("fcard-going");
   let res;
   const after = async () => { FOLDERS_GOING.delete(path); await afterChange(); };   // gone from the data now (or kept)
-  try { res = await trashShow([], request, lifted, { total: Math.max(1, pv.photos + pv.others), after }); }
+  try { res = await trashShow([], request, lifted, { total: Math.max(1, pv.photos + pv.others), after, spill: folderThumbs([path]) }); }
   catch (e) { FOLDERS_GOING.delete(path); await reloadView(); return toast(`Couldn't delete: ${e.message}`); }
   lastBatch = res.batch; lastVerb = "Restored";
   let msg = res.removed.length ? `Deleted “${name}”` : `“${name}” couldn't be removed`;
@@ -387,7 +388,7 @@ async function deleteFolders(paths) {
     return done;
   };
   const after = async () => { paths.forEach(p => FOLDERS_GOING.delete(p)); FOLDERS = null; await afterChange(); };
-  try { await trashShow([], request, lifted, { total: Math.max(1, photos + others), after }); }
+  try { await trashShow([], request, lifted, { total: Math.max(1, photos + others), after, spill: folderThumbs(paths) }); }
   catch (e) { paths.forEach(p => FOLDERS_GOING.delete(p)); await reloadView(); return toast(`Couldn't delete: ${e.message}`); }
   const batches = done.map(r => r.batch);
   lastBatch = batches[batches.length - 1]; lastVerb = "Restored";
@@ -396,6 +397,11 @@ async function deleteFolders(paths) {
   if (failed.length) msg += ` · ${failed.length} couldn't be deleted`;
   toast(msg, "Undo", async () => { for (const b of batches.reverse()) await undoMove(b, "Restored"); });
 }
+
+// The thumbnails a deleted folder pours into the bin: its cover pool (/api/folders, up to 6 per folder), which the
+// cards have already cached. Without it a folder delete showed only the card's dive, then a still bin while the
+// server kept going.
+const folderThumbs = paths => paths.flatMap(p => FOLDERS?.[p]?.covers || []);
 
 // Let the motion on screen (the folder exit) finish before the next one starts; never wait long.
 const settle = () => Promise.race([new Promise(r => setTimeout(r, 700)), Promise.all(document.getAnimations()
@@ -1019,7 +1025,7 @@ function tfxFly(t, src, from, delay = 0) {
     { transform: `translate(${dx * 0.3}px, ${dy * 0.15 + lift}px) scale(${0.45 + s * 0.3}) rotate(${spin}deg)`, opacity: 1, offset: 0.35 },
     { transform: `translate(${dx * 0.8}px, ${dy * 0.75}px) scale(${s * 1.6}) rotate(${spin * 1.5}deg)`, opacity: 1, offset: 0.8 },
     { transform: `translate(${dx}px, ${dy}px) scale(${s}) rotate(${spin * 1.8}deg)`, opacity: 0.2 },
-  ], { duration: 560 + Math.random() * 160, delay, easing: "cubic-bezier(.45,.05,.55,.95)", fill: "forwards" });
+  ], { duration: 820 + Math.random() * 200, delay, easing: "cubic-bezier(.45,.05,.55,.95)", fill: "forwards" });
   t.flying++;
   return a.finished.catch(() => {}).finally(() => { g.remove(); t.flying--; tfxGulp(t); });
 }
@@ -1062,31 +1068,45 @@ async function trashShow(ids, request, lifted = [], opt = {}) {
   // Photos the user can see leave first, from where they are.
   if (still) lifted.forEach(([g]) => g.remove());
   else {
-    t.pending = 1;                                   // tfxClose waits for these to take off and land
+    t.pending = (t.pending || 0) + 1;              // tfxClose waits for these to take off and land
     setTimeout(() => {
       lifted.forEach(([g, b], k) => {
         const src = g.querySelector("img")?.src;
         g.remove();
-        tfxFly(t, src, b, Math.min(k * 22, 600));
+        tfxFly(t, src, b, Math.min(k * 45, 900));
       });
-      t.pending = 0;
+      t.pending--;
     }, 380);
   }
   // The rest: a thin stream sampled from the batch while the server works.
-  let stream = 0;
-  if (!still && total > lifted.length && S.D?.id) {
+  // It runs until the server answers, so the motion lasts as long as the work. A folder's spill (opt.spill: thumb
+  // hashes) rises out of the folder's own spot, its lifted card, and never sends more ghosts than the folder holds.
+  // A folder delete is often done before its card has landed, so the spill always sends `owed` ghosts (the bin
+  // stays open for them, via t.pending) and only streams beyond that while the server is still working.
+  let stream = 0, pool = [];
+  if (!still && total > lifted.length && opt.spill?.length) pool = opt.spill;
+  else if (!still && total > lifted.length && S.D?.id) {
     const pos = new Map(), want = new Set(ids);
     S.D.id.forEach((id, i) => { if (want.has(id) && pos.size < 400) pos.set(id, i); });
-    const pool = [...pos.values()];
-    if (pool.length) stream = setInterval(() => {
-      if (t.flying > 10 || document.hidden) return;
-      for (let k = 0; k < 2; k++) {
-        const i = pool[(Math.random() * pool.length) | 0];
-        const w = 64, x = innerWidth * (0.15 + Math.random() * 0.7);
-        tfxFly(t, `/thumb/${S.D.h[i]}.webp`, { left: x - w / 2, top: innerHeight * (0.18 + Math.random() * 0.25), width: w, height: w });
-      }
-    }, 120);
+    pool = [...pos.values()].map(i => S.D.h[i]);
   }
+  const origins = opt.spill ? lifted.map(([, b]) => b) : [];
+  let left = opt.spill ? total - lifted.length : Infinity, owed = pool.length && opt.spill ? Math.min(left, 18) : 0;
+  const spilled = owed;                             // the counter follows these landings on a fast server
+  if (owed) t.pending = (t.pending || 0) + 1;
+  if (pool.length) setTimeout(() => {               // a folder's contents follow its card, once the card has taken off
+    if (left > 0) stream = setInterval(() => {
+      if (left <= 0 || !t.root.isConnected) { clearInterval(stream); if (owed >= 0 && spilled) { owed = -1; t.pending--; } return; }
+      if (t.flying > 10 || document.hidden) return;
+      for (let k = 0; k < 2 && left > 0; k++, left--, owed--) {
+        const h = pool[(Math.random() * pool.length) | 0], w = 64, o = origins[(Math.random() * origins.length) | 0];
+        const x = o ? o.left + o.width * (0.2 + Math.random() * 0.6) : innerWidth * (0.15 + Math.random() * 0.7);
+        const y = o ? o.top + o.height * (0.2 + Math.random() * 0.5) : innerHeight * (0.18 + Math.random() * 0.25);
+        tfxFly(t, `/thumb/${h}.webp`, { left: x - w / 2, top: y - w / 2, width: w, height: w })
+          .then(() => { if (t.landing) t.landing(); });
+      }
+    }, 180);
+  }, opt.spill ? 520 : 0);
   const poll = setInterval(async () => {
     try {
       const j = (await (await fetch("/api/state")).json()).trash_job;
@@ -1095,13 +1115,23 @@ async function trashShow(ids, request, lifted = [], opt = {}) {
   }, 250);
   let res, err;
   try { res = await request(); } catch (e) { err = e; }
-  clearInterval(poll); clearInterval(stream);
+  clearInterval(poll);
+  if (owed > 0) left = owed; else { clearInterval(stream); left = 0; if (owed >= 0 && spilled) { owed = -1; t.pending--; } }
   // The grid reflows behind the overlay at once (opt.after), while the show finishes: no hole, no freeze.
-  const after = !err && opt.after ? Promise.resolve().then(() => opt.after(res)).catch(e => console.error(e)) : null;
-  if (!err) { t.done = 0; tfxSet(t, total, total, res?.bytes); }
+  // Not for a folder's spill: its photos rise out of the folder's slot, and a reflow would slide a neighbour in under them.
+  const runAfter = () => Promise.resolve().then(() => opt.after(res)).catch(e => console.error(e));
+  let after = !err && opt.after && !opt.spill ? runAfter() : null;
+  if (!err && owed > 0 && spilled) {
+    // Count up as the rest of the folder lands instead of jumping to the end ahead of the motion.
+    let landed = 0; const base = Math.round(total * (spilled - owed) / spilled), still2go = owed;   // owed keeps falling
+    t.done = 0; tfxSet(t, base, total, res?.bytes);
+    t.total = total; t.bytes = res?.bytes;
+    t.landing = () => tfxSet(t, Math.min(total, base + Math.round((total - base) * ++landed / still2go)), total, res?.bytes);
+  } else if (!err) { t.done = 0; tfxSet(t, total, total, res?.bytes); }
   // A fast server still gets a short, readable show (a moment for still mode, so it never just blinks).
-  if (!err) while (performance.now() - t0 < (still ? 700 : lifted.length ? 1200 : 800)) await fxWait(50);
+  if (!err) while (performance.now() - t0 < (still ? 700 : lifted.length ? 1700 : 1000)) await fxWait(50);
   await tfxClose(t, !err);
+  if (!err && opt.after && opt.spill) after = runAfter();
   await after;
   if (err) throw err;
   return res;
@@ -1109,7 +1139,8 @@ async function trashShow(ids, request, lifted = [], opt = {}) {
 
 async function tfxClose(t, ok) {
   if (!t.root.classList.contains("still")) {
-    for (let k = 0; (t.pending || t.flying) && k < 50; k++) await fxWait(50);   // let the last ones drop in (max 2.5s)
+    for (let k = 0; (t.pending || t.flying) && k < 80; k++) await fxWait(50);   // let the last ones drop in (max 4s: a folder's spill)
+    if (ok && t.landing) { t.landing = null; t.done = 0; tfxSet(t, t.total, t.total, t.bytes); }   // all of it, as the lid shuts
     if (ok) {
       // Lid hops, then clamps shut with a small settle.
       await fxDone(t.lid.animate([{ transform: TFX_LID_OPEN }, { transform: "translate(-3.3%, -15.7%) rotate(-14deg)", offset: 0.4 },
