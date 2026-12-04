@@ -361,6 +361,64 @@ def text_for(db, content_hash):
     return r[0] if r else ""
 
 
+def query_words(q):
+    """The words of a search worth matching against photo text: split on anything that isn't a letter, digit or
+    mark (as FTS5's unicode61 does), one-letter words dropped."""
+    import unicodedata
+    words, cur = [], []
+    for ch in q or "":
+        if unicodedata.category(ch)[0] in "LNM":
+            cur.append(ch)
+        elif cur:
+            words.append("".join(cur)); cur = []
+    if cur:
+        words.append("".join(cur))
+    return [w for w in words if len(w) > 1]
+
+
+def match_expr(q):
+    """FTS5 MATCH expression for a typed query: every word must be there; the last one may be unfinished
+    (a prefix) once it has 3+ characters. None when nothing is worth searching."""
+    words = query_words(q)
+    if not words:
+        return None
+    parts = [f'"{w}"' for w in words]
+    if len(words[-1]) >= 3 and q and not q[-1].isspace():
+        parts[-1] += "*"
+    return " ".join(parts)
+
+
+def search(db, q, within=None, k=300):
+    """Content hashes whose photo text matches q, best first (FTS5 bm25, then newest), only those in `within`
+    (a set) when given. Visibility is the caller's job (server.search keeps visible files only)."""
+    if within is not None and not within:
+        return []
+    if is_fts(db):
+        expr = match_expr(q)
+        if expr is None:
+            return []
+        rows = db.execute("""SELECT s.content_hash FROM ocr_text t JOIN ocr_scan s ON s.id = t.rowid
+                             LEFT JOIN (SELECT content_hash, max(taken_ms) AS taken FROM media GROUP BY content_hash) m
+                               ON m.content_hash = s.content_hash
+                             WHERE ocr_text MATCH ? ORDER BY bm25(ocr_text), m.taken DESC""", (expr,))
+    else:
+        words = query_words(q)
+        if not words:
+            return []
+        rows = db.execute(f"""SELECT s.content_hash FROM ocr_text t JOIN ocr_scan s ON s.id = t.rowid
+                              LEFT JOIN (SELECT content_hash, max(taken_ms) AS taken FROM media GROUP BY content_hash) m
+                                ON m.content_hash = s.content_hash
+                              WHERE {" AND ".join(["t.text LIKE ?"] * len(words))} ORDER BY m.taken DESC""",
+                          [f"%{w}%" for w in words])
+    out = []
+    for (h,) in rows:
+        if within is None or h in within:
+            out.append(h)
+            if len(out) >= k:
+                break
+    return out
+
+
 def stats(db):
     r = db.execute("SELECT count(*), total(chars > 0), total(chars < 0) FROM ocr_scan").fetchone()
     return {"read": r[0], "with_text": int(r[1]), "failed": int(r[2]), "to_read": len(_todo(db)),

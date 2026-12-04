@@ -175,7 +175,7 @@ class FakeReader:
         return []
 
 
-class Index(unittest.TestCase):
+class IndexBase(unittest.TestCase):
     def setUp(self):
         import os
         from photolib import db as pdb
@@ -203,6 +203,8 @@ class Index(unittest.TestCase):
     def run_index(self, reader=None, **kw):
         return ocr.index(self.db, preview=self.preview, reader=reader or FakeReader(), progress=lambda *a: None, **kw)
 
+
+class Index(IndexBase):
     def test_reads_each_photo_once_and_resumes(self):
         steps = []
         out = self.run_index(step=lambda d, t: steps.append((d, t)))
@@ -270,6 +272,70 @@ class Index(unittest.TestCase):
             self.assertEqual(ocr.text_for(db, f"{1:064x}"), "Bhatbhateni Supermarket\nTotal 1250")
         finally:
             db.close()
+
+
+class FakeClip:
+    """A CLIP index stand-in: ranks the given hashes in a fixed order, within= respected."""
+    name = "fake"
+
+    def __init__(self, order):
+        self.order = order
+
+    def search(self, q, k=500, within=None):
+        return [(h, 0.3 - i / 100) for i, h in enumerate(self.order) if within is None or h in within][:k]
+
+
+class Search(IndexBase):
+    H = staticmethod(lambda i: f"{i:064x}")
+
+    def setUp(self):
+        super().setUp()
+        self.run_index()
+        self.clip = FakeClip([self.H(3), self.H(1), self.H(2)])
+
+    def search(self, q, **kw):
+        from photolib import server
+        return server.search(self.db, q, index=kw.pop("index", self.clip), **kw)
+
+    def test_words_and_expression(self):
+        self.assertEqual(ocr.query_words("Total: Rs.1,250 a"), ["Total", "Rs", "250"])
+        self.assertEqual(ocr.query_words("नेपाल बैंक"), ["नेपाल", "बैंक"])            # vowel signs stay in the word
+        self.assertEqual(ocr.match_expr("bhat"), '"bhat"*')
+        self.assertEqual(ocr.match_expr("bhat "), '"bhat"')                          # finished word: exact
+        self.assertEqual(ocr.match_expr("to"), '"to"')                               # too short for a prefix
+        self.assertIsNone(ocr.match_expr("a ! ?"))
+
+    def test_text_matches_first_then_clip(self):
+        out = self.search("supermarket")
+        self.assertEqual(out["id"], [1, 3, 2])                                       # 1 by its text, then CLIP order
+        self.assertEqual(out["tx"], [1, 0, 0])
+        self.assertEqual(out["s"][0], 1.0)
+        self.assertEqual(len(out["tx"]), len(out["id"]))
+        self.assertEqual(self.search("बैंक")["id"][0], 2)
+        self.assertEqual(self.search("Bhatbh")["id"][0], 1)                         # typed half way
+
+    def test_text_only_without_clip(self):
+        from unittest import mock
+        with mock.patch("photolib.clip.get", lambda *a, **k: None):
+            out = self.search("total 1250", index=None)
+            self.assertEqual((out["id"], out["tx"], out["model"]), ([1], [1], None))
+            with self.assertRaises(LookupError):                                     # no text match, no CLIP
+                self.search("zebra", index=None)
+
+    def test_filters_and_hidden(self):
+        self.assertEqual(self.search("supermarket", t0=2, t1=3)["id"], [3, 2])      # photo 1 (taken at 1 s) is out
+        from photolib import organize
+        with self.db:
+            self.db.execute("UPDATE media SET rel_path = ? || '/' || rel_path WHERE id = 1", (organize.HIDDEN,))
+        self.assertEqual(self.search("bhatbhateni")["id"][:1], [4])                  # its visible copy stands in
+        with self.db:
+            self.db.execute("UPDATE media SET rel_path = ? || '/' || rel_path WHERE id = 4", (organize.HIDDEN,))
+        out = self.search("bhatbhateni")
+        self.assertFalse({1, 4} & set(out["id"]))                                    # hidden: not even by its text
+        self.assertEqual(out["tx"], [0] * len(out["id"]))
+
+    def test_short_words_do_not_match_everything(self):
+        self.assertEqual(self.search("a")["tx"], [0, 0, 0])
 
 
 class Stages(unittest.TestCase):

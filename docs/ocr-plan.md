@@ -1,6 +1,6 @@
 # OCR: search the words in photos (plan)
 
-Status: **steps 0–3 done on branch `ocr`** (prototype; `photolib/ocr.py`; tables + index stage; setup downloads). Next: step 4, search. Decided 2026-12-04: OCR is the only new model worth adding now. Captions
+Status: **steps 0–4 done on branch `ocr`** (prototype; `photolib/ocr.py`; tables + index stage; setup downloads; search). Next: step 5, the page. Decided 2026-12-04: OCR is the only new model worth adding now. Captions
 (Florence-2), speech in videos (Whisper) and an aesthetic scorer were looked at and left out for now (see
 "Not in this plan").
 
@@ -186,7 +186,11 @@ CREATE VIRTUAL TABLE IF NOT EXISTS ocr_text USING fts5(
 3. `install.py` downloads, setup.json, bundle. **Done:** `install.OCR` (pinned as in "Models"), `ocr_jobs`,
    `"ocr": true` / `--no-ocr`, bundle pins, setup.md tables. A real download from Hugging Face passed every
    sha256. CI downloads and caches the models, so the real-model tests run on all three OSes.
-4. Search merge + API + tests.
+4. Search merge + API + tests. **Done:** `ocr.search` (FTS5 MATCH, bm25 then newest; LIKE without FTS5).
+   Words of one letter are ignored; the last word is a prefix once it has 3+ letters and the user hasn't typed a
+   space after it. `server.search`: text matches first (`s` = 1, `tx` = 1), then CLIP without repeats; the same
+   folder/place/date/people filters; works with no CLIP index when the text matches; hidden photos never come
+   back through their text (a visible copy stands in, as elsewhere).
 5. Page: badge and Info drawer text.
 6. Docs: setup.md tables, README feature line.
 7. CI green on all three. Then manual checks on the Mac and the Windows VM, offline from `bundle.zip` too.
