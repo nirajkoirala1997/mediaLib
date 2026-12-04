@@ -277,7 +277,7 @@ async function load() {
       : r.view === "memories" ? "No memories on this day in past years yet."
       : r.view === "albums" ? (r.albumId ? "This album is empty. Select photos anywhere in your library to add them."
         : "No albums yet. Click + New album, or select photos and choose Add to album…")
-      : r.view === "people" ? (r.personId ? "No photos of this person yet." : `No people yet. The face scan finds them: ${runCmd("photolib.faces index")}`)
+      : r.view === "people" ? (r.personId ? "No photos of this person yet." : (D.face_models ? PEOPLE_WAIT : PEOPLE_NO_MODELS))
       : r.view === "search" ? (D.error || "Nothing matched. Try other words, or clear the date and type filters.") : EMPTY_MSG;
     if (r.view === "search") syncSearch(r, D);
     else if (document.activeElement !== searchBox) searchBox.value = "";
@@ -1736,7 +1736,9 @@ const PLATFORM = {
 };
 const trashKeyLabel = () => PLATFORM.os === "darwin" ? "⌘⌫" : "Delete";
 /* A command for the terminal on the computer Photos runs on: run.bat on Windows, ./run.command elsewhere. */
-const runCmd = args => (PLATFORM.os === "win32" ? "run.bat " : "./run.command ") + args;
+// People with no faces yet. Every rescan looks for faces by itself once the face models are installed.
+const PEOPLE_WAIT = "No people yet. Photos finds faces in the background after each scan; check back soon.";
+const PEOPLE_NO_MODELS = "No people yet. Finding faces needs the face models, which aren't installed on this computer.";
 function applyPlatform(p) {
   if (p && typeof p === "object") Object.assign(PLATFORM, p);
   const fm = PLATFORM.file_manager || "Finder";

@@ -1122,7 +1122,8 @@ class Handler(BaseHTTPRequestHandler):
                 except LookupError as e:
                     return self.send_err(404, str(e))
             if path == "/api/people":
-                return self.send_json(people.list_people(db()))
+                from . import faces                             # the empty state says why there are none yet
+                return self.send_json({**people.list_people(db()), "face_models": faces.has_models()})
             if parts[:2] == ["api", "people"] and len(parts) == 3 and parts[2].isdigit():
                 try:
                     return self.send_json(people.get_person(db(), int(parts[2])))
