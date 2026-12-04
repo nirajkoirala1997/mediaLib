@@ -36,6 +36,8 @@ from . import occasions as oc
 LOOK_MARGIN = 0.025       # cosine: an occasion's prompts must beat every generic and junk prompt by this
 LOOK_SHARE = 0.25         # share of the event's indexed photos that must look the part...
 LOOK_MIN_HITS = 3         # ...and at least this many of them
+LOOK_LIFT = 2.0           # ...and at least this many times the share in the whole library: the image model sees
+                          # "traditional clothes" on every family day, so only what is unusual for you counts
 LOOK_MIN_PHOTOS = 6       # fewer indexed photos than this: looks can't count (too few to judge)
 INDEX_COVER = 0.6         # under this share indexed: "waiting for index" unless it is already sure
 CROWD_FACES = 4           # a photo with this many faces is a crowd photo...
@@ -58,6 +60,7 @@ class Evidence:
     indexed: int = 0                             # of them, with an image vector
     has_index: bool = False                      # an image index exists (else looks can't count, and nothing waits)
     looks: dict = field(default_factory=dict)    # occasion key -> photos that look the part
+    looks_base: dict = field(default_factory=dict)  # occasion key -> share of the whole library that looks the part
     text: dict = field(default_factory=dict)     # occasion key -> {content hash: [clue words]}
     faces: dict = field(default_factory=dict)    # content hash -> faces found (not "not a face")
     named: dict = field(default_factory=dict)    # content hash -> {person id} named in it
@@ -123,8 +126,11 @@ def clues(ev, o):
         if fit:
             out["date"] = {"fit": fit, "festival": o.festival}
     n = ev.looks.get(o.key, 0)
-    if ev.indexed >= LOOK_MIN_PHOTOS and n >= LOOK_MIN_HITS and n / ev.indexed >= LOOK_SHARE:
+    base = ev.looks_base.get(o.key, 0.0)
+    if ev.indexed >= LOOK_MIN_PHOTOS and n >= LOOK_MIN_HITS and n / ev.indexed >= max(LOOK_SHARE, LOOK_LIFT * base):
         out["looks"] = {"photos": n, "of": ev.indexed, "share": round(n / ev.indexed, 2)}
+        if base:
+            out["looks"]["lift"] = round(n / ev.indexed / base, 1)
     hits = {h: w for h, w in ev.text.get(o.key, {}).items() if w}
     if hits:
         words = sorted({x for w in hits.values() for x in w})
@@ -306,22 +312,45 @@ def _faces(db, hashes):
     return faces, named, names
 
 
-def looks_counts(clip_index, hashes, margin=LOOK_MARGIN):
-    """({occasion key: photos that look the part}, photos with an image vector). A photo counts for an occasion when
-    its similarity to the occasion's prompts (averaged) beats every generic and junk prompt by `margin`."""
-    if clip_index is None:
-        return {}, 0
+def _passes(clip_index, rows, margin):
+    """(occasion keys, bool matrix photos x occasions): the photo's similarity to the occasion's prompts (averaged)
+    beats every generic and junk prompt by `margin`."""
     import numpy as np
-    rows = [clip_index.pos[h] for h in hashes if h in clip_index.pos]
-    if not rows:
-        return {}, 0
     V = clip_index.vecs[rows]
     occ = clip_index.classes({o.key: list(o.prompts) for o in oc.OCCASIONS})
     base = clip_index.classes({p: [p] for p in oc.GENERIC_PROMPTS + oc.JUNK_PROMPTS})
     floor = (V @ np.stack(list(base.values())).T).max(1)
     keys = list(occ)
     S = V @ np.stack([occ[k] for k in keys]).T
-    passed = (S - floor[:, None]) >= margin
+    return keys, (S - floor[:, None]) >= margin
+
+
+_BASE = {}
+
+
+def looks_baseline(clip_index, margin=LOOK_MARGIN, chunk=20000):
+    """{occasion key: share of every indexed photo in the library that looks the part}, once per index."""
+    if clip_index is None:
+        return {}
+    k = (id(clip_index), margin)
+    if k not in _BASE:
+        n, total = len(clip_index.vecs), {}
+        for a in range(0, n, chunk):
+            keys, P = _passes(clip_index, list(range(a, min(a + chunk, n))), margin)
+            for j, key in enumerate(keys):
+                total[key] = total.get(key, 0) + int(P[:, j].sum())
+        _BASE[k] = {key: v / n for key, v in total.items() if v} if n else {}
+    return _BASE[k]
+
+
+def looks_counts(clip_index, hashes, margin=LOOK_MARGIN):
+    """({occasion key: photos that look the part}, photos with an image vector)."""
+    if clip_index is None:
+        return {}, 0
+    rows = [clip_index.pos[h] for h in hashes if h in clip_index.pos]
+    if not rows:
+        return {}, 0
+    keys, passed = _passes(clip_index, rows, margin)
     return {k: int(passed[:, j].sum()) for j, k in enumerate(keys) if passed[:, j].any()}, len(rows)
 
 
@@ -345,7 +374,7 @@ def evidence(db, proposal_id, clip_index=None, junk=None, geo_name=None, folder_
     faces, named, names = _faces(db, hashes)
     looks, indexed = looks_counts(clip_index, hashes)
     return Evidence(days=sorted({local_day(r["taken_ms"]) for r in rows}), photos=len(rows), indexed=indexed,
-                    has_index=clip_index is not None,
+                    has_index=clip_index is not None, looks_base=looks_baseline(clip_index),
                     looks=looks, text=text, faces=faces, named=named, names=names, region=_region(rows, geo_name),
                     folder_named=folder_named)
 
@@ -358,6 +387,15 @@ _DATE_PREFIX = re.compile(r"^\d{4}-\d{2}(?:-\d{2})?(?:\s*[-–—]\s*\d{1,2})?\s
 def folder_label(path):
     """The words of a folder's name after its date: '2024-03-30 Meghalaya trip' -> 'Meghalaya trip'."""
     return _DATE_PREFIX.sub("", path.rstrip("/").rsplit("/", 1)[-1]).strip(" -–—_")
+
+
+def folder_day(path):
+    """The date a folder is named for ('2018/2018-05-01 Singtam' -> 2018-05-01), or None."""
+    m = re.match(r"^(\d{4}-\d{2}-\d{2})", path.rstrip("/").rsplit("/", 1)[-1])
+    try:
+        return date.fromisoformat(m.group(1)) if m else None
+    except ValueError:
+        return None
 
 
 def month_folder(path):
@@ -421,7 +459,13 @@ def connect_readonly():
     from . import db as pdb
     if not pdb.FOUND:
         raise pdb.NoLibrary(pdb.NOT_FOUND)
-    con = sqlite3.connect(Path(pdb.DB_PATH).resolve().as_uri() + "?mode=ro", uri=True, timeout=60)
+    path = Path(pdb.DB_PATH).resolve()
+    # mode=ro on a WAL database still creates library.db-wal and -shm when they aren't there. When there is no -wal
+    # the app isn't writing, so the file can be read as immutable: no lock files at all. When the app is running its
+    # -wal and -shm exist already and a plain read-only open adds nothing.
+    wal = path.with_name(path.name + "-wal")
+    query = "?mode=ro" if wal.exists() else "?mode=ro&immutable=1"
+    con = sqlite3.connect(path.as_uri() + query, uri=True, timeout=60)
     con.row_factory = sqlite3.Row
     return con
 
@@ -489,8 +533,9 @@ def main(argv=None):
             if res.clues:
                 print("   clues: " + json.dumps(res.clues, ensure_ascii=False, default=str))
             top = sorted(ev.looks.items(), key=lambda kv: -kv[1])[:6]
-            print(f"   looks (photos per occasion; needs {LOOK_MIN_HITS}+ and {LOOK_SHARE:.0%} of {ev.indexed}): "
-                  + (", ".join(f"{k} {n}" for k, n in top) or "none"))
+            print(f"   looks (photos; share here vs whole library; needs {LOOK_MIN_HITS}+, {LOOK_SHARE:.0%} and "
+                  f"{LOOK_LIFT}x): " + (", ".join(
+                      f"{k} {n} ({n / ev.indexed:.0%} vs {ev.looks_base.get(k, 0):.0%})" for k, n in top) or "none"))
             if ev.text:
                 print("   text: " + "; ".join(f"{k}: {sorted({w for ws in v.values() for w in ws})[:3]}"
                                            for k, v in ev.text.items()))
@@ -509,7 +554,7 @@ def main(argv=None):
             print(json.dumps({"ids": u["ids"], "kind": u["kind"], "path": u["path"], "named": u["named"],
                               "photos": ev.photos, "region": ev.region, **asdict(res)}, ensure_ascii=False, default=str))
         else:
-            print(f"{ev.days[0]}  {u['path'][:60]:60}  {ev.photos:5}  {_summary(res)}")
+            print(f"{folder_day(u['path']) or ev.days[0]}  {u['path'][:60]:60}  {ev.photos:5}  {_summary(res)}")
     print(f"\n{sum(counts.values())} folders: " + ", ".join(f"{v} {k}" for k, v in sorted(counts.items())),
           file=sys.stderr if a.json else sys.stdout)
 

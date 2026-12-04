@@ -138,6 +138,18 @@ class ScoreRules(unittest.TestCase):
         self.assertEqual((r.status, r.occasion), ("labelled", "school_event"))
         self.assertEqual(r.runner_up, "graduation")
 
+    def test_looks_must_be_unusual_for_this_library(self):
+        """The real library: 'traditional clothes' made 73% of an ordinary family day look like Losar. When a third
+        of all your photos look like Losar, an event needs twice that before its looks count."""
+        e = ev(["2025-02-28"], looks={"losar": 24}, text={"losar": ["losar"]})        # 60% of 40 photos
+        self.assertEqual(sorted(sc.score(e).clues), ["date", "looks", "text"])
+        e.looks_base = {"losar": 0.35}
+        r = sc.score(e)
+        self.assertEqual(sorted(r.clues), ["date", "text"])
+        e.looks_base = {"losar": 0.2}
+        r = sc.score(e)
+        self.assertEqual((sorted(r.clues), r.clues["looks"]["lift"]), (["date", "looks", "text"], 3.0))
+
     def test_company_alone_says_nothing(self):
         r = sc.score(ev(["2024-06-03"], crowd=30, family=5))
         self.assertEqual(r.status, "none")
@@ -156,6 +168,10 @@ class Folders(unittest.TestCase):
         self.assertFalse(sc.month_folder("2017/2017-07-23 July"))
         self.assertFalse(sc.month_folder("2017/2017-07 Goa trip"))
 
+    def test_day(self):
+        self.assertEqual(sc.folder_day("2018/2018-05-01 Singtam"), date(2018, 5, 1))
+        self.assertIsNone(sc.folder_day("2017/2017-07 July"))
+
     def test_named(self):
         self.assertTrue(sc.is_named("2024/2024-03-30 Meghalaya trip", None))
         self.assertTrue(sc.is_named("2022/2022-12-19 Tamil Nadu & Meghalaya trip", "Chennai"))
@@ -172,9 +188,10 @@ class FakeIndex:
     third; festive photos lie along the first, ordinary ones along the second."""
     E = np.eye(3, dtype=np.float32)
 
-    def __init__(self, festive, plain):
+    def __init__(self, festive, plain, rest=40):
+        """rest: other ordinary photos in the library (the rest of the index), for the library-wide baseline."""
         self.pos = {h: i for i, h in enumerate(festive + plain)}
-        self.vecs = np.stack([self.E[0]] * len(festive) + [self.E[1]] * len(plain))
+        self.vecs = np.stack([self.E[0]] * len(festive) + [self.E[1]] * (len(plain) + rest))
 
     def classes(self, prompts):
         base = set(oc.GENERIC_PROMPTS + oc.JUNK_PROMPTS)
@@ -278,6 +295,9 @@ class Gathering(unittest.TestCase):
         with self.db:
             self.db.execute("DROP TABLE ocr_text")
             self.db.execute("DROP TABLE ocr_scan")
+        self.db.close()                                              # the app has quit: its -wal and -shm are gone
+        self.db = pdb.connect(path)
+        self.db.close()
         before = path.read_bytes()
         with mock.patch.object(pdb, "DB_PATH", path), mock.patch.object(pdb, "FOUND", True):
             con = sc.connect_readonly()
@@ -289,6 +309,7 @@ class Gathering(unittest.TestCase):
         finally:
             con.close()
         self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(sorted(p.name for p in path.parent.iterdir()), ["t.db"])   # no -wal or -shm left behind
 
     def test_events_listing(self):
         self.assertEqual([r["id"] for r in sc.events(self.db, day=date(2024, 10, 12))], [1])
