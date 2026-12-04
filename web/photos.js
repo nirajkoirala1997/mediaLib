@@ -545,6 +545,12 @@ function buildSections() {
 function buildTrashSections() {
   // One section per delete, newest first: "Deleted Mon 1 Dec, 15:40" · count · size · where from.
   const { b, batches } = S.D, secs = [];
+  // Every Trash refresh passes through here: an empty Trash has nothing to empty, so the button says so.
+  const empty = $("#empty-trash");
+  if (empty) {
+    empty.disabled = !S.n;
+    empty.title = S.n ? "Delete everything in the Trash for good" : "The Trash is empty";
+  }
   for (let i = 0; i < S.n; i++) {
     const last = secs[secs.length - 1];
     if (last && last.key === b[i]) { last.end = i + 1; continue; }
