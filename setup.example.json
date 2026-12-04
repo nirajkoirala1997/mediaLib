@@ -6,6 +6,7 @@
   "auto_organise": true,
   "clip": "mobileclip-s2",
   "faces": true,
+  "ocr": true,
   "geo": true,
   "bundle": null,
   "background_downloads": false,

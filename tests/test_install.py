@@ -111,28 +111,41 @@ class Base(unittest.TestCase):
                 install.GEO_URL.format(name="admin1CodesASCII.txt"): b"IN.03\tAssam\n",
                 install.GEO_URL.format(name="countryInfo.txt"): b"IN\tIND\n"}
 
+    def fake_ocr(self):
+        files, spec = {}, {}
+        for part in ("det", "en"):
+            f = {}
+            for rel in ("inference.onnx", "inference.yml"):
+                b = f"{part}/{rel}".encode() * 300
+                f[rel] = (h(b), len(b))
+                files[install.HF.format(repo=f"o/{part}", rev="def", path=rel)] = b
+            spec[part] = (f"o/{part}", "def", f)
+        return files, spec
+
     def fakes(self):
-        """Patch CLIP/FACES/GEO to small fakes; returns every url -> bytes."""
+        """Patch CLIP/FACES/OCR/GEO to small fakes; returns every url -> bytes."""
         cfiles, clip = self.fake_clip()
         ffiles, faces, fzip = self.fake_faces()
+        ofiles, ocr = self.fake_ocr()
         gfiles = self.fake_geo()
         for p in (mock.patch.object(install, "CLIP", clip), mock.patch.object(install, "FACES", faces),
-                  mock.patch.object(install, "FACES_ZIP", fzip),
+                  mock.patch.object(install, "FACES_ZIP", fzip), mock.patch.object(install, "OCR", ocr),
                   mock.patch.object(install, "GEO", {k: 5 for k in install.GEO})):
             p.start()
             self.addCleanup(p.stop)
-        return {**cfiles, **ffiles, **gfiles}
+        return {**cfiles, **ffiles, **ofiles, **gfiles}
 
 
 class Settings(Base):
     def test_setup_json_used_with_no_questions(self):
         (self.root / "setup.json").write_text(json.dumps({
             "lib_dir": "Pics", "sources": ["Phone"], "handmade": ["Trips"], "auto_organise": False,
-            "clip": "none", "faces": False, "geo": True, "scan": True, "_comment": "ignored"}))
+            "clip": "none", "faces": False, "ocr": False, "geo": True, "scan": True, "_comment": "ignored"}))
         for d in ("Pics/Phone", "Pics/Trips", "Pics/Misc"):
             (self.tmp / d).mkdir(parents=True)
         s = self.s()
-        self.assertEqual((s.clip, s.faces, s.geo, s.scan, s.background, s.interactive), ("none", False, True, True, False, False))
+        self.assertEqual((s.clip, s.faces, s.ocr, s.geo, s.scan, s.background, s.interactive),
+                         ("none", False, False, True, True, False, False))
         with self.quiet():
             c = install.make_config(s)
         self.assertEqual(c, {"lib_dir": "Pics", "sources": ["Phone"], "handmade": ["Trips", "Misc"],   # unnamed: yours
@@ -153,11 +166,13 @@ class Settings(Base):
 
     def test_defaults_are_upload_first(self):
         s = self.s()
-        self.assertEqual((s.file, s.clip, s.faces, s.geo, s.scan, s.interactive), (None, "mobileclip-s2", True, True, None, False))
+        self.assertEqual((s.file, s.clip, s.faces, s.ocr, s.geo, s.scan, s.interactive),
+                         (None, "mobileclip-s2", True, True, True, None, False))
+        self.assertFalse(self.s("--no-ocr").ocr)
         self.assertEqual(json.loads((APP / "setup.example.json").read_text()), install.SETUP_DEFAULTS)
 
     def test_bad_setup_json(self):
-        for bad in ({"colour": 1}, {"clip": "big"}, {"faces": "yes"}, {"lib_dir": "../x"}, {"sources": "A"}, [1]):
+        for bad in ({"colour": 1}, {"clip": "big"}, {"faces": "yes"}, {"ocr": 1}, {"lib_dir": "../x"}, {"sources": "A"}, [1]):
             (self.root / "setup.json").write_text(json.dumps(bad))
             with self.assertRaises(install.SetupError, msg=bad):
                 self.s()
@@ -237,7 +252,7 @@ class NoLibraryUntilAsked(Base):
     def test_plain_setup_makes_no_library(self):
         with self.quiet() as out, mock.patch.dict(os.environ), mock.patch.object(install, "_run") as run:
             os.environ.pop("PHOTOLIB_DATA", None)
-            install.main(["--clip", "none", "--no-faces", "--no-geo"])
+            install.main(["--clip", "none", "--no-faces", "--no-ocr", "--no-geo"])
         run.assert_not_called()
         self.assertFalse((self.root / "config.json").exists())
         self.assertFalse((self.tmp / "Photos").exists())
@@ -281,7 +296,7 @@ class NoLibraryUntilAsked(Base):
 class UploadFirst(Base):
     def test_empty_library_setup_skips_scan_and_auto(self):
         with self.quiet(), mock.patch.object(install, "_run") as run:
-            install.main(["--clip", "none", "--no-faces", "--no-geo", "--scan"])
+            install.main(["--clip", "none", "--no-faces", "--no-ocr", "--no-geo", "--scan"])
         run.assert_not_called()
         self.assertTrue((self.tmp / "Photos/Inbox").is_dir())
         c = json.loads((self.root / "config.json").read_text())
@@ -294,10 +309,10 @@ class UploadFirst(Base):
         (self.tmp / "Photos/Phone").mkdir(parents=True)
         (self.tmp / "Photos/Phone/a.jpg").write_bytes(b"x")
         with self.quiet(), mock.patch.object(install, "_run") as run:
-            install.main(["--clip", "none", "--no-faces", "--no-geo"])          # "scan": false by default
+            install.main(["--clip", "none", "--no-faces", "--no-ocr", "--no-geo"])          # "scan": false by default
         run.assert_not_called()
         with self.quiet(), mock.patch.object(install, "_run") as run:
-            install.main(["--clip", "none", "--no-faces", "--no-geo", "--scan"])
+            install.main(["--clip", "none", "--no-faces", "--no-ocr", "--no-geo", "--scan"])
         self.assertEqual([c.args for c in run.call_args_list], [("photolib.scan", "all"), ("photolib.auto", "--index-only")])
 
     def test_hidden_files_do_not_count(self):
@@ -409,7 +424,7 @@ class Downloads(Base):
         files = self.fakes()
         log = []
         with self.quiet():
-            install.downloads(self.s("--clip", "none", "--no-geo"), opener(files, log))
+            install.downloads(self.s("--clip", "none", "--no-ocr", "--no-geo"), opener(files, log))
         self.assertTrue((self.root / "models/buffalo_l/det_10g.onnx").is_file())
         self.assertEqual(len(log), 1)
 
@@ -434,9 +449,9 @@ class Downloads(Base):
         log = []
         with self.quiet():
             install.downloads(self.s("--clip", "m"), opener(files, log))
-            self.assertEqual(len(log), 3 + 1 + 3)
+            self.assertEqual(len(log), 3 + 1 + 4 + 3)                         # clip, faces zip, ocr, geo
             install.downloads(self.s("--clip", "m"), opener(files, log))
-        self.assertEqual(len(log), 7)
+        self.assertEqual(len(log), 11)
 
     def test_declining_downloads_fetches_nothing(self):
         log = []
@@ -452,6 +467,23 @@ class Downloads(Base):
             self.assertIn("preprocessor_config.json", files)
             for rel, (sha, size) in files.items():
                 self.assertEqual(len(sha), 64, rel)
+        self.assertEqual(set(install.OCR), {"det", "en", "devanagari"})
+        for part, (repo, rev, files) in install.OCR.items():
+            self.assertTrue(repo.startswith("PaddlePaddle/"), part)
+            self.assertEqual(len(rev), 40, part)
+            self.assertEqual(set(files), {"inference.onnx", "inference.yml"})
+            for rel, (sha, size) in files.items():
+                self.assertEqual(len(sha), 64, rel)
+                self.assertGreater(size, 0, rel)
+        self.assertIn("models/ppocr-v5/devanagari/inference.yml", install._pinned())
+
+    def test_ocr_downloads_where_ocr_py_looks(self):
+        files = self.fakes()
+        with self.quiet():
+            install.downloads(self.s("--clip", "none", "--no-faces", "--no-geo"), opener(files))
+        from photolib import ocr
+        self.assertTrue(ocr.has_models(self.root / "models" / install.OCR_DIR))
+        self.assertEqual(install.all_jobs(self.s("--clip", "none", "--no-faces", "--no-geo", "--no-ocr")), [])
 
 
 class Bundle(Base):
@@ -471,6 +503,7 @@ class Bundle(Base):
             names = set(z.namelist())
             manifest = json.loads(z.read("bundle.json"))["files"]
         self.assertIn("models/buffalo_l/det_10g.onnx", names)
+        self.assertIn("models/ppocr-v5/en/inference.yml", names)
         self.assertIn("geo/cities1000.zip", names)
         self.assertNotIn("models/m/onnx/x.onnx.part", names)
         self.assertEqual(set(manifest), names - {"bundle.json"})
@@ -599,7 +632,7 @@ class Background(Base):
     def test_nothing_to_download_spawns_nothing(self):
         popen = mock.Mock()
         with self.quiet(), mock.patch("subprocess.Popen", popen):
-            install.main(["--background", "--clip", "none", "--no-faces", "--no-geo"])
+            install.main(["--background", "--clip", "none", "--no-faces", "--no-ocr", "--no-geo"])
         popen.assert_not_called()
 
     def test_child_writes_and_clears_pidfile(self):

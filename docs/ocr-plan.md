@@ -1,6 +1,6 @@
 # OCR: search the words in photos (plan)
 
-Status: **steps 0–2 done on branch `ocr`** (prototype; `photolib/ocr.py`; tables + index stage). Next: step 3. Decided 2026-12-04: OCR is the only new model worth adding now. Captions
+Status: **steps 0–3 done on branch `ocr`** (prototype; `photolib/ocr.py`; tables + index stage; setup downloads). Next: step 4, search. Decided 2026-12-04: OCR is the only new model worth adding now. Captions
 (Florence-2), speech in videos (Whisper) and an aesthetic scorer were looked at and left out for now (see
 "Not in this plan").
 
@@ -183,7 +183,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS ocr_text USING fts5(
      and the rescan pill ("Text in photos").
    - `server.rotate` clears the photo's text.
    - Purge: like `face_scan`, OCR rows stay; search only returns visible media.
-3. `install.py` downloads, setup.json, bundle.
+3. `install.py` downloads, setup.json, bundle. **Done:** `install.OCR` (pinned as in "Models"), `ocr_jobs`,
+   `"ocr": true` / `--no-ocr`, bundle pins, setup.md tables. A real download from Hugging Face passed every
+   sha256. CI downloads and caches the models, so the real-model tests run on all three OSes.
 4. Search merge + API + tests.
 5. Page: badge and Info drawer text.
 6. Docs: setup.md tables, README feature line.

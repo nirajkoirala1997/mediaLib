@@ -9,16 +9,17 @@ work for any library you open (each model is looked for in the library's `models
 
 ## What setup downloads
 Pinned versions, checked by sha256, resumable, into `photolib/models/` and `photolib/geo/`. Without them the app
-still works, just without smart search, People or place names.
+still works, just without smart search, People, text search or place names.
 
 | What | Size | For | Licence |
 |---|---|---|---|
 | CLIP MobileCLIP-S2 (or ViT-B/32) | 400 MB | search in plain words, stories | Apple sample code licence (ViT-B/32: MIT) |
 | InsightFace `buffalo_l` | 290 MB | People | **non-commercial research use only** |
+| PaddleOCR PP-OCRv5 mobile (detector, English, Devanagari) | 21 MB | search the words in photos (receipts, cards, signs, screenshots) | Apache 2.0 |
 | GeoNames cities1000 | 12 MB | place names on folders | CC BY 4.0 |
 
 These are not part of this repository and keep their own licences. Skip any of them with `setup.json`
-(`"clip": "none"`, `"faces": false`, `"geo": false`).
+(`"clip": "none"`, `"faces": false`, `"ocr": false`, `"geo": false`).
 
 ## setup.json
 ```
@@ -30,13 +31,13 @@ photolib/app/setup.command               # uses it, no questions
 |---|---|---|
 | `lib_dir`, `sources`, `handmade`, `inbox_dir`, `auto_organise` | `"Photos"`, `[]`, `[]`, `"Inbox"`, `true` | copied into config.json (table below); folders not named count as yours |
 | `clip` | `"mobileclip-s2"` | search model: `mobileclip-s2`, `clip-vit-b32`, `both`, `none` |
-| `faces`, `geo` | `true`, `true` | download the face models / GeoNames |
+| `faces`, `ocr`, `geo` | `true`, `true`, `true` | download the face models / the text-reading models / GeoNames |
 | `bundle` | `null` | a zip made by `--pack-bundle` (path relative to `photolib/`); `photolib/bundle.zip` is used without it |
 | `background_downloads` | `false` | download in the background (as `--background`) |
 | `scan` | `false` | scan and organise the library during setup |
 
 Without setup.json: the defaults above (upload-first). Flags beat setup.json: `--config FILE`, `--lib NAME`,
-`--sources "Camera roll,Old phone"`, `--handmade Travel`, `--all-dumps`, `--no-auto`, `--clip …`, `--no-faces`,
+`--sources "Camera roll,Old phone"`, `--handmade Travel`, `--all-dumps`, `--no-auto`, `--clip …`, `--no-faces`, `--no-ocr`,
 `--no-geo`, `--scan`, `--no-organise`, `--bundle ZIP`, `--background`, `--jobs N`. `--interactive` asks the old
 questions instead (folders, auto-organise, downloads, scan).
 

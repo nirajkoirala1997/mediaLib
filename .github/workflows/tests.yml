@@ -41,13 +41,15 @@ jobs:
       - name: packages into photolib/vendor
         run: python -m pip install --disable-pip-version-check --target vendor -r app/requirements.txt
 
-      - name: cache GeoNames (place names for the grouping tests)
+      - name: cache GeoNames and the OCR models (place names for the grouping tests, text-reading tests)
         uses: actions/cache@v4
         with:
-          path: photolib/geo
-          key: geonames-${{ hashFiles('photolib/app/photolib/install.py') }}
+          path: |
+            photolib/geo
+            photolib/models/ppocr-v5
+          key: geonames-ocr-${{ hashFiles('photolib/app/photolib/install.py') }}
 
-      - name: GeoNames into photolib/geo (pinned, sha256-checked by the installer)
+      - name: GeoNames + OCR models into photolib/ (pinned, sha256-checked by the installer)
         env:
           PHOTOLIB_DATA: ${{ github.workspace }}/photolib
           PYTHONPATH: ${{ format('app{0}vendor', runner.os == 'Windows' && ';' || ':') }}
