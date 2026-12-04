@@ -14,8 +14,9 @@ How a photo is read (see docs/ocr-plan.md, "Step 0 results"):
   1. The detector runs on the picture scaled to 960 px; its probability map is thresholded, cut into connected
      regions, and each region's box is grown back ("unclip": DBNet shrinks text while training).
   2. Every box is cropped from the full picture and read in English.
-  3. Boxes the English reader is unsure of (< 0.8) are read again in Devanagari; that result wins when it is
-     mostly Devanagari and sure (>= 0.8).
+  3. With the Devanagari model installed, every box is read in Devanagari too; that result wins when it is mostly
+     Devanagari, sure (>= 0.8) and surer than the English one. (Not only the boxes English is unsure of: on some
+     fonts the English reader turns Devanagari into confident nonsense, e.g. "नेपाल" in Lohit -> "741" at 0.85.)
 Input is the 1600 px preview (cache/prev), already upright (camera orientation and the user's rotation).
 
 Stored per content hash: ocr_scan (one row per photo read, with or without text) and ocr_text (its text,
@@ -43,7 +44,7 @@ THRESH, BOX_THRESH, UNCLIP = 0.3, 0.6, 1.5
 MIN_BOX = 3                        # detector pixels: thinner regions are noise
 REC_H, REC_MIN_W, REC_MAX_W, REC_BATCH = 48, 320, 3200, 8
 KEEP_CONF = 0.5                    # lines read with less confidence are dropped
-DEVA_TRY, DEVA_WIN = 0.8, 0.8      # English below DEVA_TRY: try Devanagari; it wins at DEVA_WIN and mostly Devanagari
+DEVA_WIN = 0.8                     # Devanagari wins at this confidence, mostly Devanagari and surer than English
 
 
 def model_dir():
@@ -243,7 +244,7 @@ def devanagari_share(text):
 
 def choose(en, deva):
     """English result vs Devanagari result (or None, not tried) for one box -> (text, confidence, script)."""
-    if deva is not None and deva[1] >= DEVA_WIN and devanagari_share(deva[0]) >= 0.5:
+    if deva is not None and deva[1] >= DEVA_WIN and deva[1] > en[1] and devanagari_share(deva[0]) >= 0.5:
         return deva[0], deva[1], "deva"
     return en[0], en[1], "en"
 
@@ -268,12 +269,7 @@ class Reader:
             return []
         crops = [im.crop((int(x0), int(y0), math.ceil(x1), math.ceil(y1))) for x0, y0, x1, y1, _ in boxes]
         en = self.en(crops)
-        deva = [None] * len(crops)
-        if self.deva:
-            unsure = [i for i, (_, c) in enumerate(en) if c < DEVA_TRY]
-            if unsure:
-                for i, r in zip(unsure, self.deva([crops[i] for i in unsure])):
-                    deva[i] = r
+        deva = self.deva(crops) if self.deva else [None] * len(crops)
         out = []
         for b, e, d in zip(boxes, en, deva):
             text, conf, script = choose(e, d)

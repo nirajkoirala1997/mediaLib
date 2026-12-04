@@ -114,6 +114,8 @@ class Choose(unittest.TestCase):
         self.assertEqual(ocr.choose(en, ("नेपाल", 0.6)), ("4T", 0.5, "en"))        # not sure enough
         self.assertEqual(ocr.choose(en, ("4T", 0.99)), ("4T", 0.5, "en"))          # not Devanagari
         self.assertEqual(ocr.choose(("Total", 0.99), None), ("Total", 0.99, "en"))
+        self.assertEqual(ocr.choose(("741", 0.85), ("नेपाल", 0.99)), ("नेपाल", 0.99, "deva"))   # sure English nonsense
+        self.assertEqual(ocr.choose(("कर", 0.95), ("कर", 0.9)), ("कर", 0.95, "en"))              # not surer: English kept
         self.assertEqual(ocr.devanagari_share("नेपाल 12"), 5 / 7)
 
 
@@ -132,13 +134,13 @@ class FakeRec:
 
 
 class ReaderWithFakes(unittest.TestCase):
-    def test_devanagari_only_for_unsure_boxes(self):
-        en = FakeRec([("Total", 0.99), ("4T", 0.4), ("x", 0.3)])
-        dv = FakeRec([("नेपाल", 0.95), ("~", 0.2)])
+    def test_devanagari_read_for_every_box(self):
+        en = FakeRec([("Total", 0.99), ("741", 0.85), ("x", 0.3)])           # a sure English misreading, too
+        dv = FakeRec([("Tota1", 0.9), ("नेपाल", 0.99), ("~", 0.2)])
         r = ocr.Reader(detector=FakeDet(), english=en, devanagari=dv)
         lines = r(Image.new("RGB", (200, 200), "white"))
         self.assertEqual(en.seen, [3])
-        self.assertEqual(dv.seen, [2])                              # only the two unsure ones
+        self.assertEqual(dv.seen, [3])
         self.assertEqual([(t, s) for t, _, s, _ in lines], [("Total", "en"), ("नेपाल", "deva")])   # "x" < KEEP_CONF
         np.testing.assert_allclose(lines[0][3], (0.05, 0.05, 0.55, 0.15))
         self.assertEqual(ocr.text_of(lines), "Total\nनेपाल")
@@ -384,17 +386,20 @@ class RealModels(unittest.TestCase):
         self.assertEqual(self.reader(Image.new("RGB", (800, 600), (40, 120, 200))), [])
 
     def test_reads_devanagari(self):
+        """Every Devanagari font found here. Lohit once came out as "741" (sure English nonsense)."""
         if self.reader.deva is None:
             self.skipTest("no Devanagari model")
-        f = _font(["/System/Library/Fonts/Kohinoor.ttc", "C:/Windows/Fonts/Nirmala.ttc", "C:/Windows/Fonts/Nirmala.ttf",
-                   "/usr/share/fonts/truetype/lohit-devanagari/Lohit-Devanagari.ttf",
-                   "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf"], 56)
-        if f is None:
+        fonts = [f for f in (_font([p], 56) for p in (
+            "/System/Library/Fonts/Kohinoor.ttc", "C:/Windows/Fonts/Nirmala.ttc", "C:/Windows/Fonts/Nirmala.ttf",
+            "/usr/share/fonts/truetype/lohit-devanagari/Lohit-Devanagari.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf")) if f is not None]
+        if not fonts:
             self.skipTest("no Devanagari font")
-        im = Image.new("RGB", (900, 200), "white")
-        ImageDraw.Draw(im).text((40, 60), "नेपाल", font=f, fill="black")   # no conjuncts: renders without raqm
-        lines = self.reader(im)
-        self.assertEqual([(t, s) for t, _, s, _ in lines], [("नेपाल", "deva")])
+        for f in fonts:
+            with self.subTest(font=f.path):
+                im = Image.new("RGB", (900, 200), "white")
+                ImageDraw.Draw(im).text((40, 60), "नेपाल", font=f, fill="black")   # no conjuncts: renders without raqm
+                self.assertEqual([(t, s) for t, _, s, _ in self.reader(im)], [("नेपाल", "deva")])
 
 
 if __name__ == "__main__":
