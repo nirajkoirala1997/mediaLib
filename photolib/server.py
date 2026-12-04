@@ -872,6 +872,21 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _discard_body(self, limit=1 << 20):
+        """A refused request's body: read it if small, else close after answering. Unread data left in the socket
+        makes Windows reset the connection on close, and the client then loses the answer (WinError 10053)."""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if 0 < n <= limit:
+            try:
+                self.rfile.read(n)
+                return
+            except OSError:
+                pass
+        self.close_connection = True
+
     def send_err(self, code, msg=""):
         body = msg.encode()
         self.send_response(code)
@@ -1256,7 +1271,7 @@ class Handler(BaseHTTPRequestHandler):
         """POST /api/upload. The body is the raw file, so the JSON rule can't protect it: instead the
         custom header X-Photolib-Upload makes a browser ask first (CORS preflight), which we never approve."""
         if not self._same_site() or self.headers.get("X-Photolib-Upload") != "1":
-            self.close_connection = True                # the body was not read
+            self._discard_body()
             return self.send_err(403, "forbidden")
         q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
         try:
@@ -1314,6 +1329,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/upload":
             return self._upload()
         if not self._trusted():
+            self._discard_body()
             return self.send_err(403, "forbidden")
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -1582,8 +1598,11 @@ class PhoneHandler(Handler):
             return None                                 # an Admin session never works from a public address
         return role
 
-    def _deny(self, page=None):
-        self.close_connection = True                    # a refused POST's body was not read
+    def _deny(self, page=None, body_read=False):
+        if body_read:
+            self.close_connection = True
+        else:
+            self._discard_body()                        # a refused POST's body, still in the socket
         if page is None:
             return self.send_err(403, "forbidden")
         body = PHONE_PAGE.format(page).encode()
@@ -1645,7 +1664,7 @@ class PhoneHandler(Handler):
             except (ValueError, json.JSONDecodeError):
                 body = None
             if not isinstance(body, dict) or not _in_inbox(body.get("parent")):
-                return self._deny()
+                return self._deny(body_read=True)
             try:
                 return self.send_json({"path": organize.make_folder(body["parent"], body.get("name"))})
             except organize.MoveError as e:
