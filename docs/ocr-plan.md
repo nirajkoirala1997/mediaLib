@@ -58,14 +58,13 @@ Downloads/Desktop (WhatsApp photos, screenshots, forms, ID cards, HEIC photos) p
   - Handwriting: weak in both readers. Expected; not a goal.
   - Some words come out short at a line's end. More padding (unclip 2.0, or extra room at line ends) didn't help
     overall; a 1280 px detector input helped a little (+2% dictionary words) at twice the detector time. Keep 960.
-- **Devanagari routing, decided:**
-  - Try the Devanagari reader on a box when the English result's mean confidence is below 0.8. In the test, all 13
-    Devanagari lines scored at most 0.73 in English, and about half of all boxes fall under 0.8, so it costs about half of
-    one extra reading pass.
-  - Keep its result when at least half its characters are Devanagari and its confidence is at least 0.8.
-    Otherwise keep the English one.
-  - The extra checks considered earlier (too few characters for the box, mostly punctuation) added 25 boxes and
-    none of them changed the result: dropped.
+- **Devanagari routing, decided** (changed after a Linux test, see below):
+  - Every box is read by both readers. The Devanagari result is kept when at least half its characters are
+    Devanagari, its confidence is at least 0.8, and it is surer than the English one. Otherwise English is kept.
+  - First rule (dropped): try Devanagari only when English was below 0.8. In the photo tests all 13 Devanagari
+    lines scored at most 0.73 in English, but on Ubuntu "नेपाल" set in Lohit Devanagari came out of the English
+    reader as "741" at 0.85, so Devanagari never got a turn. Reading every box costs about a quarter more
+    reading time on photos with text (none on photos without) and, on the 57 test images, changed no English line.
   - English first, not the Devanagari reader for everything: it reads English a little worse ("Govemment",
     "Schnned").
 - **Decision: ship both recognisers.** It works, and ID cards, forms, wedding cards and signs in Nepali/Hindi are
@@ -97,9 +96,8 @@ Same shape as `faces.py`:
   2. Run, then CTC-decode in numpy: take the best character per step, drop repeats and blanks, and map indexes
      to characters through the character list.
   3. Keep lines with a confidence of at least ~0.5.
-- **Both scripts:** read every box in English first. Boxes under 0.8 confidence go to the Devanagari reader too,
-  and its result is kept when at least half its characters are Devanagari and its confidence is at least 0.8
-  (see "Step 0 results").
+- **Both scripts:** every box is read in English and in Devanagari; the Devanagari result is kept when it is
+  mostly Devanagari, at least 0.8 sure and surer than English (see "Step 0 results").
 - **Detector settings** (from step 0, the values in the model's own yml): longest side 960 px rounded to multiples
   of 32, BGR channel order, ImageNet mean/std; threshold 0.3, box score 0.6, unclip 1.5 on the bounding box.
   Recogniser: height 48, BGR, (x/255 − 0.5)/0.5, batches of 8 sorted by width; keep lines with confidence ≥ 0.5.
