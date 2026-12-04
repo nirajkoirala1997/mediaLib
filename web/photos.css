@@ -84,13 +84,13 @@ html[data-nav="swap"] #scrub { view-transition-name: scrub; }
 ::view-transition-old(topbar), ::view-transition-old(scrub) { animation: none; opacity: 0; }
 ::view-transition-new(topbar), ::view-transition-new(scrub) { animation: none; }
 html[data-nav="swap"]::view-transition-old(root),
-html[data-nav="swap"]::view-transition-new(root) { animation-duration: 160ms; }
+html[data-nav="swap"]::view-transition-new(root) { animation-duration: var(--dur-nav); }
 
 /* Photo open/close: thumbnail <-> full image morph. Square tile vs real aspect ratio,
    so both snapshots fill the moving box with cover instead of stretching. */
 html[data-nav="lb"]::view-transition-old(root),
-html[data-nav="lb"]::view-transition-new(root) { animation-duration: 150ms; }
-::view-transition-group(photo) { animation-duration: 160ms; animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1); }
+html[data-nav="lb"]::view-transition-new(root) { animation-duration: var(--dur-nav); }
+::view-transition-group(photo) { animation-duration: var(--dur-nav); animation-timing-function: var(--ease-out); }
 ::view-transition-old(photo), ::view-transition-new(photo) { width: 100%; height: 100%; object-fit: cover; }
 ::view-transition-image-pair(photo) { border-radius: 6px; overflow: hidden; }
 
@@ -443,7 +443,7 @@ body.in-memories .lightbox .stars { display: none; }
 .up-dest input { flex: 1; min-width: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border);
   background: var(--paper); color: var(--ink); font: inherit; }
 .up-bar { height: 4px; margin: 10px 22px 0; border-radius: 2px; background: var(--hair); overflow: hidden; }
-.up-bar i, .up-mini i { display: block; height: 100%; width: 0; background: var(--accent); transition: width 160ms linear; }
+.up-bar i, .up-mini i { display: block; height: 100%; width: 0; background: var(--accent); transition: width var(--dur-nav) linear; }
 .up-list { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 22px; }
 .up-list:empty { display: none; }
 .up-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--hair); font-size: 13px; flex-wrap: wrap; }
@@ -554,7 +554,7 @@ body.mobile.st-open .m-tabs { visibility: hidden; }
 /* Stills drift slowly. On a wide screen the photo fills the height, so a push-in would crop it: pull out instead
    (the phone keeps the push-in, mobile.css). */
 .st-still { animation: st-drift-out 4.6s linear forwards; }
-.st-still .st-live { position: absolute; inset: 0; transition: opacity 0.45s ease; }
+.st-still .st-live { position: absolute; inset: 0; transition: opacity var(--dur-4) ease; }
 .st-still .st-live.done { opacity: 0; }
 @keyframes st-drift { from { transform: scale(1); } to { transform: scale(1.055); } }
 @keyframes st-drift-out { from { transform: scale(1); } to { transform: scale(0.95); } }
@@ -621,7 +621,7 @@ body.mobile.st-open .m-tabs { visibility: hidden; }
 #upload .up-ring circle { fill: none; stroke-width: 2.5; }
 #upload .up-ring .t { stroke: var(--border); }
 #upload .up-ring .a { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: 100;
-                      transition: stroke-dashoffset 450ms var(--ease), stroke 200ms; }
+                      transition: stroke-dashoffset var(--dur-4) var(--ease), stroke var(--dur-2); }
 #upload:is(.up-busy, .up-done, .up-warn) { border-color: transparent; }
 #upload:is(.up-busy, .up-done, .up-warn) .up-ring { display: block; }
 #upload.up-busy > .ic { color: var(--ink); transform: scale(.82); }
@@ -633,7 +633,7 @@ body.mobile.st-open .m-tabs { visibility: hidden; }
 #upload.up-done .up-glyph .bad, #upload.up-warn .up-glyph .ok { display: none; }
 #upload.up-warn .up-ring .a { stroke: var(--star); }
 #upload.up-warn .up-glyph .bad { stroke: var(--star); }
-#upload:is(.up-done, .up-warn) { animation: up-land 420ms var(--ease); }
+#upload:is(.up-done, .up-warn) { animation: up-land var(--dur-4) var(--ease); }
 @keyframes up-land { 40% { transform: scale(1.12); } }
 @media (prefers-reduced-motion: reduce) {
   #upload .up-ring .a { transition: none; }
@@ -810,8 +810,8 @@ body.desk .mfx-bar, body.desk .mfx-stage { left: calc(50% + var(--side) / 2); }
 .mfx.still .mfx-badge { font-size: 10.5px; padding: 1px 6px; }
 .mfx.still .mfx-bar, .mfx.still.on .mfx-bar { transform: translate(-50%, 0); }
 @media (prefers-reduced-motion: reduce) {
-  .mfx-bar, .mfx-stage { transition: opacity .2s ease; }
-  .mfx-track i { transition: transform .2s linear; }
+  .mfx-bar, .mfx-stage { transition: opacity var(--dur-2) ease; }
+  .mfx-track i { transition: transform var(--dur-2) linear; }
   .mfx-path { animation: none; }
   .mfx-tick { transition: none; }
 }

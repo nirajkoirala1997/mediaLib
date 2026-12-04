@@ -324,7 +324,7 @@ scroller.addEventListener("touchmove", e => {
 function mPinchEnd(e) {
   if (!mPinch || e.touches.length) return;
   mPinch = null;
-  space.style.transition = reduceMotion.matches ? "none" : "transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)";
+  space.style.transition = reduceMotion.matches ? "none" : `transform 200ms ${EASE_OUT}`;
   space.style.transform = "";
 }
 scroller.addEventListener("touchend", mPinchEnd);
@@ -334,7 +334,7 @@ scroller.addEventListener("touchcancel", mPinchEnd);
 const MV = { z: 1, px: 0, py: 0, mode: null, t0: null, last: null, strip: null, tapAt: 0, tapTimer: 0,
              pressTimer: 0, pressedLive: false, busy: false };
 const mvImg = () => lbMedia.querySelector("img");
-const mvEase = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+const mvEase = EASE_OUT;
 
 function mvApply(animate) {
   const img = mvImg();

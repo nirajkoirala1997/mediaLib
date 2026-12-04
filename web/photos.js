@@ -313,7 +313,8 @@ async function load() {
 }
 
 /* ---------- spatial folder motion (FLIP on on-screen nodes only) ---------- */
-const EASE_OUT = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+// From tokens.css, so the JS-driven motion (FLIP, swipes, story slides) eases like the CSS does.
+const EASE_OUT = getComputedStyle(document.documentElement).getPropertyValue("--ease-out").trim() || "cubic-bezier(0.2, 0.8, 0.2, 1)";
 let pendingOpen = null;               // {path, rect, src} of the folder card just clicked
 
 $("#fold .cards").addEventListener("click", e => {

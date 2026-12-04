@@ -228,7 +228,7 @@ button.pp-pill[aria-pressed="true"] { background: var(--chip-on-bg); border-colo
 .vlt-prog pre { max-height: 180px; overflow: auto; font-size: 11.5px; margin: 6px 0 0; color: var(--ink-3); }
 .vlt-prog .mx-btn { align-self: flex-start; }
 .vlt-bar { height: 6px; border-radius: 3px; background: var(--hair); overflow: hidden; }
-.vlt-bar i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+.vlt-bar i { display: block; height: 100%; background: var(--accent); transition: width var(--dur-3) var(--ease); }
 .vlt-bar.busy i { animation: vlt-slide 1.2s ease-in-out infinite; }
 @keyframes vlt-slide { from { transform: translateX(-100%); } to { transform: translateX(1250%); } }
 .vlt-none { color: var(--ink-3); font-size: 13.5px; padding: 18px 0; }
