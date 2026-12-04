@@ -515,6 +515,26 @@ class Storing(unittest.TestCase):
         self.assertIsNone(self.row()["rejected"])
         self.assertEqual(sc.album_remove(self.db, "occ-dashain", [999999])["removed"], 0)   # not in it: nothing
 
+    def test_album_undo_after_a_refresh(self):
+        """Indexing runs every few minutes: one between Remove and Undo must not make Undo a no-op."""
+        self.refresh()
+        D = sc.album(self.db, "occ-dashain")
+        r = sc.album_remove(self.db, "occ-dashain", D["id"][:1])
+        self.refresh()
+        sc.album_restore(self.db, r["keys"])
+        self.assertEqual([a["id"] for a in sc.albums(self.db)], ["occ-dashain"])
+
+    def test_album_undo_keeps_your_own_label(self):
+        """A label you edited comes back as yours, not as a plain suggestion the next refresh may change."""
+        self.refresh()
+        sc.edit(self.db, self.KEY, "Dashain at Mama's", occasion="dashain")
+        D = sc.album(self.db, "occ-dashain")
+        r = sc.album_remove(self.db, "occ-dashain", D["id"][:1])
+        sc.album_restore(self.db, r["keys"])
+        row = self.row()
+        self.assertEqual((row["state"], row["name"], row["occasion"]), ("edited", "Dashain at Mama's", "dashain"))
+        self.assertEqual([a["id"] for a in sc.albums(self.db)], ["occ-dashain"])
+
     def test_nothing_to_accept(self):
         with self.assertRaises(sc.LabelError):
             sc.accept(self.db, "event:nope")
