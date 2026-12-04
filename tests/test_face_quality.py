@@ -200,6 +200,20 @@ class Stored(unittest.TestCase):
         self.assertEqual(len(picked), 2)
         self.assertIn(2, picked)
 
+    def test_best_shares_out_people_nobody_has_named(self):
+        self.run_index()
+        v = np.zeros((4, 512), np.float16)
+        v[0, 0] = v[2, 0] = 1                               # faces 1 and 3 alike, 2 and 4 someone else each
+        v[1, 1] = v[3, 2] = 1
+        (self.dir / "v").mkdir()
+        np.save(self.dir / "v" / "faces.f16.npy", v)
+        with self.db:
+            for fid in range(1, 5):
+                self.db.execute("UPDATE face SET vec_row = ? WHERE id = ?", (fid - 1, fid))
+        picked = Q.best(self.db, gap_s=0, per_person=1, vec_dir=self.dir / "v")
+        self.assertEqual(len(picked), 2)
+        self.assertIn(2, picked)
+
     def test_rejected_faces_are_ignored(self):
         with self.db:
             self.db.execute("UPDATE face SET source = 'rejected' WHERE id = 2")

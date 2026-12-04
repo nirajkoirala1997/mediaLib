@@ -253,10 +253,37 @@ def scores(db):
 
 # ---------- picking the best ----------
 
-def best(db, n=40, since_ms=None, until_ms=None, gap_s=120, per_person=None):
+def _people(db, ids, vec_dir=None):
+    """{media id: {person key}} for these photos. A named person or a saved "Unnamed N" group is its person id;
+    a face in no group yet is grouped here by its vector, at the People page's own level (faces.GROUP), so a
+    person is shared out before anyone has been named."""
+    out, free = {}, []
+    for k in range(0, len(ids), 900):
+        chunk = ids[k:k + 900]
+        for r in db.execute(f"""SELECT id, media_id, person_id, vec_row FROM face
+                                WHERE source != 'rejected' AND (score IS NULL OR score >= ?)
+                                  AND media_id IN ({','.join('?' * len(chunk))})""", (SURE, *chunk)):
+            if r["person_id"] is not None:
+                out.setdefault(r["media_id"], set()).add(r["person_id"])
+            elif r["vec_row"] is not None:
+                free.append(r)
+    if free:
+        vecs = faces.load_vectors(vec_dir)
+        free = [r for r in free if r["vec_row"] < len(vecs)]
+        if free:
+            v = vecs[[r["vec_row"] for r in free]].astype(np.float32)
+            for g in faces._cluster(v, faces.GROUP, min(9, len(free)), 1):
+                key = ("unnamed", free[g[0]]["id"])
+                for i in g:
+                    out.setdefault(free[i]["media_id"], set()).add(key)
+    return out
+
+
+def best(db, n=40, since_ms=None, until_ms=None, gap_s=120, per_person=None, vec_dir=None):
     """The n best photo ids, one per moment: never two from the same burst (near-duplicate group) or within gap_s
-    seconds of each other, and with per_person set, at most that many of any named person, so the most
-    photographed child doesn't fill the album. since_ms/until_ms: a period, by when the photo was taken."""
+    seconds of each other, and with per_person set, at most that many photos of any one person (named, a saved
+    group, or faces alike enough), so the most photographed child doesn't fill the album. since_ms/until_ms: a
+    period, by when the photo was taken."""
     sc = scores(db)
     if not sc:
         return []
@@ -268,14 +295,7 @@ def best(db, n=40, since_ms=None, until_ms=None, gap_s=120, per_person=None):
                                 LEFT JOIN near_dupe_item d ON d.content_hash = m.content_hash
                                 WHERE m.id IN ({','.join('?' * len(chunk))})""", chunk):
             info[r[0]] = (r[1], r[2])
-    people = {}
-    if per_person:
-        for k in range(0, len(ids), 900):
-            chunk = ids[k:k + 900]
-            for mid, pid in db.execute(f"""SELECT DISTINCT media_id, person_id FROM face WHERE person_id IS NOT NULL
-                                           AND source != 'rejected' AND media_id IN ({','.join('?' * len(chunk))})""",
-                                       chunk):
-                people.setdefault(mid, set()).add(pid)
+    people = _people(db, ids, vec_dir) if per_person else {}
     picked, groups, times, count = [], set(), [], {}
     for mid in sorted(ids, key=lambda m: -sc[m][0]):
         t, g = info.get(mid, (None, None))
