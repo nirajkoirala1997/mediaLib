@@ -167,6 +167,39 @@ class Stored(unittest.TestCase):
         self.assertEqual(s[1][1]["faces"], 1)
         self.assertNotIn(2, s)                                                # nothing sure left
 
+    def test_ties_are_broken_by_the_finer_points(self):
+        self.run_index()
+        with self.db:                                       # photos 1 and 3 both pass; 3's face fills more of the frame
+            self.db.execute("UPDATE face SET w = 0.3, h = 0.4 WHERE id = 3")
+        s = Q.scores(self.db)
+        self.assertGreater(s[3][0], s[1][0])
+        self.assertLess(abs(s[3][0] - s[1][0]), 0.15)
+
+    def test_best_is_one_per_moment(self):
+        self.run_index()
+        with self.db:
+            self.db.execute("UPDATE media SET taken_ms = 1000000 WHERE id = 1")
+            self.db.execute("UPDATE media SET taken_ms = 1030000 WHERE id = 3")     # 30 s later: same moment
+            self.db.execute("UPDATE media SET taken_ms = 9000000 WHERE id = 2")
+        self.assertEqual(len(Q.best(self.db, gap_s=120)), 2)
+        self.assertEqual(len(Q.best(self.db, gap_s=10)), 3)
+        with self.db:                                       # a burst is one moment however far apart
+            self.db.execute("INSERT INTO near_dupe_group(id, kind, created_at) VALUES (1, 'image', 0)")
+            for h in (1, 2):
+                self.db.execute("INSERT INTO near_dupe_item(content_hash, group_id) VALUES (?, 1)", (f"{h:064x}",))
+        self.assertEqual(len(Q.best(self.db, gap_s=10)), 2)
+        self.assertEqual(Q.best(self.db, since_ms=5000000), [2])
+
+    def test_best_shares_out_people(self):
+        self.run_index()
+        with self.db:
+            self.db.execute("INSERT INTO person(id, name) VALUES (1, 'Mira')")
+            self.db.execute("UPDATE face SET person_id = 1 WHERE id IN (1, 3)")
+        self.assertEqual(len(Q.best(self.db, gap_s=0)), 3)
+        picked = Q.best(self.db, gap_s=0, per_person=1)
+        self.assertEqual(len(picked), 2)
+        self.assertIn(2, picked)
+
     def test_rejected_faces_are_ignored(self):
         with self.db:
             self.db.execute("UPDATE face SET source = 'rejected' WHERE id = 2")

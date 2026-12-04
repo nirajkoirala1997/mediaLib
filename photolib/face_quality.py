@@ -196,11 +196,28 @@ def _cut(r):
     return r["x"] <= 0.005 or r["y"] <= 0.005 or r["x"] + r["w"] >= 0.995 or r["y"] + r["h"] >= 0.995
 
 
+def _finish(main, lead):
+    """0..0.15: what separates good photos once every face passes (the main score tops out on those, so ties).
+    How straight on, how crisp beyond merely sharp, how much of the frame the main face fills, where it sits
+    (a little above the middle reads best), how big the smile, how clearly open the eyes."""
+    n = len(main)
+    straight = sum((1 - min(abs(r["yaw"] or 90), 45) / 45) * (1 - min(abs(r["pitch"] or 90), 40) / 40)
+                   for r in main) / n
+    crisp = sum(_ramp(math.log10(max(r["sharp"] or 1, 1)), 2.3, 3.0) for r in main) / n
+    fills = _ramp(lead["w"], 0.08, 0.3)
+    cx, cy = lead["x"] + lead["w"] / 2, lead["y"] + lead["h"] / 2
+    placed = 1 - min(1.0, math.hypot(cx - 0.5, (cy - 0.4) * 1.2) / 0.5)
+    grin = sum(_ramp(r["smile"], 0.72, 0.85) for r in main) / n
+    bright = sum(_ramp(r["eyes"], 0.24, 0.32) for r in main) / n
+    return 0.04 * straight + 0.03 * crisp + 0.03 * fills + 0.02 * placed + 0.02 * grin + 0.01 * bright
+
+
 def scores(db):
     """{media_id: (score, detail)} for every photo with measured faces. Faces under a third of the photo's
     biggest face, much blurrier than the sharpest, or cut off at the edge are background and don't count, nor does
     anything the detector wasn't sure was a face. The weakest face decides most (one blink spoils a group photo),
-    the average the rest; a small bonus for smiles; favourites and ratings on top (about 0..1.1, a favourite 1.2 more)."""
+    the average the rest; a small bonus for smiles; finer points to break ties (_finish); favourites and ratings on top
+    (about 0..1.25, a favourite 1.5 more)."""
     rows = db.execute("""SELECT f.media_id, f.x, f.y, f.w, f.h, q.yaw, q.pitch, q.roll, q.eyes, q.smile, q.sharp,
                                 f.score, m.favourite, m.rating
                          FROM face f JOIN face_quality q ON q.face_id = f.id JOIN media m ON m.id = f.media_id
@@ -227,11 +244,60 @@ def scores(db):
                 s *= 0.5                                   # the main face cut off at the edge of the frame
             each.append(s)
         smiles = sum(_ramp(r["smile"], 0.58, 0.72) for r in main) / len(main)
-        s = 0.7 * min(each) + 0.3 * sum(each) / len(each) + 0.1 * smiles
-        # Your own choice wins: a favourite ranks above any photo that isn't one (the maths tops out near 1.1).
-        s += 1.2 * bool(fs[0]["favourite"]) + 0.05 * (fs[0]["rating"] or 0)
+        s = 0.7 * min(each) + 0.3 * sum(each) / len(each) + 0.1 * smiles + _finish(main, lead)
+        # Your own choice wins: a favourite ranks above any photo that isn't one (the maths tops out near 1.25).
+        s += 1.5 * bool(fs[0]["favourite"]) + 0.05 * (fs[0]["rating"] or 0)
         out[mid] = (s, {"faces": len(main), "weakest": round(min(each), 2), "smile": round(smiles, 2)})
     return out
+
+
+# ---------- picking the best ----------
+
+def best(db, n=40, since_ms=None, until_ms=None, gap_s=120, per_person=None):
+    """The n best photo ids, one per moment: never two from the same burst (near-duplicate group) or within gap_s
+    seconds of each other, and with per_person set, at most that many of any named person, so the most
+    photographed child doesn't fill the album. since_ms/until_ms: a period, by when the photo was taken."""
+    sc = scores(db)
+    if not sc:
+        return []
+    ids = list(sc)
+    info = {}
+    for k in range(0, len(ids), 900):
+        chunk = ids[k:k + 900]
+        for r in db.execute(f"""SELECT m.id, m.taken_ms, d.group_id FROM media m
+                                LEFT JOIN near_dupe_item d ON d.content_hash = m.content_hash
+                                WHERE m.id IN ({','.join('?' * len(chunk))})""", chunk):
+            info[r[0]] = (r[1], r[2])
+    people = {}
+    if per_person:
+        for k in range(0, len(ids), 900):
+            chunk = ids[k:k + 900]
+            for mid, pid in db.execute(f"""SELECT DISTINCT media_id, person_id FROM face WHERE person_id IS NOT NULL
+                                           AND source != 'rejected' AND media_id IN ({','.join('?' * len(chunk))})""",
+                                       chunk):
+                people.setdefault(mid, set()).add(pid)
+    picked, groups, times, count = [], set(), [], {}
+    for mid in sorted(ids, key=lambda m: -sc[m][0]):
+        t, g = info.get(mid, (None, None))
+        if (since_ms is not None and (t is None or t < since_ms)) or (until_ms is not None and (t is None or t >= until_ms)):
+            continue
+        if g is not None and g in groups:
+            continue
+        if t is not None and any(abs(t - u) < gap_s * 1000 for u in times):
+            continue
+        ps = people.get(mid, set())
+        if per_person and any(count.get(p, 0) >= per_person for p in ps):
+            continue
+        picked.append(mid)
+        if g is not None:
+            groups.add(g)
+        if t is not None:
+            times.append(t)
+        for p in ps:
+            count[p] = count.get(p, 0) + 1
+        if len(picked) == n:
+            break
+    return picked
 
 
 # ---------- the check page ----------
@@ -258,7 +324,7 @@ def report(db, n=20, thumb=None):
         info = html.escape(f"{s:.2f} · {d['faces']} face{'s' if d['faces'] != 1 else ''} · weakest {d['weakest']}")
         return f"<label class=card>{img}<input type=checkbox><span>{info}</span></label>"
 
-    best = "".join(card(m, *v) for m, v in ranked[:n])
+    top = "".join(card(m, *sc[m]) for m in best(db, n=n))          # one per moment, as an album would pick
     worst = "".join(card(m, *v) for m, v in ranked[::-1][:n])
     return f"""<!doctype html><meta charset=utf-8><title>Best photo check</title>
 <style>
@@ -273,7 +339,7 @@ h2{{margin:28px 0 8px}} p{{max-width:60em}}
 <h1>Best photo check</h1>
 <p>{len(sc)} photos with faces were scored. Tick each photo you agree with: in the top row, ones you'd call among
 your best; in the bottom row, ones you'd be happy to lose. <span id=tally></span></p>
-<h2>Top {n}</h2><div class=grid id=best>{best}</div>
+<h2>Top {n}</h2><div class=grid id=best>{top}</div>
 <h2>Bottom {n}</h2><div class=grid id=worst>{worst}</div>
 <script>
 const t = () => {{
