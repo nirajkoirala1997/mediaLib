@@ -168,6 +168,12 @@ class ScoreRules(unittest.TestCase):
         r = sc.score(e)
         self.assertEqual((r.occasion, r.level), ("dashain", "sure"))
 
+    def test_rare_look_does_not_win_on_noise(self):
+        """Run 4: graduation (2.5% of the library) took three school events from school event (5%) on the same looks."""
+        e = ev(["2024-02-17"], photos=111, looks={"graduation": 42, "school_event": 40, "losar": 30}, crowd=40)
+        e.looks_base = {"graduation": 0.025, "school_event": 0.05, "losar": 0.24}
+        self.assertEqual(sc.score(e).occasion, "school_event")
+
     def test_company_alone_says_nothing(self):
         r = sc.score(ev(["2024-06-03"], crowd=30, family=5))
         self.assertEqual(r.status, "none")

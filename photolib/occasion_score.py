@@ -41,6 +41,8 @@ LOOK_SHARE = 0.25         # share of the event's indexed photos that must look t
 LOOK_MIN_HITS = 3         # ...and at least this many of them
 LOOK_LIFT = 2.0           # ...and at least this many times the share in the whole library: the image model sees
                           # "traditional clothes" on every family day, so only what is unusual for you counts
+LOOK_BASE_FLOOR = 0.03    # a rarer look than this counts as this common: a little noise on a rare occasion is not a
+                          # big lift (graduation, 2.5% of the library, kept beating school event, 5%)
 LOOK_TOP = 1.25           # an occasion without a date (puja, wedding, school event...) must look more like itself
                           # than like anything else: the most unusual look of the event, ahead of the next by this
 LOOK_MIN_PHOTOS = 6       # fewer indexed photos than this: looks can't count (too few to judge)
@@ -131,7 +133,7 @@ def _lifts(ev):
     for k, n in ev.looks.items():
         base = ev.looks_base.get(k)
         if base and n >= LOOK_MIN_HITS and n / ev.indexed >= LOOK_SHARE:
-            out[k] = n / ev.indexed / base
+            out[k] = n / ev.indexed / max(base, LOOK_BASE_FLOOR)
     return out
 
 
@@ -141,7 +143,8 @@ def _top_look(ev, key):
     if not lifts:
         return True
     mine = lifts.get(key, 0.0)
-    others = [v for k, v in lifts.items() if k != key]
+    kin = {key, BROADER.get(key)} | {k for k, b in BROADER.items() if b == key}     # graduation ~ school event
+    others = [v for k, v in lifts.items() if k not in kin]
     return mine >= max(others, default=0.0) * LOOK_TOP
 
 
@@ -153,7 +156,7 @@ def clues(ev, o):
         if fit:
             out["date"] = {"fit": fit, "festival": o.festival}
     n = ev.looks.get(o.key, 0)
-    base = ev.looks_base.get(o.key, 0.0)
+    base = max(ev.looks_base.get(o.key, 0.0), LOOK_BASE_FLOOR) if ev.looks_base else 0.0
     if ev.indexed >= LOOK_MIN_PHOTOS and n >= LOOK_MIN_HITS and n / ev.indexed >= max(LOOK_SHARE, LOOK_LIFT * base) \
             and (o.festival or _top_look(ev, o.key)):
         out["looks"] = {"photos": n, "of": ev.indexed, "share": round(n / ev.indexed, 2)}
@@ -564,6 +567,10 @@ def main(argv=None):
             print(f"   looks (photos; share here vs whole library; needs {LOOK_MIN_HITS}+, {LOOK_SHARE:.0%} and "
                   f"{LOOK_LIFT}x): " + (", ".join(
                       f"{k} {n} ({n / ev.indexed:.0%} vs {ev.looks_base.get(k, 0):.0%})" for k, n in top) or "none"))
+            lifts = sorted(_lifts(ev).items(), key=lambda kv: -kv[1])[:6]
+            if lifts:
+                print(f"   lift (an occasion without a date must be top, {LOOK_TOP}x ahead of the rest): "
+                      + ", ".join(f"{k} {v:.1f}x" for k, v in lifts))
             if ev.text:
                 print("   text: " + "; ".join(f"{k}: {sorted({w for ws in v.values() for w in ws})[:3]}"
                                            for k, v in ev.text.items()))
