@@ -92,8 +92,14 @@ def album(db, album_id):
     y = _year(album_id)
     sc, years, seen = _candidates(db)
     rows = sorted(_rows(db, _pick(db, sc, years, seen, y)), key=lambda r: -(r["taken_ms"] or 0))
+    d = columns(rows)
+    d["album"] = {"id": album_id, "name": f"Best of {y}", "n": len(rows), "auto": True, "best": True}
+    return d
+
+
+def columns(rows):
+    """The grid's columnar form of these rows (albums.get_album's shape), shared with people_albums."""
     return {
-        "album": {"id": album_id, "name": f"Best of {y}", "n": len(rows), "auto": True, "best": True},
         "id": [r["id"] for r in rows], "h": [r["content_hash"] for r in rows],
         "t": [r["taken_ms"] // 1000 if r["taken_ms"] is not None else None for r in rows],
         "v": [1 if r["kind"] == "video" else 0 for r in rows],

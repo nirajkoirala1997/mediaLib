@@ -4,6 +4,15 @@
    clearSel, load, route, askText (organised.js). */
 
 let ALB_LIST = null;
+// Automatic albums of photos, not folders (Best of, the people albums): Remove takes out the photo only.
+const albByPhoto = id => typeof id === "string" && !id.startsWith("occ-");
+const ALB_PEOPLE_TEXT = {
+  grow: "The best few photos of them from each year, picked automatically, oldest to newest as they grow.",
+  pair: "The best photos of the two of them together, both in the picture as the main faces.",
+  family: "The people you photograph most, at least three of them together, in their best photos.",
+  portraits: "One person filling the frame, facing the camera, eyes open and sharp.",
+  gems: "Strong photos over a year old that you never starred, rated or put in an album.",
+};
 const albHref = id => (id ? `#albums/${id}` : "#albums");
 
 async function loadAlbums(force) {
@@ -26,10 +35,24 @@ function drawAlbums(r, D) {
     ALB_LIST = null;
     const home = el("a", null, "Albums");
     home.href = "#albums";
+    // Remove from album: an occasion album takes out whole folders, and only an admin may (the server refuses a
+    // guest), so the button says so, or isn't there.
+    const rem = document.querySelector("[data-act=albumrem]");
+    const occ = typeof a.id === "string" && a.id.startsWith("occ-");
+    if (rem) {
+      rem.textContent = occ ? "Remove their folders" : "Remove from album";
+      rem.title = occ ? "Takes the whole folder of each selected photo out of this album (keeps files untouched)"
+                      : "Remove from this album (keeps files untouched)";
+      rem.classList.toggle("admin-only", occ);
+    }
     if (a.auto) {                                       // made automatically: nothing to rename or delete
       crumbs.append(home, el("i", null, "›"), el("span", null, a.name));
       info.hidden = false;
-      info.replaceChildren(el("p", "pi-lead", a.best
+      const kind = a.people && String(a.id).split("-")[0];
+      info.replaceChildren(el("p", "pi-lead", kind
+        ? `${ALB_PEOPLE_TEXT[kind] || ""}${["grow", "pair", "family"].includes(kind) ? " Only people you've named count." : ""} A photo that shouldn't be here? ` +
+          "Remove it: it leaves this album only, and the next best takes its place."
+        : a.best
         ? "The year's best photos of people, picked automatically: faces to the camera, eyes open, sharp, one per " +
           "moment, and no one person filling it. Your favourites come first. A photo that shouldn't be here? " +
           "Remove it: only that photo leaves, and the next best takes its place."
@@ -137,7 +160,7 @@ async function albAddToExisting(albumId, albumName, ids) {
 async function albRemoveSelected(ids) {
   const r = route();
   if (r.view !== "albums" || !r.albumId || !ids.length) return;
-  if (typeof r.albumId === "string" && r.albumId.startsWith("best-")) {    // Best of: those photos only
+  if (albByPhoto(r.albumId)) {                        // Best of, people albums: those photos only
     try {
       const res = await post("/api/albums/remove", { id: r.albumId, ids });
       ALB_LIST = null;
@@ -159,7 +182,7 @@ async function albRemoveSelected(ids) {
       ALB_LIST = null;
       clearSel();
       await reloadView();
-      toast(`${fmtN(res.removed)} folder${res.removed === 1 ? "" : "s"} taken out of “${res.name}”`, "Undo", async () => {
+      toast(`${fmtN(res.removed)} day${res.removed === 1 ? "" : "s"} taken out of “${res.name}”`, "Undo", async () => {
         await post("/api/albums/restore", { undo: res.undo });
         ALB_LIST = null;
         load();

@@ -190,6 +190,13 @@ class Phone(unittest.TestCase):
             self.assertEqual(call(PHONE_PORT, "POST", "/api/albums/delete", {"id": aid}, headers=c)[0], 200)
         for path in ADMIN_GET:
             self.assertEqual(call(PHONE_PORT, "GET", path, headers=c)[0], 403, path)
+        # Undo of a Best of remove works for a Guest; putting back an occasion album's folders doesn't (taking them
+        # out is admin only too). Automatic albums can be opened (404 here: too few photos for any to exist).
+        self.assertEqual(call(PHONE_PORT, "POST", "/api/albums/restore", {"id": "best-2025", "undo": [1]},
+                              headers=c)[0], 200)
+        self.assertEqual(call(PHONE_PORT, "POST", "/api/albums/restore", {"undo": []}, headers=c)[0], 403)
+        for path in ("/api/albums/occ-dashain", "/api/albums/family", "/api/albums/grow-3"):
+            self.assertNotEqual(call(PHONE_PORT, "GET", path, headers=c)[0], 403, path)
 
     def test_admin_code_needs_a_private_network(self):
         st, _, body = call(MAIN_PORT, "POST", "/api/phone/code", {"role": "admin"})     # 127.0.0.1 isn't private
