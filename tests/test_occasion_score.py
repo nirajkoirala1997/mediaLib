@@ -2,6 +2,7 @@
 
 Run:  ./run.command unittest discover -s app/tests -v
 """
+import json
 import tempfile
 import unittest
 from datetime import date, datetime
@@ -339,6 +340,95 @@ class Gathering(unittest.TestCase):
         self.assertEqual([r["id"] for r in sc.events(self.db, day=date(2024, 10, 12))], [1])
         self.assertEqual(sc.events(self.db, day=date(2024, 10, 13)), [])
         self.assertEqual([r["id"] for r in sc.events(self.db, year=2024)], [1])
+
+
+class Storing(unittest.TestCase):
+    """event_occasion: refresh after indexing, and your decisions (accept, edit, "Not this") surviving it."""
+    setUp, tearDown, junk = Gathering.setUp, Gathering.tearDown, Gathering.junk
+    KEY = "event:2024-10-12:1"
+
+    def refresh(self):
+        ix = FakeIndex([f"{i:064x}" for i in (1, 2, 3, 4, 5)], [f"{i:064x}" for i in range(6, 13)])
+        return sc.refresh(self.db, ix, junk=self.junk, geo_name=lambda lat, lon: {"state": "Sikkim", "country": "India"})
+
+    def row(self):
+        return self.db.execute("SELECT * FROM event_occasion WHERE key = ?", (self.KEY,)).fetchone()
+
+    def regroup(self):
+        """A grouping run: the proposed proposal is replaced by a new one with the same key."""
+        with self.db:
+            self.db.execute("DELETE FROM proposal_item WHERE proposal_id = 1")
+            self.db.execute("DELETE FROM proposal WHERE id = 1")
+            self.db.execute("""INSERT INTO proposal(id, key, kind, path, place, t0, t1, status, created)
+                               VALUES (7, ?, 'event', '2024/2024-10-12 Gangtok', 'Gangtok', ?, ?, 'proposed', 0)""",
+                            (self.KEY, _ms(2024, 10, 12, 9), _ms(2024, 10, 12, 17)))
+            for mid in range(1, 16):
+                self.db.execute("INSERT INTO proposal_item(media_id, proposal_id, status) VALUES (?, 7, 'proposed')",
+                                (mid,))
+
+    def test_refresh_stores_and_is_quiet_the_second_time(self):
+        self.assertEqual(self.refresh(), {"scored": 1, "changed": 1, "removed": 0})
+        r = self.row()
+        self.assertEqual((r["occasion"], r["name"], r["level"], r["state"], r["rules"]),
+                         ("dashain", "Dashain", "sure", "suggested", sc.RULES))
+        self.assertIn("date", json.loads(r["evidence"]))
+        updated = r["updated"]
+        self.assertEqual(self.refresh()["changed"], 0)
+        self.assertEqual(self.row()["updated"], updated)
+
+    def test_accepted_survives_a_regroup_and_new_evidence(self):
+        self.refresh()
+        sc.accept(self.db, self.KEY)
+        self.regroup()
+        with self.db:
+            self.db.execute("DELETE FROM face")                        # the evidence changes: the label doesn't
+        self.refresh()
+        r = self.row()
+        self.assertEqual((r["state"], r["occasion"], r["level"]), ("accepted", "dashain", "sure"))
+
+    def test_not_this_is_never_suggested_again(self):
+        self.refresh()
+        self.assertEqual(sc.reject(self.db, self.KEY)["rejected"], ["dashain"])
+        self.regroup()
+        self.refresh()
+        r = self.row()
+        self.assertNotEqual(r["occasion"], "dashain")
+        self.assertEqual((r["state"], json.loads(r["rejected"])), ("rejected", ["dashain"]))
+
+    def test_edit_and_undo(self):
+        self.refresh()
+        with self.assertRaises(sc.LabelError):
+            sc.edit(self.db, self.KEY, "  ")
+        with self.assertRaises(sc.LabelError):
+            sc.edit(self.db, self.KEY, "Didi's wedding", occasion="not_an_occasion")
+        sc.edit(self.db, self.KEY, "  Didi's   wedding ", occasion="wedding")
+        self.refresh()
+        r = self.row()
+        self.assertEqual((r["state"], r["name"], r["occasion"]), ("edited", "Didi's wedding", "wedding"))
+        sc.undo(self.db, self.KEY)
+        self.refresh()
+        self.assertEqual((self.row()["state"], self.row()["name"]), ("suggested", "Dashain"))
+
+    def test_gone_folders(self):
+        """A suggestion for a folder that no longer exists goes; a decision stays (the key may come back)."""
+        self.refresh()
+        with self.db:
+            self.db.execute("DELETE FROM proposal_item")
+            self.db.execute("DELETE FROM proposal")
+        self.assertEqual(self.refresh()["removed"], 1)
+        self.assertIsNone(self.row())
+        self.regroup()
+        self.refresh()
+        sc.accept(self.db, self.KEY)
+        with self.db:
+            self.db.execute("DELETE FROM proposal_item")
+            self.db.execute("DELETE FROM proposal")
+        self.refresh()
+        self.assertEqual(self.row()["state"], "accepted")
+
+    def test_nothing_to_accept(self):
+        with self.assertRaises(sc.LabelError):
+            sc.accept(self.db, "event:nope")
 
 
 if __name__ == "__main__":

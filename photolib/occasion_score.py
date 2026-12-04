@@ -57,6 +57,7 @@ TIE = 0.15                # the two best occasions closer than this (same level)
 DAY_START_H = 4           # a day runs 04:00 -> 04:00, as in group.DAY_START_H
 
 SURE, LIKELY = "sure", "likely"
+RULES = 1                 # bump when the rules change, so stored suggestions show which rules made them
 
 
 @dataclass
@@ -216,11 +217,14 @@ def name_of(o, ev, c):
     return oc.name(o.key, ev.region)
 
 
-def score(ev):
-    """The suggestion for one event: Result(status, occasion, name, level, clues, ...)."""
+def score(ev, exclude=()):
+    """The suggestion for one event: Result(status, occasion, name, level, clues, ...). exclude: occasion keys never to
+    suggest (ones you said "Not this" to)."""
     rank = {SURE: 2, LIKELY: 1}
     cands = []
     for o in oc.OCCASIONS:
+        if o.key in exclude:
+            continue
         c = clues(ev, o)
         lvl = _level(ev, o, c)
         if lvl:
@@ -451,7 +455,7 @@ def events(db, day=None, year=None):
     checks the photos themselves); `year` those that touch the year."""
     cols = {r[1] for r in db.execute("PRAGMA table_info(proposal)")}
     edited = "edited" if "edited" in cols else "0"
-    rows = db.execute(f"""SELECT id, parent_id, kind, path, name, place, t0, t1, status, {edited} AS edited
+    rows = db.execute(f"""SELECT id, key, parent_id, kind, path, name, place, t0, t1, status, {edited} AS edited
                           FROM proposal WHERE kind IN ('event', 'trip') AND status IN ('proposed', 'approved')
                           AND t0 IS NOT NULL ORDER BY t0, id""").fetchall()
     trips = {r["id"] for r in rows if r["kind"] == "trip"}
@@ -461,7 +465,7 @@ def events(db, day=None, year=None):
             continue
         u = units.get(r["path"])
         if u is None:
-            units[r["path"]] = {"ids": [r["id"]], "kind": r["kind"], "path": r["path"], "place": r["place"],
+            units[r["path"]] = {"ids": [r["id"]], "key": r["key"], "kind": r["kind"], "path": r["path"], "place": r["place"],
                                 "t0": r["t0"], "t1": r["t1"] or r["t0"], "edited": r["edited"]}
         else:
             u["ids"].append(r["id"])
@@ -482,6 +486,126 @@ def events(db, day=None, year=None):
         out.append(u)
     out.sort(key=lambda u: (u["t0"], u["id"]))
     return out
+
+
+# ---------- stored labels (event_occasion) ----------
+
+class LabelError(Exception):
+    pass
+
+
+def _now():
+    import time
+    return int(time.time() * 1000)
+
+
+def refresh(db, clip_index=None, junk=None, geo_name=None, progress=None, stop=None):
+    """Score every folder and store what changed. Runs after indexing (auto._index): new faces, text or image vectors
+    can turn a "none" or "waiting" into a label. Labels you accepted or edited are left alone; occasions you rejected
+    are never suggested again. Returns {"scored", "changed", "removed"}.
+    Nothing here renames a folder: accepting a label in Review does that, never this run (or auto mode)."""
+    if not _has(db, "event_occasion"):
+        return {"scored": 0, "changed": 0, "removed": 0}
+    junk = junk or _default_junk()
+    stored = {r["key"]: r for r in db.execute("SELECT * FROM event_occasion")}
+    seen, changed, n = set(), 0, 0
+    for u in events(db):
+        if stop and stop():
+            return {"scored": n, "changed": changed, "removed": 0, "stopped": True}
+        key, old = u["key"], stored.get(u["key"])
+        seen.add(key)
+        if old is not None and old["state"] in ("accepted", "edited"):
+            continue
+        ev = evidence(db, u["ids"], clip_index, junk=junk, geo_name=geo_name, folder_named=u["named"])
+        if not ev.photos:
+            continue
+        n += 1
+        rejected = json.loads(old["rejected"]) if old is not None and old["rejected"] else []
+        res = score(ev, exclude=rejected)
+        row = {"key": key, "path": u["path"], "status": res.status, "occasion": res.occasion, "name": res.name,
+               "level": res.level, "evidence": json.dumps(res.clues, ensure_ascii=False, sort_keys=True, default=str)
+               if res.clues else None}
+        # "rejected" stays until a new suggestion replaces the one you turned down
+        row["state"] = "rejected" if (old is not None and old["state"] == "rejected" and res.status != "labelled") \
+            else "suggested"
+        if old is not None and all(old[k] == v for k, v in row.items()) and old["rules"] == RULES:
+            continue
+        with db:
+            db.execute("""INSERT INTO event_occasion(key, path, status, occasion, name, level, evidence, state, rejected,
+                                                     rules, updated)
+                          VALUES (:key, :path, :status, :occasion, :name, :level, :evidence, :state, :rejected, :rules,
+                                  :updated)
+                          ON CONFLICT(key) DO UPDATE SET path = excluded.path, status = excluded.status,
+                            occasion = excluded.occasion, name = excluded.name, level = excluded.level,
+                            evidence = excluded.evidence, state = excluded.state, rules = excluded.rules,
+                            updated = excluded.updated""",
+                       {**row, "rejected": json.dumps(rejected) if rejected else None, "rules": RULES,
+                        "updated": _now()})
+        changed += 1
+    # Suggestions for folders that no longer exist go; your own decisions stay (the key can come back after a
+    # regroup, and a rejection must still hold then).
+    gone = [k for k, r in stored.items() if k not in seen and r["state"] == "suggested"]
+    with db:
+        for k in gone:
+            db.execute("DELETE FROM event_occasion WHERE key = ? AND state = 'suggested'", (k,))
+    out = {"scored": n, "changed": changed, "removed": len(gone)}
+    if progress:
+        progress(f"occasions: {json.dumps(out)}")
+    return out
+
+
+def _stored(db, key):
+    r = db.execute("SELECT * FROM event_occasion WHERE key = ?", (key,)).fetchone()
+    if r is None:
+        raise LabelError(f"no occasion stored for {key}")
+    return r
+
+
+def accept(db, key):
+    """Keep the suggestion. (Review then renames the folder through proposals.rename; this only records it.)"""
+    with db:
+        r = _stored(db, key)
+        if r["status"] != "labelled" or not r["occasion"]:
+            raise LabelError("nothing suggested to accept")
+        db.execute("UPDATE event_occasion SET state = 'accepted', updated = ? WHERE key = ?", (_now(), key))
+    return {"ok": True, "name": r["name"]}
+
+
+def edit(db, key, name, occasion=None):
+    """Your own words for what it was ("Didi's wedding"), optionally one of the occasions (for Memories and Search)."""
+    if not isinstance(name, str) or not name.strip() or len(name) > 120:
+        raise LabelError("name: 1-120 characters")
+    if occasion is not None and occasion not in oc.BY_KEY:
+        raise LabelError(f"unknown occasion {occasion!r}")
+    name = re.sub(r"\s+", " ", name).strip()
+    with db:
+        _stored(db, key)
+        db.execute("""UPDATE event_occasion SET state = 'edited', name = ?, occasion = ?, updated = ?
+                      WHERE key = ?""", (name, occasion, _now(), key))
+    return {"ok": True}
+
+
+def reject(db, key):
+    """"Not this": the suggested occasion is never suggested for this folder again. The next refresh may find
+    another one."""
+    with db:
+        r = _stored(db, key)
+        if not r["occasion"]:
+            raise LabelError("nothing suggested to reject")
+        rejected = sorted(set(json.loads(r["rejected"] or "[]")) | {r["occasion"]})
+        db.execute("""UPDATE event_occasion SET state = 'rejected', status = 'none', occasion = NULL, name = NULL,
+                      level = NULL, evidence = NULL, rejected = ?, updated = ? WHERE key = ?""",
+                   (json.dumps(rejected), _now(), key))
+    return {"ok": True, "rejected": rejected}
+
+
+def undo(db, key):
+    """Back to a plain suggestion (an accepted or edited label becomes the next refresh's to decide again).
+    Rejections are kept."""
+    with db:
+        _stored(db, key)
+        db.execute("UPDATE event_occasion SET state = 'suggested', rules = 0, updated = ? WHERE key = ?", (_now(), key))
+    return {"ok": True}
 
 
 def connect_readonly():
@@ -545,7 +669,12 @@ def main(argv=None):
     rp = sub.add_parser("report", help="what would be suggested for every folder (dry run, nothing is stored)")
     rp.add_argument("--year", type=int)
     rp.add_argument("--json", action="store_true")
+    sub.add_parser("refresh", help="score every folder and store the suggestions (as after indexing)")
     a = ap.parse_args(argv)
+    if a.cmd == "refresh":
+        from . import db as pdb
+        print(json.dumps(refresh(pdb.connect(), _clip())))
+        return
     db, ix = connect_readonly(), _clip()
     if a.cmd == "check":
         print(f"{a.day}: festivals that day: {oc.festivals_on(a.day) or 'none'}")

@@ -126,6 +126,12 @@ def _index(db, progress, step=None, stop=None):
                 out["ocr"] = ocr.index(db, progress=quiet, step=sub("ocr_index"), stop=stop)
         except Exception as e:
             out["ocr"] = f"skipped ({type(e).__name__}: {e})"
+        try:                                                   # what each folder was (Dashain, a wedding): suggestions
+            from . import clip, occasion_score                 # only, never a rename
+            if not (stop and stop()):
+                out["occasions"] = occasion_score.refresh(db, clip.get(), stop=stop)
+        except Exception as e:
+            out["occasions"] = f"skipped ({type(e).__name__}: {e})"
     _say(progress, f"index: {json.dumps(out)}")
     return out
 

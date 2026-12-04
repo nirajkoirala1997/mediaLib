@@ -169,6 +169,20 @@ CREATE TABLE IF NOT EXISTS review_pin (        -- one photo's decision
   from_key   TEXT,                             -- where the grouping had it before the first edit (for "put back")
   created    INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS event_occasion (    -- what a folder was (Dashain, a wedding): photolib/occasion_score.py
+  key       TEXT PRIMARY KEY,                  -- the folder's proposal key (its first proposal), like review_override
+  path      TEXT,                              -- the folder when last scored (for showing; the key is the identity)
+  status    TEXT NOT NULL,                     -- what scoring found: labelled | none | waiting | too_close | kept_name
+  occasion  TEXT,                              -- occasions.py key; NULL: nothing to say (or your own words, edited)
+  name      TEXT,                              -- "Dashain", "Mira's birthday", or the name you typed
+  level     TEXT,                              -- sure | likely (labelled only)
+  evidence  TEXT,                              -- JSON: the clues behind it, shown as "why"
+  state     TEXT NOT NULL DEFAULT 'suggested', -- suggested | accepted | edited | rejected; accepted and edited are
+                                               -- never changed by a later run
+  rejected  TEXT,                              -- JSON list of occasions you said "Not this" to: never suggested again
+  rules     INTEGER NOT NULL,                  -- occasion_score.RULES when scored
+  updated   INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS review_group (      -- an event made by hand (split)
   key        TEXT PRIMARY KEY,
   kind       TEXT NOT NULL,
