@@ -57,6 +57,18 @@ CREATE TABLE IF NOT EXISTS face_group_run (
   groups    INTEGER NOT NULL
 );
 
+-- How good each face looks (photolib/face_quality.py, buffalo_l's 3D 68-point and 2D 106-point models): for the best photo.
+CREATE TABLE IF NOT EXISTS face_quality (
+  face_id  INTEGER PRIMARY KEY REFERENCES face(id) ON DELETE CASCADE,
+  yaw      REAL,                               -- degrees, head turned left/right (0 = facing the camera)
+  pitch    REAL,                               -- degrees, head tilted up/down
+  roll     REAL,                               -- degrees, head leaning sideways
+  eyes     REAL,                               -- the less open eye: height / width (open about 0.25, shut 0.10-0.14)
+  smile    REAL,                               -- mouth width / outer-eye distance (wider = bigger smile)
+  sharp    REAL,                               -- Laplacian variance of the face at 128 px (higher = sharper)
+  at       INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS face_scan (
   content_hash TEXT PRIMARY KEY,
   faces        INTEGER NOT NULL,

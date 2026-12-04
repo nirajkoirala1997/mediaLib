@@ -1,0 +1,164 @@
+"""Face quality: the geometry on 68 points, the resumable index and the photo score.
+Temp DB, synthetic points and a fake model only; never the real library or the real models."""
+import math
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageFilter
+
+from photolib import db as pdb, face_quality as Q
+
+
+def face(yaw=0.0, pitch=0.0, roll=0.0, eye_gap=9.0, mouth=45.0):
+    """68 points of a simple face looking at the camera (x right, y down, z depth), then turned."""
+    p = np.zeros((68, 3))
+    for i0, cx in ((36, -30.0), (42, 30.0)):                # each eye: corner, 2 upper, corner, 2 lower
+        p[i0:i0 + 6] = [[cx - 10, 0, 0], [cx - 4, -eye_gap / 2, 0], [cx + 4, -eye_gap / 2, 0],
+                        [cx + 10, 0, 0], [cx + 4, eye_gap / 2, 0], [cx - 4, eye_gap / 2, 0]]
+    p[27] = [0, -5, 0]
+    lean = math.tan(math.radians(Q.PITCH_LEVEL))
+    p[8] = [0, 85, 90 * lean]                               # the chin: as far back as a level face reads
+    p[48], p[54] = [-mouth / 2, 50, 0], [mouth / 2, 50, 0]
+    y, x, z = (math.radians(a) for a in (yaw, pitch, roll))
+    Ry = np.array([[math.cos(y), 0, -math.sin(y)], [0, 1, 0], [math.sin(y), 0, math.cos(y)]])
+    Rx = np.array([[1, 0, 0], [0, math.cos(x), -math.sin(x)], [0, math.sin(x), math.cos(x)]])
+    Rz = np.array([[math.cos(z), -math.sin(z), 0], [math.sin(z), math.cos(z), 0], [0, 0, 1]])
+    return p @ (Rz @ Ry @ Rx).T
+
+
+def eyes106(height=0.25, right=None):
+    """106 points with two eyes drawn as 10-point outlines, 40 px wide; height is a share of the width."""
+    q = np.zeros((106, 2))
+    for i0, cx, hh in ((33, -30, height), (87, 30, height if right is None else right)):
+        t = np.linspace(0, 2 * math.pi, 10, endpoint=False)
+        q[i0:i0 + 10] = np.stack([cx + 20 * np.cos(t), 20 * hh * np.sin(t)], 1)
+    return q
+
+
+class Geometry(unittest.TestCase):
+    def test_level_face_is_straight_on(self):
+        y, p, r = Q.pose(face())
+        self.assertAlmostEqual(y, 0, places=6)
+        self.assertAlmostEqual(p, 0, places=6)
+        self.assertAlmostEqual(r, 0, places=6)
+
+    def test_turned_tilted_leaning(self):
+        self.assertAlmostEqual(abs(Q.pose(face(yaw=40))[0]), 40, delta=1)
+        self.assertAlmostEqual(abs(Q.pose(face(roll=20))[2]), 20, delta=1)
+        self.assertGreater(abs(Q.pose(face(pitch=30))[1]), 25)
+
+    def test_eyes_closed_read_low(self):
+        self.assertAlmostEqual(Q.eyes_open(eyes106()), 0.25, delta=0.02)
+        self.assertLess(Q.eyes_open(eyes106(height=0.05)), 0.07)
+        self.assertLess(Q.eyes_open(eyes106(right=0.05)), 0.07)        # one shut eye is enough
+        turned = eyes106()
+        turned[33:43] = turned[33:43] @ np.array([[0.8, 0.6], [-0.6, 0.8]])      # a leaning head: same answer
+        self.assertAlmostEqual(Q.eyes_open(turned), 0.25, delta=0.02)
+
+    def test_a_laugh_excuses_narrow_eyes(self):
+        base = {"yaw": 0, "pitch": 0, "sharp": 1000, "eyes": 0.12}
+        self.assertLess(Q.face_score({**base, "smile": 0.55}, 0.2), 0.5)
+        self.assertGreater(Q.face_score({**base, "smile": 0.72}, 0.2), 0.8)
+
+    def test_smile_is_a_wider_mouth(self):
+        self.assertGreater(Q.smile(face(mouth=58)), Q.smile(face(mouth=42)))
+
+    def test_blur_is_less_sharp(self):
+        rng = np.random.default_rng(1)
+        im = Image.fromarray(rng.integers(0, 255, (200, 200, 3), dtype=np.uint8))
+        box = (20, 20, 180, 180)
+        self.assertGreater(Q.sharpness(im, box), 5 * Q.sharpness(im.filter(ImageFilter.GaussianBlur(4)), box))
+        self.assertEqual(Q.sharpness(im, (0, 0, 3, 3)), 0.0)                # too small to say
+
+
+class FakeLandmarks:
+    """Points for the face drawn at a box: turned when the photo is grey (to tell photos apart)."""
+    def __call__(self, im, box):
+        turned = im.getpixel((0, 0))[0] < 100
+        p = face(yaw=60 if turned else 0)
+        x1, y1, x2, y2 = box
+        return p * ((x2 - x1) / 100) + [(x1 + x2) / 2, (y1 + y2) / 2, 0], eyes106()
+
+
+class Stored(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="photolib-fq-")
+        self.dir = Path(self.tmp.name)
+        self.assertNotEqual(os.path.realpath(self.dir / "l.db"), os.path.realpath(pdb.DB_PATH))
+        self.db = pdb.connect(self.dir / "l.db")
+        rng = np.random.default_rng(2)
+        with self.db:
+            for i, shade in ((1, 200), (2, 50), (3, 200)):
+                self.db.execute("INSERT INTO media(id, rel_path, content_hash, kind, prev_ok) VALUES (?,?,?, 'image', 1)",
+                                (i, f"Photos/d/{i}.jpg", f"{i:064x}"))
+                a = rng.integers(0, 255, (600, 800, 3), dtype=np.uint8)
+                a[0, 0] = shade
+                Image.fromarray(a).save(self.dir / f"{i}.png")
+            # photo 1: one face to the camera; 2: one turned away; 3: a good face and a passer-by
+            for fid, mid, x, w in ((1, 1, 0.3, 0.2), (2, 2, 0.3, 0.2), (3, 3, 0.1, 0.2), (4, 3, 0.7, 0.03)):
+                self.db.execute("INSERT INTO face(id, media_id, x, y, w, h, source) VALUES (?,?,?,?,?,?, 'ours')",
+                                (fid, mid, x, 0.3, w, w * 4 / 3))
+        self.preview = lambda h: self.dir / f"{int(h, 16)}.png"
+
+    def tearDown(self):
+        self.db.close()
+        self.tmp.cleanup()
+
+    def run_index(self, **kw):
+        return Q.index(self.db, preview=self.preview, progress=lambda *a: None, landmarks=FakeLandmarks(), **kw)
+
+    def test_index_is_resumable(self):
+        self.assertEqual(self.run_index(limit=1)["photos"], 1)
+        self.assertEqual(self.run_index()["photos"], 2)
+        self.assertEqual(self.run_index()["photos"], 0)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM face_quality").fetchone()[0], 4)
+
+    def test_unreadable_preview_is_not_retried(self):
+        os.remove(self.dir / "1.png")
+        self.assertEqual(self.run_index()["failed"], 1)
+        self.assertIsNone(self.db.execute("SELECT yaw FROM face_quality WHERE face_id = 1").fetchone()[0])
+        self.assertEqual(self.run_index()["photos"], 0)
+
+    def test_facing_beats_turned_away_and_passers_by_dont_count(self):
+        self.run_index()
+        s = Q.scores(self.db)
+        self.assertGreater(s[1][0], s[2][0])
+        self.assertEqual(s[3][1]["faces"], 1)                                # the 3% face is a passer-by
+        self.assertAlmostEqual(s[3][0], s[1][0], delta=0.05)
+
+    def test_the_weakest_face_decides(self):
+        with self.db:                                       # photo 1 gets a second, equal-sized face that is turned away
+            self.db.execute("INSERT INTO face(id, media_id, x, y, w, h, source) VALUES (5, 1, 0.6, 0.3, 0.2, 0.27, 'ours')")
+        self.run_index()
+        with self.db:
+            self.db.execute("UPDATE face_quality SET yaw = 70 WHERE face_id = 5")
+        s = Q.scores(self.db)
+        self.assertLess(s[1][0], 0.5 * Q.scores(self.db)[3][0] + 0.2)
+        self.assertLess(s[1][1]["weakest"], 0.05)
+
+    def test_a_favourite_outranks_the_maths(self):
+        self.run_index()
+        with self.db:
+            self.db.execute("UPDATE media SET favourite = 1 WHERE id = 2")
+        s = Q.scores(self.db)
+        self.assertGreater(s[2][0], s[1][0])
+
+    def test_rejected_faces_are_ignored(self):
+        with self.db:
+            self.db.execute("UPDATE face SET source = 'rejected' WHERE id = 2")
+        self.run_index()
+        self.assertNotIn(2, Q.scores(self.db))
+
+    def test_report_page(self):
+        self.run_index()
+        page = Q.report(self.db, n=2, thumb=self.preview)
+        self.assertIn("Top 2", page)
+        self.assertEqual(page.count("type=checkbox"), 4)
+        self.assertIn("data:image/webp;base64,", page)
+
+
+if __name__ == "__main__":
+    unittest.main()
