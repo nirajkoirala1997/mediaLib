@@ -341,6 +341,8 @@ def item(mid):
         WHERE f.media_id IN (SELECT id FROM media WHERE content_hash = ?) AND p.name IS NOT NULL AND p.name <> ''
         ORDER BY p.name""", (r["content_hash"],))] if r["content_hash"] else []
     out["faces"] = item_faces(r["content_hash"])
+    from . import ocr
+    out["text"] = ocr.text_for(db(), r["content_hash"]) if r["content_hash"] else ""     # read in the photo (OCR)
     out["proposal"] = review.of_media(db(), mid)
     return out
 

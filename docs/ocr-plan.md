@@ -1,6 +1,6 @@
 # OCR: search the words in photos (plan)
 
-Status: **steps 0–4 done on branch `ocr`** (prototype; `photolib/ocr.py`; tables + index stage; setup downloads; search). Next: step 5, the page. Decided 2026-12-04: OCR is the only new model worth adding now. Captions
+Status: **steps 0–6 done on branch `ocr`**. Next: step 7, CI on all three OSes and manual checks in the browser. Decided 2026-12-04: OCR is the only new model worth adding now. Captions
 (Florence-2), speech in videos (Whisper) and an aesthetic scorer were looked at and left out for now (see
 "Not in this plan").
 
@@ -191,8 +191,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS ocr_text USING fts5(
    space after it. `server.search`: text matches first (`s` = 1, `tx` = 1), then CLIP without repeats; the same
    folder/place/date/people filters; works with no CLIP index when the text matches; hidden photos never come
    back through their text (a visible copy stands in, as elsewhere).
-5. Page: badge and Info drawer text.
-6. Docs: setup.md tables, README feature line.
+5. Page: badge and Info drawer text. **Done:** search tiles found by their text show a "Text" pill (the "Sharpest"
+   style); `/api/item/<id>` returns `text`; the Info panel shows "Text in photo" (scrolls past 12 lines, selectable)
+   with a Copy button where the browser allows the clipboard (not on a plain-http phone: select instead).
+6. Docs: setup.md tables, README feature line. **Done.**
 7. CI green on all three. Then manual checks on the Mac and the Windows VM, offline from `bundle.zip` too.
 
 Branch: `ocr` (bigger change), merged only when the user asks.

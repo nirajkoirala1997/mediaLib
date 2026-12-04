@@ -334,6 +334,13 @@ class Search(IndexBase):
         self.assertFalse({1, 4} & set(out["id"]))                                    # hidden: not even by its text
         self.assertEqual(out["tx"], [0] * len(out["id"]))
 
+    def test_item_shows_the_text(self):
+        from unittest import mock
+        from photolib import server
+        with mock.patch.object(server, "db", lambda: self.db):
+            self.assertEqual(server.item(4)["text"], "Bhatbhateni Supermarket\nTotal 1250")   # a copy: same text
+            self.assertEqual(server.item(3)["text"], "")
+
     def test_short_words_do_not_match_everything(self):
         self.assertEqual(self.search("a")["tx"], [0, 0, 0])
 

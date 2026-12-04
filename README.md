@@ -17,6 +17,8 @@ Guest codes can't move or delete anything.
 
 - **Timeline, folders and stories**: one tile per photo, a year scrubber, Live Photos and video.
 - **Search in plain words** ("sunset at the beach"), by person, place and date. All AI runs on your computer.
+- **Search the words in photos**: receipts, ID cards, wedding cards, signs and screenshots, in English and
+  Nepali/Hindi. Copy the text from the photo's Info.
 - **People**: name a face once, find every photo of them.
 - **Organise the mess**: camera-roll dumps are grouped into dated trips and events. You review the proposed
   folders first; your own folders are never touched.
@@ -53,7 +55,8 @@ folder next to `photolib/`, or choose a drive or folder (an existing library ope
 or put an existing collection in `Photos/` and press Rescan.
 Format the drive as **exFAT** to use the same library on Mac, Windows and Linux.
 
-Optional downloads (AI search ~400 MB, faces ~290 MB, place names 12 MB) make search, People and place names work.
+Optional downloads (AI search ~400 MB, faces ~290 MB, text in photos 21 MB, place names 12 MB) make search, People,
+text search and place names work.
 The face models are for **non-commercial use only**. Details, options and Windows notes: [docs/setup.md](docs/setup.md).
 
 ## Privacy

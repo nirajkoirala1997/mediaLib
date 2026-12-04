@@ -679,7 +679,8 @@ function setTile(t, i) {
   t.classList.toggle("live", !!(l?.[i] && !v[i]));
   t.classList.toggle("fav", !!f?.[i]);
   t.classList.toggle("best", !!S.D.b?.[i]);
-  t.children[1].textContent = v[i] ? dur(d[i]) : S.D.b?.[i] ? "Sharpest" : "";
+  t.classList.toggle("txt", !!(S.D.tx?.[i] && !v[i]));          // search: found by the words in the photo
+  t.children[1].textContent = v[i] ? dur(d[i]) : S.D.b?.[i] ? "Sharpest" : S.D.tx?.[i] ? "Text" : "";
   t.classList.toggle("sel", SEL.has(S.D.id[i]));
   const going = LEAVING.get(S.D.id[i]);                 // never a stale hidden tile from the pool
   t.classList.toggle("tfx-gone", going === "tfx-gone");
@@ -1386,6 +1387,7 @@ async function loadInfo(i) {
     ["Rating", it.rating ? `${it.rating} of 5 stars` : ""],
     ["Favourite", it.favourite ? "Yes" : ""],
     ["People", LB.faces.length ? "" : it.people.join(", ")],      // with faces: the "Who is this?" chips below
+    ["Text in photo", it.text || ""],                              // read by OCR, one line per row
     ["File", it.rel_path],
     ["Proposed folder", it.proposal ? `organised/${it.proposal.path}${it.proposal.status === "approved" ? " (approved)" : ""}` : ""],
     ["Why there", it.proposal?.reason || ""],
@@ -1406,6 +1408,18 @@ async function loadInfo(i) {
       a.href = `https://www.openstreetmap.org/?mlat=${it.lat}&mlon=${it.lon}#map=15/${it.lat}/${it.lon}`;
       a.target = "_blank"; a.rel = "noopener";
       dd.replaceChildren(a);
+    }
+    if (k === "Text in photo") {
+      dd.classList.add("ocr-text");
+      if (navigator.clipboard) {                                    // not on a plain-http phone: select the text instead
+        const b = el("button", "ocr-copy", "Copy");
+        b.onclick = async () => {
+          try { await navigator.clipboard.writeText(val); toast("Text copied"); } catch { toast("Couldn't copy"); }
+        };
+        d.append(dd, b);
+        dl.append(d);
+        continue;
+      }
     }
     d.append(dd);
     dl.append(d);
