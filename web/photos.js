@@ -285,6 +285,7 @@ async function load() {
       || (r.view === "albums" && !r.albumId && (D.albums?.length || 0) > 0)
       || (r.view === "people" && !r.personId && ((D.people?.length || 0) + (D.groups?.length || 0)) > 0);
     storiesSync(true);                                   // today's stories above the grid (stories.js), before layout
+    if (typeof recentSync === "function") recentSync(true);   // and "Added today" (recent.js)
     buildSections();
     scroller.scrollTop = 0;
     relayout(true);
