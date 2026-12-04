@@ -14,7 +14,7 @@ plus, for occasions that span days (a trek), "days": the event lasts that long.
 
 A label needs two kinds of clue to agree ("likely", asked as a question) and three for "sure". A festival always needs
 its date and something in the photos themselves (looks or text): a date with family around is just a family day. A
-birthday always needs its person. Festivals of one region (Losoong, Saga Dawa...) only count there. A folder you named
+birthday always needs its person and the words ("happy birthday" on a cake, card or banner). Festivals of one region (Losoong, Saga Dawa...) only count there. A folder you named
 yourself ("Meghalaya trip") only takes a "sure" suggestion. With no image index the best an
 event gets is "likely". When the two best occasions are about as strong, nothing is suggested.
 
@@ -162,8 +162,9 @@ def _level(ev, o, c):
         return None                              # Losoong in Guwahati is a December day in Guwahati
     if o.festival and "date" not in c:
         return None
-    if o.needs_person and "faces" not in c:
-        return None
+    if o.needs_person and not {"faces", "text"} <= set(c):
+        return None                              # you are in most of your own photos: a cake-ish day out with you
+                                                 # is not your birthday without "happy birthday" written somewhere
     if not ({"looks", "text"} & set(c)):
         return None                              # date, company and length alone say nothing about what happened
     n = len(c)

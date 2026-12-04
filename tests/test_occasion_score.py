@@ -86,6 +86,9 @@ class ScoreRules(unittest.TestCase):
         self.assertEqual((r.occasion, r.level, r.name), ("birthday", "sure", "Mira's birthday"))
         r = sc.score(ev(["2024-06-03"], looks={"birthday": 12}, text={"birthday": ["happy birthday"]}))
         self.assertNotEqual(r.occasion, "birthday")              # a cake but nobody named: no birthday
+        # The real library: "Niraj's birthday" from looks and one person (the owner) in most photos. Wrong.
+        r = sc.score(ev(["2021-07-02"], photos=15, looks={"birthday": 8}, person=("Niraj", 12)))
+        self.assertNotEqual(r.occasion, "birthday")
 
     def test_no_image_index_caps_at_likely(self):
         r = sc.score(ev(["2024-10-12"], text={"dashain": ["dashain"]}, family=4, indexed=0, has_index=False))
