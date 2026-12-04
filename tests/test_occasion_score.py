@@ -535,6 +535,20 @@ class Storing(unittest.TestCase):
         self.assertEqual((row["state"], row["name"], row["occasion"]), ("edited", "Dashain at Mama's", "dashain"))
         self.assertEqual([a["id"] for a in sc.albums(self.db)], ["occ-dashain"])
 
+    def test_album_restore_only_undoes_a_remove(self):
+        """Restore takes its list from the client: it may only put back an occasion this folder said "Not this" to,
+        with a name no longer than a rename allows."""
+        self.refresh()
+        before = dict(self.row())
+        sc.album_restore(self.db, [{"key": self.KEY, "state": "edited", "occasion": "tihar", "name": "Forged"}])
+        self.assertEqual(dict(self.row()), before)                            # never removed from Tihar: untouched
+        D = sc.album(self.db, "occ-dashain")
+        r = sc.album_remove(self.db, "occ-dashain", D["id"][:1])
+        sc.album_restore(self.db, [u | {"name": "x" * 500} for u in r["undo"]])
+        self.assertEqual(sc.albums(self.db), [])                              # too long a name: not restored
+        sc.album_restore(self.db, r["undo"])
+        self.assertEqual([a["id"] for a in sc.albums(self.db)], ["occ-dashain"])
+
     def test_nothing_to_accept(self):
         with self.assertRaises(sc.LabelError):
             sc.accept(self.db, "event:nope")
