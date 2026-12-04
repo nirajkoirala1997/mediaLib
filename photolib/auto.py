@@ -74,6 +74,9 @@ def index_stages():
         from . import faces
         if faces.has_models():
             out.append("face_index")
+            from . import face_quality
+            if face_quality.has_model():
+                out.append("face_quality")
     except Exception:
         pass
     try:
@@ -119,6 +122,13 @@ def _index(db, progress, step=None, stop=None):
                 out["faces"] = faces.index(db, progress=quiet, step=sub("face_index"), stop=stop)
         except Exception as e:
             out["faces"] = f"skipped ({type(e).__name__}: {e})"
+        try:                                                   # head angle, eyes, smile: for the best photo
+            from . import face_quality
+            if not (stop and stop()) and faces.has_models() and face_quality.has_model():
+                _detail(step, "face_quality", "Loading face quality model…")
+                out["face_quality"] = face_quality.index(db, progress=quiet, step=sub("face_quality"), stop=stop)
+        except Exception as e:
+            out["face_quality"] = f"skipped ({type(e).__name__}: {e})"
         try:
             from . import ocr
             if not (stop and stop()) and ocr.has_models():

@@ -1801,7 +1801,7 @@ async function pollStatus() {
     }
     if (rs.running) {
       pill.hidden = false;
-      const label = { derive: "Previews", search_index: "Search index", face_index: "Face index", ocr_index: "Text in photos" }[rs.phase];
+      const label = { derive: "Previews", search_index: "Search index", face_index: "Face index", face_quality: "Face quality", ocr_index: "Text in photos" }[rs.phase];
       pill.textContent = label && rs.phase_total ? `Rescan · ${label} ${fmtN(rs.phase_done || 0)} / ${fmtN(rs.phase_total)}`
         : rs.phase === "derive" && s.ready < s.media ? `Rescan · Previews ${fmtN(s.ready)} / ${fmtN(s.media)}`
         : label ? `Rescan · ${label}…` : rs.phase === "index" ? "Rescan · Indexing…" : "Rescanning…";
