@@ -394,7 +394,7 @@ body.in-org .head.drop { outline: 2px solid var(--accent); outline-offset: -2px;
   color: var(--ink-2); font: inherit; font-size: 12px; }
 /* Quit button and the page left behind once the server has stopped */
 #power:hover:not(:disabled) { color: var(--danger); border-color: var(--danger); }
-#stopped { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: var(--paper); color: var(--ink); text-align: center; }
+#stopped { position: fixed; inset: 0; z-index: var(--z-top); display: grid; place-items: center; background: var(--paper); color: var(--ink); text-align: center; }
 #stopped[hidden] { display: none; }
 #stopped h1 { font-size: 22px; margin: 0 0 8px; }
 #stopped p { color: var(--ink-2); font-size: 14px; }

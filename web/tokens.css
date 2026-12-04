@@ -261,6 +261,7 @@
   --z-overlay: 40;
   --z-modal: 50;
   --z-toast: 60;
+  --z-top: 70;                     /* the "Photos has stopped" page: over everything, toasts included */
   --top: 56px;
   --rail: 60px;                    /* collapsed sidebar (desktop) */
   --rail-open: 224px;
