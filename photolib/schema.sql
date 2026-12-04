@@ -299,3 +299,9 @@ CREATE TABLE IF NOT EXISTS folder_move (
   paths  TEXT NOT NULL,                          -- JSON list of [proposal id, old path, new path] (organised/ moves)
   state  TEXT NOT NULL                           -- done | undone | partly undone
 );
+
+-- A photo you took out of a "Best of" album (photolib/best_album.py): it never comes back by itself.
+CREATE TABLE IF NOT EXISTS best_removed (
+  media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+  at       INTEGER NOT NULL
+);

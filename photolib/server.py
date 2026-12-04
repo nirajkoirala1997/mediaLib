@@ -1123,8 +1123,15 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/recent":
                 return self.send_json(added_today())
             if path == "/api/albums":
-                from . import occasion_score                    # automatic albums (Dashain, School events) first
-                return self.send_json({"albums": occasion_score.albums(db()) + albums.list_albums(db())["albums"]})
+                from . import best_album, occasion_score        # automatic albums (Best of, Dashain) first
+                return self.send_json({"albums": best_album.albums(db()) + occasion_score.albums(db())
+                                       + albums.list_albums(db())["albums"]})
+            if parts[:2] == ["api", "albums"] and len(parts) == 3 and parts[2].startswith("best-"):
+                from . import best_album
+                try:
+                    return self.send_json(best_album.album(db(), parts[2]))
+                except LookupError as e:
+                    return self.send_err(404, str(e))
             if parts[:2] == ["api", "albums"] and len(parts) == 3 and parts[2].startswith("occ-"):
                 from . import occasion_score
                 try:
@@ -1545,6 +1552,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_err(403, "only an admin can take folders out of automatic albums")
                 from . import occasion_score                    # "Not this" for the folders those photos are in
                 self.send_json(occasion_score.album_remove(db(), body["id"], body.get("ids")))
+            elif path == "/api/albums/remove" and str(body.get("id", "")).startswith("best-"):
+                from . import best_album                        # those photos only, and they stay out
+                self.send_json(best_album.remove(db(), body["id"], body.get("ids")))
+            elif path == "/api/albums/restore" and str(body.get("id", "")).startswith("best-"):
+                from . import best_album
+                self.send_json(best_album.restore(db(), body.get("undo")))
             elif path == "/api/albums/restore":
                 from . import occasion_score
                 self.send_json(occasion_score.album_restore(db(), body.get("undo") or body.get("keys") or []))
@@ -1586,7 +1599,7 @@ class Handler(BaseHTTPRequestHandler):
 # What each phone role may do. Anything not listed is a 403. GETs are read only.
 # People, search and face crops were added for the mobile UI's tabs.
 PHONE_GET = re.compile(r"^/(|index\.html|web/[^/.][^/]*|api/(state|timeline|recent|folders|memories|albums|people|search)"
-                       r"|api/(item|albums|people)/\d+|face/\d+\.webp|(thumb|prev)/[0-9a-f]{64}(\.webp)?|original/\d+|video/\d+\.mp4|share/\d+\.jpg)$")
+                       r"|api/(item|albums|people)/\d+|api/albums/best-\d{4}|face/\d+\.webp|(thumb|prev)/[0-9a-f]{64}(\.webp)?|original/\d+|video/\d+\.mp4|share/\d+\.jpg)$")
 PHONE_GET_ADMIN = re.compile(r"^/api/(trash|hidden|organised|organised/(items|empty|undated|similar|dupes|approvals|tags))$")
 # Database only (ratings, rotation overrides, virtual albums): no file changes.
 PHONE_POST_GUEST = frozenset({"/api/rate", "/api/rotate", "/api/albums/create", "/api/albums/rename", "/api/albums/add",

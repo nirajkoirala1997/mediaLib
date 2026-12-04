@@ -279,15 +279,17 @@ def _people(db, ids, vec_dir=None):
     return out
 
 
-def best(db, n=40, since_ms=None, until_ms=None, gap_s=120, per_person=None, vec_dir=None):
+def best(db, n=40, since_ms=None, until_ms=None, gap_s=120, per_person=None, vec_dir=None, sc=None, only=None,
+         people=None):
     """The n best photo ids, one per moment: never two from the same burst (near-duplicate group) or within gap_s
     seconds of each other, and with per_person set, at most that many photos of any one person (named, a saved
     group, or faces alike enough), so the most photographed child doesn't fill the album. since_ms/until_ms: a
-    period, by when the photo was taken."""
-    sc = scores(db)
-    if not sc:
+    period, by when the photo was taken. sc, people: scores() and _people() already worked out (several picks from
+    one request); only: the photo ids allowed (say, the ones not in the Trash or taken out by hand)."""
+    sc = scores(db) if sc is None else sc
+    ids = [m for m in sc if only is None or m in only]
+    if not ids:
         return []
-    ids = list(sc)
     info = {}
     for k in range(0, len(ids), 900):
         chunk = ids[k:k + 900]
@@ -295,7 +297,9 @@ def best(db, n=40, since_ms=None, until_ms=None, gap_s=120, per_person=None, vec
                                 LEFT JOIN near_dupe_item d ON d.content_hash = m.content_hash
                                 WHERE m.id IN ({','.join('?' * len(chunk))})""", chunk):
             info[r[0]] = (r[1], r[2])
-    people = _people(db, ids, vec_dir) if per_person else {}
+    if per_person and people is None:
+        people = _people(db, ids, vec_dir)
+    people = people or {}
     picked, groups, times, count = [], set(), [], {}
     for mid in sorted(ids, key=lambda m: -sc[m][0]):
         t, g = info.get(mid, (None, None))

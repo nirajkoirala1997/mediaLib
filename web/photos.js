@@ -60,9 +60,9 @@ function route() {
   if (h === "memories") return { view: "memories", eventId: null, folder: "MEM" };
   if (h.startsWith("memories/")) return { view: "memories", eventId: Number(h.slice(9)) || null, folder: h };
   if (h === "albums") return { view: "albums", albumId: null, folder: "ALB" };
-  if (h.startsWith("albums/")) {                                   // a number, or "occ-dashain" (an automatic album)
+  if (h.startsWith("albums/")) {                // a number, or "occ-dashain" / "best-2025" (an automatic album)
     const a = h.slice(7);
-    return { view: "albums", albumId: /^occ-[a-z_]+$/.test(a) ? a : Number(a) || null, folder: h };
+    return { view: "albums", albumId: /^(occ-[a-z_]+|best-\d{4})$/.test(a) ? a : Number(a) || null, folder: h };
   }
   if (h === "people") return { view: "people", personId: null, folder: "PPL" };
   if (h.startsWith("people/")) return { view: "people", personId: Number(h.slice(7)) || null, folder: h };
