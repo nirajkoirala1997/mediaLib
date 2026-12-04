@@ -78,6 +78,7 @@
 
 Adapted from kairothq/claude-photo-sorter scripts/server.py (MIT).
 """
+import contextlib
 import datetime
 import html as _html
 import json
@@ -199,6 +200,14 @@ def db():
     if not hasattr(_local, "con"):
         _local.con = connect()
     return _local.con
+
+
+def close_db():
+    """Close this thread's connection. Each browser connection gets its own handler thread, so without this every
+    one that ended left an open database behind (Quit then warned about them: ResourceWarning)."""
+    con = _local.__dict__.pop("con", None)
+    if con is not None:
+        con.close()
 
 
 def timeline(fav_only=False, extra="", args=(), order="taken_ms IS NULL, taken_ms DESC, rel_path DESC"):
@@ -840,6 +849,12 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "photolib"
     SESSION = "local"                                   # PhoneHandler: "phone"
+
+    def finish(self):                                   # the browser's connection is done: so is this thread
+        try:
+            super().finish()
+        finally:
+            close_db()
 
     def _hosts(self):
         return {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
@@ -2533,7 +2548,7 @@ def main():
         IMPORTER = upload.Importer(connect)
         global PHONE
         PHONE = phone.Phone(PhoneHandler)
-        with connect() as c:                            # uploads the last run didn't finish rendering
+        with contextlib.closing(connect()) as c:        # uploads the last run didn't finish rendering
             for (mid,) in c.execute("SELECT id FROM media WHERE rel_path LIKE ? AND (thumb_ok = 0 OR prev_ok = 0) "
                                     "AND error IS NULL", (upload.INBOX + "/%",)):
                 IMPORTER.add(mid)
