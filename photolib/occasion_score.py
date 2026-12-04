@@ -825,21 +825,39 @@ def album_remove(db, album_id, ids):
                                    WHERE i.media_id IN ({','.join('?' * len(chunk))})""", chunk):
             if k in labelled:
                 hit.add(k)
+    # What each folder was before, for Undo: a refresh before Undo re-scores a rejected folder without this occasion,
+    # and a label you accepted or edited must come back as yours, so the keys alone aren't enough.
+    undo = [dict(db.execute("SELECT key, state, status, occasion, name, level FROM event_occasion WHERE key = ?",
+                            (k,)).fetchone()) for k in sorted(hit)]
     for k in sorted(hit):
         reject(db, k)
-    return {"removed": len(hit), "name": _album_name(key), "keys": sorted(hit)}
+    return {"removed": len(hit), "name": _album_name(key), "keys": sorted(hit), "undo": undo}
 
 
-def album_restore(db, keys):
-    """Undo album_remove: those folders' suggestions come back (the occasion leaves their "Not this" list)."""
+_RESTORABLE = ("suggested", "accepted", "edited")
+
+
+def album_restore(db, undo):
+    """Undo album_remove: each folder gets back exactly what it had (from album_remove's undo list), and the occasion
+    leaves its "Not this" list. Plain keys (older clients) still work while the row is untouched since Remove."""
     with db:
-        for k in keys:
-            r = db.execute("SELECT occasion, rejected, state FROM event_occasion WHERE key = ?", (k,)).fetchone()
-            if r is None or r["state"] != "rejected" or not r["occasion"]:
+        for u in undo if isinstance(undo, list) else []:
+            if isinstance(u, str):
+                r = db.execute("SELECT key, occasion, status, name, level FROM event_occasion WHERE key = ?",
+                               (u,)).fetchone()
+                if r is None or not r["occasion"]:
+                    continue
+                u = dict(r) | {"state": "suggested"}
+            if not isinstance(u, dict) or u.get("occasion") not in oc.BY_KEY or u.get("state") not in _RESTORABLE:
                 continue
-            left = [x for x in json.loads(r["rejected"] or "[]") if x != r["occasion"]]
-            db.execute("UPDATE event_occasion SET state = 'suggested', rejected = ?, updated = ? WHERE key = ?",
-                       (json.dumps(left) if left else None, _now(), k))
+            r = db.execute("SELECT rejected FROM event_occasion WHERE key = ?", (u.get("key"),)).fetchone()
+            if r is None:
+                continue
+            left = [x for x in json.loads(r["rejected"] or "[]") if x != u["occasion"]]
+            db.execute("""UPDATE event_occasion SET state = ?, status = ?, occasion = ?, name = ?, level = ?,
+                          rejected = ?, updated = ? WHERE key = ?""",
+                       (u["state"], u.get("status") or "labelled", u["occasion"], u.get("name"), u.get("level"),
+                        json.dumps(left) if left else None, _now(), u["key"]))
     return {"ok": True}
 
 

@@ -1547,7 +1547,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(occasion_score.album_remove(db(), body["id"], body.get("ids")))
             elif path == "/api/albums/restore":
                 from . import occasion_score
-                self.send_json(occasion_score.album_restore(db(), body.get("keys") or []))
+                self.send_json(occasion_score.album_restore(db(), body.get("undo") or body.get("keys") or []))
             elif path == "/api/albums/remove":
                 self.send_json(albums.remove_items(db(), body.get("id"), body.get("ids")))
             elif path == "/api/albums/delete":

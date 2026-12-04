@@ -140,7 +140,7 @@ async function albRemoveSelected(ids) {
       clearSel();
       await reloadView();
       toast(`${fmtN(res.removed)} folder${res.removed === 1 ? "" : "s"} taken out of “${res.name}”`, "Undo", async () => {
-        await post("/api/albums/restore", { keys: res.keys });
+        await post("/api/albums/restore", { undo: res.undo });
         ALB_LIST = null;
         load();
       });

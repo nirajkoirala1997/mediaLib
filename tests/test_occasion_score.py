@@ -510,7 +510,7 @@ class Storing(unittest.TestCase):
         self.refresh()
         D = sc.album(self.db, "occ-dashain")
         r = sc.album_remove(self.db, "occ-dashain", D["id"][:2])
-        sc.album_restore(self.db, r["keys"])
+        sc.album_restore(self.db, r["keys"])                                   # older clients send keys
         self.assertEqual([a["id"] for a in sc.albums(self.db)], ["occ-dashain"])
         self.assertIsNone(self.row()["rejected"])
         self.assertEqual(sc.album_remove(self.db, "occ-dashain", [999999])["removed"], 0)   # not in it: nothing
@@ -521,7 +521,7 @@ class Storing(unittest.TestCase):
         D = sc.album(self.db, "occ-dashain")
         r = sc.album_remove(self.db, "occ-dashain", D["id"][:1])
         self.refresh()
-        sc.album_restore(self.db, r["keys"])
+        sc.album_restore(self.db, r["undo"])
         self.assertEqual([a["id"] for a in sc.albums(self.db)], ["occ-dashain"])
 
     def test_album_undo_keeps_your_own_label(self):
@@ -530,7 +530,7 @@ class Storing(unittest.TestCase):
         sc.edit(self.db, self.KEY, "Dashain at Mama's", occasion="dashain")
         D = sc.album(self.db, "occ-dashain")
         r = sc.album_remove(self.db, "occ-dashain", D["id"][:1])
-        sc.album_restore(self.db, r["keys"])
+        sc.album_restore(self.db, r["undo"])
         row = self.row()
         self.assertEqual((row["state"], row["name"], row["occasion"]), ("edited", "Dashain at Mama's", "dashain"))
         self.assertEqual([a["id"] for a in sc.albums(self.db)], ["occ-dashain"])
