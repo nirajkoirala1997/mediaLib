@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter
 
-from photolib import db as pdb, face_quality as Q
+from photolib import db as pdb, face_quality as Q, faces
 
 
 def face(yaw=0.0, pitch=0.0, roll=0.0, eye_gap=9.0, mouth=45.0):
@@ -213,6 +213,36 @@ class Stored(unittest.TestCase):
         picked = Q.best(self.db, gap_s=0, per_person=1, vec_dir=self.dir / "v")
         self.assertEqual(len(picked), 2)
         self.assertIn(2, picked)
+
+    def test_face_grouping_is_cached_until_faces_change(self):
+        v = np.zeros((4, 512), np.float16)
+        v[0, 0] = v[2, 0] = 1
+        v[1, 1] = v[3, 2] = 1
+        (self.dir / "v").mkdir()
+        np.save(self.dir / "v" / "faces.f16.npy", v)
+        with self.db:
+            for fid in range(1, 5):
+                self.db.execute("UPDATE face SET vec_row = ? WHERE id = ?", (fid - 1, fid))
+        calls, real = [], faces._cluster
+        faces._cluster = lambda *a, **k: calls.append(1) or real(*a, **k)
+        self.addCleanup(setattr, faces, "_cluster", real)
+        Q._PEOPLE_CACHE.clear()
+        first = Q._people(self.db, [1, 2, 3], self.dir / "v")
+        other = pdb.connect(self.dir / "l.db")             # the server: a connection per handler thread
+        self.addCleanup(other.close)
+        self.assertEqual(Q._people(other, [1, 2, 3], self.dir / "v"), first)
+        self.assertEqual(len(calls), 1)
+        self.run_index()                                    # face quality measured: the grouping still holds
+        Q._people(self.db, [1, 2, 3], self.dir / "v")
+        self.assertEqual(len(calls), 1)
+        with self.db:
+            self.db.execute("INSERT INTO person(id, name) VALUES (1, 'Mira')")
+            self.db.execute("UPDATE face SET person_id = 1 WHERE id = 1")
+        named = Q._people(self.db, [1, 2, 3], self.dir / "v")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(named[1], {1})
+        Q._people(self.db, [1, 2], self.dir / "v")          # other photos asked about: worked out for them
+        self.assertEqual(len(calls), 3)
 
     def test_rejected_faces_are_ignored(self):
         with self.db:

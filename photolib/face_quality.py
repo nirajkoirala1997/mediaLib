@@ -18,6 +18,7 @@ import html
 import json
 import math
 import sys
+import threading
 import time
 
 import numpy as np
@@ -235,8 +236,14 @@ def _stamp(db):
                              coalesce(sum(coalesce(score, 0)), 0) FROM face""").fetchone()
     m = db.execute("SELECT coalesce(sum(id * favourite), 0), coalesce(sum(id * coalesce(rating, 0)), 0) FROM media "
                    "WHERE favourite != 0 OR coalesce(rating, 0) != 0").fetchone()
-    # id(db) too: every in-memory database has the same (empty) path.
-    return (id(db), db.execute("PRAGMA database_list").fetchone()[2], *q, *f, *m)
+    return (_db_key(db), *q, *f, *m)
+
+
+def _db_key(db):
+    """Which database: its file, so each request's own connection (one per handler thread) shares the cache. An
+    in-memory database has no file (the path is empty for all of them), so there it is the connection itself."""
+    path = db.execute("PRAGMA database_list").fetchone()[2]
+    return path or ("memory", id(db))
 
 
 def scores(db):
@@ -291,7 +298,37 @@ def _scores(db):
 
 # ---------- picking the best ----------
 
+_PEOPLE_CACHE, _PEOPLE_LOCK, _PEOPLE_KEEP = {}, threading.Lock(), 8
+
+
+def _faces_stamp(db):
+    """What _people() depends on: the face rows (found, rejected, scored, named or moved between people, and which
+    vector each one has). Face quality measurements are not in it, so the background scoring doesn't throw the
+    grouping away."""
+    return (_db_key(db), *db.execute("""SELECT count(*), coalesce(max(id), 0), coalesce(sum(source = 'rejected'), 0),
+                                               coalesce(sum(id * coalesce(person_id, 0)), 0),
+                                               coalesce(sum(coalesce(score, 0)), 0), coalesce(sum(id * coalesce(vec_row, -1)), 0)
+                                        FROM face""").fetchone())
+
+
 def _people(db, ids, vec_dir=None):
+    """Cached _people_now(): grouping the faces that have no person yet takes seconds on a large library, and the
+    Albums page needs it on every visit. Worked out again only when the faces or the photos asked about change.
+    Callers must not change what it returns."""
+    key = (_faces_stamp(db), str(vec_dir), hash(tuple(ids)), len(ids))
+    with _PEOPLE_LOCK:
+        hit = _PEOPLE_CACHE.get(key)
+    if hit is not None and hit[0] == list(ids):
+        return hit[1]
+    out = _people_now(db, ids, vec_dir)
+    with _PEOPLE_LOCK:
+        if len(_PEOPLE_CACHE) >= _PEOPLE_KEEP:
+            _PEOPLE_CACHE.pop(next(iter(_PEOPLE_CACHE)))
+        _PEOPLE_CACHE[key] = (list(ids), out)
+    return out
+
+
+def _people_now(db, ids, vec_dir=None):
     """{media id: {person key}} for these photos. A named person or a saved "Unnamed N" group is its person id;
     a face in no group yet is grouped here by its vector, at the People page's own level (faces.GROUP), so a
     person is shared out before anyone has been named."""
