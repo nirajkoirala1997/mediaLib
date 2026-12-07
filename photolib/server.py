@@ -2666,6 +2666,8 @@ def main():
                 IMPORTER.add(mid)
         people.BACKGROUND = True                           # People never waits on a recompute (served, then refreshed)
         people.warm()
+        from . import best_album
+        best_album.warm()                              # Albums: scores and face grouping cached before the first visit
     _server = ExclusiveHTTPServer((HOST, PORT), Handler)
     _server.daemon_threads = True
     if not waiting and (PORT == 8765 or not PIDFILE.exists()):   # a side server (tests, PHOTOLIB_PORT) doesn't take it over

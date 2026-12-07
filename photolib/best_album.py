@@ -5,11 +5,13 @@ Photo by photo, unlike the occasion albums: removing a photo takes out that phot
 rather than a few mediocre ones.
 """
 import math
+import threading
 import time
 from datetime import datetime
 
 from . import face_quality as Q
 from . import smart_meta as S
+from .db import connect
 from .organize import VISIBLE, live_paired
 
 PREFIX = "best-"
@@ -59,6 +61,21 @@ def _pick(db, sc, years, seen, y, people=None):
                   sc=sc, only=seen, people=people)
 
 
+def warm():
+    """Server start, in the background: work out the Best of albums once, so the scores and the face grouping are
+    cached before the Albums page is first opened. Best effort: a failure here only means the first visit is slow."""
+    def run():
+        try:
+            con = connect()
+            try:
+                albums(con)
+            finally:
+                con.close()
+        except Exception:
+            pass
+    threading.Thread(target=run, daemon=True, name="photolib-albums-warm").start()
+
+
 def albums(db):
     """[{id, name, n, cover, t0, t1, auto: true, best: true}], newest year first, for the Albums page."""
     sc, years, seen = _candidates(db)
@@ -93,7 +110,8 @@ def album(db, album_id):
     """One year's album, columnar like albums.get_album: newest first."""
     y = _year(album_id)
     sc, years, seen = _candidates(db)
-    rows = sorted(_rows(db, _pick(db, sc, years, seen, y)), key=lambda r: -(r["taken_ms"] or 0))
+    people = Q._people(db, sorted(seen)) if seen else {}  # asked as albums() asks: one cached grouping for both
+    rows = sorted(_rows(db, _pick(db, sc, years, seen, y, people)), key=lambda r: -(r["taken_ms"] or 0))
     d = columns(rows)
     d["album"] = {"id": album_id, "name": f"Best of {y}", "n": len(rows), "auto": True, "best": True}
     return d
