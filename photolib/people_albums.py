@@ -17,6 +17,7 @@ from datetime import datetime
 
 from . import best_album as B
 from . import face_quality as Q
+from . import smart_meta as S
 from .organize import VISIBLE
 
 OK = 0.5             # good enough to be in a people album: faces fine, perhaps not perfect (Best of wants 0.7)
@@ -189,7 +190,7 @@ def albums(db, covers=()):
             fresh = next((r for r in rows if r["content_hash"] not in used), rows[0])
             rows = [fresh] + [r for r in rows if r is not fresh]
             used.add(fresh["content_hash"])
-            out.append(_card(aid, name, picked, rows))
+            out.append(S.enrich(db, _card(aid, name, picked, rows), rows))
     return out
 
 

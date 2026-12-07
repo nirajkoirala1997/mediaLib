@@ -9,6 +9,7 @@ import time
 from datetime import datetime
 
 from . import face_quality as Q
+from . import smart_meta as S
 from .organize import VISIBLE, live_paired
 
 PREFIX = "best-"
@@ -71,6 +72,7 @@ def albums(db):
         ts = [r["taken_ms"] // 1000 for r in rows if r["taken_ms"] is not None]
         out.append({"id": f"{PREFIX}{y}", "name": f"Best of {y}", "n": len(rows), "cover": rows[0]["content_hash"],
                     "t0": min(ts) if ts else None, "t1": max(ts) if ts else None, "auto": True, "best": True})
+        S.enrich(db, out[-1], rows)
     return out
 
 

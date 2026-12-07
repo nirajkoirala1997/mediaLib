@@ -1585,7 +1585,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(albums.add_items(db(), body.get("id"), body.get("ids")))
             elif path == "/api/albums/remove" and str(body.get("id", "")).startswith("occ-"):
                 if getattr(self, "_phone_role", None) == phone.GUEST:   # "Not this" is a Review decision: admin only
-                    return self.send_err(403, "only an admin can take folders out of automatic albums")
+                    return self.send_err(403, "only an admin can take folders out of Smart Albums")
                 from . import occasion_score                    # "Not this" for the folders those photos are in
                 self.send_json(occasion_score.album_remove(db(), body["id"], body.get("ids")))
             elif path == "/api/albums/remove" and str(body.get("id", "")).startswith("best-"):
@@ -1601,7 +1601,7 @@ class Handler(BaseHTTPRequestHandler):
                 from . import people_albums
                 self.send_json(people_albums.restore(db(), body["id"], body.get("undo")))
             elif path == "/api/albums/restore" and getattr(self, "_phone_role", None) == phone.GUEST:
-                return self.send_err(403, "only an admin can put folders back in automatic albums")
+                return self.send_err(403, "only an admin can put folders back in Smart Albums")
             elif path == "/api/albums/restore":
                 from . import occasion_score
                 self.send_json(occasion_score.album_restore(db(), body.get("undo") or body.get("keys") or []))

@@ -4,7 +4,7 @@
    clearSel, load, route, askText (organised.js). */
 
 let ALB_LIST = null;
-// Automatic albums of photos, not folders (Best of, the people albums): Remove takes out the photo only.
+// Smart Albums (API: auto: true) of photos, not folders (Best of, the people albums): Remove takes out the photo only.
 const albByPhoto = id => typeof id === "string" && !id.startsWith("occ-");
 const ALB_PEOPLE_TEXT = {
   grow: "The best few photos of them from each year, picked automatically, oldest to newest as they grow.",
@@ -45,8 +45,10 @@ function drawAlbums(r, D) {
                       : "Remove from this album (keeps files untouched)";
       rem.classList.toggle("admin-only", occ);
     }
-    if (a.auto) {                                       // made automatically: nothing to rename or delete
-      crumbs.append(home, el("i", null, "›"), el("span", null, a.name));
+    if (a.auto) {                                       // a Smart Album, made automatically: nothing to rename or delete
+      const sb = el("span", "sbadge inline");
+      sb.append(smartIcon("sparkle"), el("span", null, "Smart Album"));
+      crumbs.append(home, el("i", null, "›"), el("span", null, a.name), sb);
       info.hidden = false;
       const kind = a.people && String(a.id).split("-")[0];
       info.replaceChildren(el("p", "pi-lead", kind
@@ -80,7 +82,13 @@ function drawAlbums(r, D) {
       "aren't installed on this computer. Run setup again to download them; your photos aren't touched."));
   }
 
-  cards.replaceChildren(...albs.map(a => {
+  const smart = albs.filter(a => a.auto), mine = albs.filter(a => !a.auto);
+  const rows = [];
+  if (smart.length) rows.push(smartSection(smart));
+  const yh = el("h2", "albums-h", "Your Albums");
+  rows.push(yh);
+  if (!mine.length) rows.push(el("p", "albums-empty", "Albums you make show up here. Select photos and choose Add to album, or use + New album."));
+  rows.push(...mine.map(a => {
     const cardEl = el("a", "fcard"), cv = el("div", "cv");
     cardEl.href = albHref(a.id);
     if (a.cover) {
@@ -92,10 +100,10 @@ function drawAlbums(r, D) {
       cv.append(img);
     }
     const meta = a.n ? [`${fmtN(a.n)} item${a.n === 1 ? "" : "s"}`, span(a)].filter(Boolean).join(" · ") : "Empty album";
-    if (a.auto) cv.append(el("span", "badge", "Automatic"));
-    cardEl.append(cv, el("b", null, a.name), el("small", null, a.auto && a.folders ? `${meta} · ${fmtN(a.folders)} day${a.folders === 1 ? "" : "s"}` : meta));
+    cardEl.append(cv, el("b", null, a.name), el("small", null, meta));
     return cardEl;
   }));
+  cards.replaceChildren(...rows);
 }
 
 function albCreatePrompt(seedIds) {
@@ -181,7 +189,7 @@ async function albRemoveSelected(ids) {
     }
     return;
   }
-  if (typeof r.albumId === "string") {                // an automatic album: "Not this" for those photos' folders
+  if (typeof r.albumId === "string") {                // a Smart (occasion) album: "Not this" for those photos' folders
     try {
       const res = await post("/api/albums/remove", { id: r.albumId, ids });
       ALB_LIST = null;
@@ -240,7 +248,7 @@ function buildAlbPicker() {
   const ql = q.toLowerCase();
   const r = route();
   const curId = r.view === "albums" ? r.albumId : null;
-  const list = (ALB_LIST || []).filter(a => !a.auto && (!ql || a.name.toLowerCase().includes(ql)));   // can't add to automatic ones
+  const list = (ALB_LIST || []).filter(a => !a.auto && (!ql || a.name.toLowerCase().includes(ql)));   // can't add to Smart Albums
   const items = [];
   for (const a of list) {
     items.push({ album: a, here: a.id === curId });

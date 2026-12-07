@@ -787,7 +787,9 @@ def albums(db):
         cover = next((r["content_hash"] for r in rows if r["kind"] != "video" and r["thumb_ok"]), rows[0]["content_hash"])
         out.append({"id": ALBUM_PREFIX + key, "name": _album_name(key), "n": len(rows), "cover": cover,
                     "t0": min(ts) if ts else None, "t1": max(ts) if ts else None, "auto": True,
-                    "folders": len(keys)})
+                    "folders": len(keys), "occasion": oc.BY_KEY[key].kind})
+        from . import smart_meta
+        smart_meta.enrich(db, out[-1], [r for r in rows if r["content_hash"] != cover])
     out.sort(key=lambda a: a["name"].lower())
     return out
 
