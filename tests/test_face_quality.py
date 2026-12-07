@@ -229,8 +229,10 @@ class Stored(unittest.TestCase):
         Q._PEOPLE_CACHE.clear()
         first = Q._people(self.db, [1, 2, 3], self.dir / "v")
         other = pdb.connect(self.dir / "l.db")             # the server: a connection per handler thread
-        self.addCleanup(other.close)
-        self.assertEqual(Q._people(other, [1, 2, 3], self.dir / "v"), first)
+        try:
+            self.assertEqual(Q._people(other, [1, 2, 3], self.dir / "v"), first)
+        finally:
+            other.close()                                   # before tearDown deletes the folder (Windows)
         self.assertEqual(len(calls), 1)
         self.run_index()                                    # face quality measured: the grouping still holds
         Q._people(self.db, [1, 2, 3], self.dir / "v")
