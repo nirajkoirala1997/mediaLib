@@ -69,14 +69,15 @@
 .scard.muted .sl.l0 { box-shadow: 0 0 0 1px var(--border); }
 .scard.muted .skind { color: var(--faint); }
 
-/* phone / narrow: a swipeable carousel */
+/* phone / narrow: a vertical grid, two per row, the hero full width */
 @media (max-width: 720px) {
-  .smart-grid { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 12px; margin: 0 -16px; padding: 4px 16px 12px; scrollbar-width: none; }
-  .smart-grid::-webkit-scrollbar { display: none; }
-  .scard { flex: 0 0 62%; scroll-snap-align: start; }
-  .scard.hero { flex-basis: 84%; }
-  .scard.hero .sbig { font-size: 68px; }
-  .scard .sbig { font-size: 52px; }
+  .smart-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 12px; }
+  .scard.hero { grid-column: 1 / -1; grid-row: auto; }
+  .sstack { margin: 6px 6px 0; }
+  .scap { padding: 10px 6px 0; }
+  .scard.hero .sbig { font-size: 76px; }
+  .scard .sbig { font-size: 40px; }
+  .scard.hero .scap b { font-size: 19px; }
   .smart-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .smart-chip { flex: none; }
 }
