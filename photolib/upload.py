@@ -19,6 +19,7 @@ Upload rules:
   * Destination: Inbox/ by default, or any existing library folder (never a dot-folder, so never the Trash).
     A hand-made folder (D8) must be named in `confirm`, as for Trash.
 """
+import collections
 import errno
 import hashlib
 import os
@@ -42,6 +43,57 @@ MEDIA_EXT = {"jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "cr3",
              "mp4", "m4v", "mov", "3gp", "avi", "wmv"}
 SIDECAR_EXT = {"xmp", "aae"}
 _lock = threading.Lock()                          # dedupe + final rename + DB row, one upload at a time
+
+
+class Transfers:
+    """Uploads in progress and the last few finished, from any device, so the host can watch a phone upload.
+    In memory only; its own lock (never _lock, which is held through dedupe and DB work)."""
+
+    def __init__(self, keep=50):
+        self._lk = threading.Lock()
+        self._active = {}
+        self._recent = collections.deque(maxlen=keep)
+        self._n = 0
+        self.version = 0
+
+    def start(self, name, dest, size, who=None):
+        with self._lk:
+            self._n += 1
+            self._active[self._n] = {"id": self._n, "name": name, "dest": dest, "size": size, "got": 0,
+                                     "started": int(time.time() * 1000), "who": who or {}}
+            self.version += 1
+            return self._n
+
+    def progress(self, tid, got):
+        e = self._active.get(tid)
+        if e:
+            e["got"] = got
+
+    def finish(self, tid, status, path=None, error=None):
+        with self._lk:
+            e = self._active.pop(tid, None)
+            if e:
+                self._recent.appendleft(dict(e, status=status, path=path, error=error,
+                                             ended=int(time.time() * 1000)))
+                self.version += 1
+
+    def busy(self):
+        return bool(self._active)
+
+    def snapshot(self, guest=False):
+        """guest: a Guest phone sees only what guest phones sent (into the Inbox), never the host's other uploads."""
+        with self._lk:
+            ok = (lambda e: e["who"].get("role") == "guest") if guest else (lambda e: True)
+            act = [dict(e) for e in self._active.values() if ok(e)]
+            rec = [dict(e) for e in self._recent if ok(e)]
+            if guest:
+                for e in act + rec:
+                    e["who"] = {"role": "guest"}
+                    e.pop("path", None)
+            return {"version": self.version, "active": act, "recent": rec}
+
+
+TRANSFERS = Transfers()
 
 
 class UploadError(Exception):
@@ -92,9 +144,11 @@ def _check_meta(taken_ms, lat, lon):
     return taken_ms, lat, lon
 
 
-def receive(db, rfile, length, dest=None, name=None, mtime_ms=None, confirm=(), taken_ms=None, lat=None, lon=None):
+def receive(db, rfile, length, dest=None, name=None, mtime_ms=None, confirm=(), taken_ms=None, lat=None, lon=None,
+            who=None):
     """Read `length` bytes from `rfile` into `dest`/`name`. Returns a dict with status uploaded | duplicate.
-    taken_ms / lat / lon: fallback metadata for the new row (see the module notes)."""
+    taken_ms / lat / lon: fallback metadata for the new row (see the module notes).
+    who: {"role": "mac" | "guest" | "admin", "ip": ...}, shown to the host while it arrives (TRANSFERS)."""
     name, ext = _clean_name(name)
     taken_ms, lat, lon = _check_meta(taken_ms, lat, lon)
     dest = (dest or "").strip("/") or INBOX
@@ -116,7 +170,22 @@ def receive(db, rfile, length, dest=None, name=None, mtime_ms=None, confirm=(), 
 
     part_rel = f"{dest}/.photolib-upload-{uuid.uuid4().hex}.part"
     part = VOLUME / part_rel
-    h, got, head = hashlib.sha256(), 0, b""
+    h = hashlib.sha256()
+    tid = TRANSFERS.start(name, dest, length, who)
+    outcome = {"status": "failed", "error": None, "path": None}
+    try:
+        r = _receive_body(db, rfile, length, dest, name, ext, mtime_ms, taken_ms, lat, lon, part_rel, part, h, tid)
+        outcome.update(status=r["status"], path=r.get("path") or r.get("existing_path"))
+        return r
+    except Exception as e:
+        outcome["error"] = str(e) or type(e).__name__
+        raise
+    finally:
+        TRANSFERS.finish(tid, outcome["status"], outcome["path"], outcome["error"])
+
+
+def _receive_body(db, rfile, length, dest, name, ext, mtime_ms, taken_ms, lat, lon, part_rel, part, h, tid):
+    got, head = 0, b""
     try:
         with open(part, "xb") as f:
             while got < length:
@@ -128,6 +197,7 @@ def receive(db, rfile, length, dest=None, name=None, mtime_ms=None, confirm=(), 
                 h.update(chunk)
                 f.write(chunk)
                 got += len(chunk)
+                TRANSFERS.progress(tid, got)
         if got != length:
             raise UploadError(f"upload cut off ({got} of {length} bytes)")
         fmt = media.sniff(part)

@@ -1122,6 +1122,7 @@ class Handler(BaseHTTPRequestHandler):
                     "clip": clip_models(),
                     "rescan": rescan_status(),
                     "import": IMPORTER.state if IMPORTER else None,
+                    "uploads": upload.TRANSFERS.snapshot(guest=self._role() == phone.GUEST),
                     "handmade": sorted(organize.HANDMADE),
                     "lib_dir": organize.LIB,
                     "sources": config.current()["sources"],
@@ -1285,6 +1286,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b"retry: 1000\n\n")
             sock.settimeout(1.0)
             told, last, told_storage = False, time.time(), False
+            up_seen, up_sent = -1, 0.0
             while True:
                 if _storage["state"] != "online" and not told_storage:
                     # The drive is gone (or was never here): the page swaps itself for the Storage not found page.
@@ -1300,6 +1302,13 @@ class Handler(BaseHTTPRequestHandler):
                 if _stopping.is_set() and not told:
                     self.wfile.write(b"event: stopping\ndata: {}\n\n")
                     told = True
+                # Uploads from any device (a phone above all): on every start / finish, and about once a second
+                # while bytes arrive, so this tab shows them even when it is idle and polls nothing.
+                tr = upload.TRANSFERS
+                if tr.version != up_seen or (tr.busy() and time.time() - up_sent >= 1):
+                    up_seen, up_sent = tr.version, time.time()
+                    self.wfile.write(b"event: uploads\ndata: " + json.dumps(tr.snapshot()).encode() + b"\n\n")
+                    last = up_sent
                 if time.time() - last >= 5:             # a dead peer (no FIN) shows up as a failed write
                     self.wfile.write(b": ping\n\n")
                     last = time.time()
@@ -1353,7 +1362,8 @@ class Handler(BaseHTTPRequestHandler):
             IMPORTER.begin()                    # a body is streaming in: the finishing batch waits for it
         try:
             r = upload.receive(db(), self.rfile, length, dest=q.get("dest"), name=q.get("name"), mtime_ms=mtime,
-                               taken_ms=taken, lat=lat, lon=lon, confirm=[c for c in q.get("confirm", "").split(",") if c])
+                               taken_ms=taken, lat=lat, lon=lon, confirm=[c for c in q.get("confirm", "").split(",") if c],
+                               who={"role": self._role() or "mac", "ip": self.client_address[0]})
         except organize.NeedsConfirm as e:
             self.close_connection = True
             return self.send_json({"error": str(e), "confirm": e.folders}, 409)

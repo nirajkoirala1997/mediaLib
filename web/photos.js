@@ -858,6 +858,8 @@ const deskPresence = (() => {
   const open = () => {
     es = new EventSource(`/api/client?tab=${tab}`);
     es.addEventListener("stopping", () => quitWatch(null));
+    // Uploads arriving from any device (a phone): incoming.js shows them next to ⇧.
+    es.addEventListener("uploads", e => { try { dispatchEvent(new CustomEvent("photolib:uploads", { detail: JSON.parse(e.data) })); } catch { /* a torn event: the next one comes within a second */ } });
     // The library drive was pulled out (or isn't there): the server restarts into its Storage not found page,
     // which brings this view back (the hash) once the drive is plugged in again.
     es.addEventListener("storage", () => {
