@@ -80,6 +80,8 @@ Adapted from kairothq/claude-photo-sorter scripts/server.py (MIT).
 """
 import contextlib
 import datetime
+import gzip
+import hashlib
 import html as _html
 import json
 import mimetypes
@@ -845,6 +847,21 @@ def rotate(con, mid, delta=90, angle=None, volume=None):
     return {"ok": True, "id": mid, "rotation": new_rot, "width": out["width"], "height": out["height"]}
 
 
+# GET JSON the browser may keep and revalidate (ETag): the big views people move between. Anything else stays
+# no-store: hidden photos, the Trash's or a job's live state, settings.
+REUSABLE_JSON = re.compile(r"/api/(timeline|memories|people(/\d+)?|albums(/[\w-]+)?)$")
+GZIP_MIN, GZIP_LEVEL = 1024, 1          # level 1: the 4 MB timeline in ~50 ms; higher levels save little more
+
+
+def _etag(body):
+    return '"%s"' % hashlib.blake2b(body, digest_size=16).hexdigest()
+
+
+def _if_none_match(value):
+    """The ETags in an If-None-Match header (W/ prefixes dropped: a gzip copy is the same content)."""
+    return {t.strip().removeprefix("W/") for t in (value or "").split(",") if t.strip()}
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "photolib"
@@ -884,12 +901,35 @@ class Handler(BaseHTTPRequestHandler):
     # ---- responses ----
     def send_json(self, obj, code=200):
         body = json.dumps(obj, separators=(",", ":")).encode()
+        reuse = code == 200 and self.command in ("GET", "HEAD") and REUSABLE_JSON.match(urlparse(self.path).path)
+        self.send_body(body, "application/json", "private, no-cache" if reuse else "no-store", code=code,
+                       etag=_etag(body) if reuse else None)
+
+    def send_body(self, body, ctype, cache, code=200, etag=None):
+        """Bytes from memory. etag: the browser keeps them and asks again with If-None-Match; when nothing changed
+        the answer is an empty 304, so a page visited before doesn't wait for the same megabytes again. Big text
+        goes gzip-compressed when the browser takes it (a phone on Wi-Fi gets the 4 MB timeline as under 2 MB)."""
+        if etag and code == 200 and etag in _if_none_match(self.headers.get("If-None-Match")):
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache)
+            return self.end_headers()
+        zipped = len(body) >= GZIP_MIN and "gzip" in (self.headers.get("Accept-Encoding") or "")
+        if zipped:
+            body = gzip.compress(body, GZIP_LEVEL)
         self.send_response(code)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
+        if len(body) >= GZIP_MIN or zipped:
+            self.send_header("Vary", "Accept-Encoding")
+        if zipped:
+            self.send_header("Content-Encoding", "gzip")
+        if etag:
+            self.send_header("ETag", etag)
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def send_page(self, name):
         """An HTML page from web/, with the library settings the scripts need before their first route
@@ -901,12 +941,16 @@ class Handler(BaseHTTPRequestHandler):
         meta = ('<meta charset="utf-8">\n<meta name="photolib-lib" content="%s">\n<meta name="photolib-inbox" content="%s">'
                 % (_html.escape(organize.LIB, quote=True), _html.escape(config.INBOX_DIR, quote=True)))
         body = html.replace('<meta charset="utf-8">', meta, 1).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-cache")
-        self.end_headers()
-        self.wfile.write(body)
+        self.send_body(body, "text/html; charset=utf-8", "no-cache", etag=_etag(body))
+
+    def send_web(self, name):
+        """A script, style sheet or icon from web/: revalidated (ETag) and gzip-compressed, so a page load sends
+        each file again only when it changed."""
+        try:
+            body = (WEB / name).read_bytes()
+        except OSError:
+            return self.send_err(404)
+        self.send_body(body, mimetypes.guess_type(name)[0] or "application/octet-stream", "no-cache", etag=_etag(body))
 
     def _discard_body(self, limit=1 << 20):
         """A refused request's body: read it if small, else close after answering. Unread data left in the socket
@@ -1037,7 +1081,7 @@ class Handler(BaseHTTPRequestHandler):
             if parts[0] == "web" and len(parts) == 2 and not parts[1].startswith("."):
                 if parts[1].endswith(".html"):
                     return self.send_page(parts[1])
-                return self.send_file(WEB / parts[1])
+                return self.send_web(parts[1])
             if parts[0] in ("thumb", "prev") and len(parts) == 2:
                 h = parts[1].removesuffix(".webp")
                 if not HEX.match(h):
