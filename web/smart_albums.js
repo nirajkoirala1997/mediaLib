@@ -94,9 +94,6 @@ function smartCard(a, hero) {
   });
   const top = stack.lastElementChild;
   if (big) top?.append(el("span", "sbig", big));
-  const badge = el("span", "sbadge");
-  badge.append(smartIcon("sparkle"), el("span", null, "Smart"));
-  top?.append(badge);
   card.append(stack);
 
   const cap = el("div", "scap");
