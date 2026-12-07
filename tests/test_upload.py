@@ -400,6 +400,58 @@ class Upload(unittest.TestCase):
         self.assertEqual([tuple(r) for r in rows], [(1, 1)] * 5)
         self.assertIn(("optimise", 5, 5), seen)
 
+    def test_transfers_show_an_upload_while_it_arrives(self):
+        import threading
+        data = jpeg_bytes(60)
+        gate, step = threading.Event(), threading.Event()
+
+        class Slow(io.BytesIO):                      # hands out the first chunk, then waits to be let go
+            def read(self, k=-1):
+                if self.tell():
+                    step.set()
+                    gate.wait(5)
+                return super().read(min(k, 100))
+
+        T = P.upload.TRANSFERS
+        v0 = T.version
+        out = {}
+        def send():
+            conn = P.db.connect()                    # a connection belongs to the thread that made it
+            try:
+                out["r"] = P.upload.receive(conn, Slow(data), len(data), name="IMG_7000.jpg",
+                                            who={"role": "guest", "ip": "10.0.0.5"})
+            except Exception as e:
+                out["e"] = e
+            finally:
+                conn.close()
+        th = threading.Thread(target=send)
+        th.start()
+        self.assertTrue(step.wait(5))
+        snap = T.snapshot()
+        [a] = [e for e in snap["active"] if e["name"] == "IMG_7000.jpg"]
+        self.assertEqual((a["size"], a["got"], a["who"]["role"], a["dest"]), (len(data), 100, "guest", "Photos/Inbox"))
+        self.assertGreater(snap["version"], v0)
+        self.assertEqual(T.snapshot(guest=True)["active"][0]["who"], {"role": "guest"})   # no IP for a guest
+        gate.set()
+        th.join(5)
+        self.assertNotIn("e", out, out.get("e"))
+        self.made.append(out["r"]["path"])
+        snap = T.snapshot()
+        self.assertFalse(T.busy())
+        self.assertEqual((snap["recent"][0]["name"], snap["recent"][0]["status"], snap["recent"][0]["path"]),
+                         ("IMG_7000.jpg", "uploaded", out["r"]["path"]))
+
+    def test_transfers_record_failures_and_hide_the_macs_uploads_from_a_guest(self):
+        T = P.upload.TRANSFERS
+        data = jpeg_bytes(61)
+        with self.assertRaises(P.upload.UploadError):
+            P.upload.receive(self.db, io.BytesIO(data[:100]), len(data), name="cut2.jpg", who={"role": "mac", "ip": "127.0.0.1"})
+        e = T.snapshot()["recent"][0]
+        self.assertEqual((e["name"], e["status"]), ("cut2.jpg", "failed"))
+        self.assertIn("cut off", e["error"])
+        self.assertNotIn("cut2.jpg", [x["name"] for x in T.snapshot(guest=True)["recent"]])
+        self.assertFalse(T.busy())
+
     def test_cut_off_body_leaves_nothing(self):
         data = jpeg_bytes(50)
         with self.assertRaises(P.upload.UploadError):
@@ -516,6 +568,18 @@ class Upload(unittest.TestCase):
             self.assertEqual((st["settled"], st["finished"]), (1, 1))
             row = self.db.execute("SELECT thumb_ok FROM media WHERE id = ?", (r["id"],)).fetchone()
             self.assertEqual(row[0], 1)
+            ups = req("/api/state", None)[1]["uploads"]                               # what the host is shown
+            self.assertEqual(ups["active"], [])
+            self.assertEqual({e["who"]["role"] for e in ups["recent"]}, {"mac"})
+            self.assertIn(("IMG_8000.jpg", "uploaded"), [(e["name"], e["status"]) for e in ups["recent"]])
+            self.assertIn(("IMG_8000.jpg", "duplicate"), [(e["name"], e["status"]) for e in ups["recent"]])
+            with urllib.request.urlopen(base + "/api/client?tab=testtab01", timeout=10) as es:   # the tab stream tells it too
+                seen = b""
+                while b"event: uploads" not in seen and len(seen) < 1 << 16:
+                    seen += es.readline()
+                data_line = es.readline()
+            self.assertTrue(data_line.startswith(b"data: "))
+            self.assertIn("IMG_8000.jpg", [e["name"] for e in json.loads(data_line[6:])["recent"]])
             req("/api/shutdown", b"{}", {"Content-Type": "application/json"})
             p.wait(10)
         finally:

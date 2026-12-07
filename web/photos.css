@@ -372,7 +372,7 @@ body.in-org .head.drop { outline: 2px solid var(--accent); outline-offset: -2px;
   header.topbar > #empty-trash { order: 3; }
   header.topbar > #status { order: 4; }
   header.topbar > .spacer { order: 5; }
-  header.topbar > #rescan, header.topbar > #phone, header.topbar > #upload, header.topbar > #zout, header.topbar > #zin, header.topbar > #theme, header.topbar > #power { order: 6; }
+  header.topbar > #rescan, header.topbar > #phone, header.topbar > #upload, header.topbar > #incoming, header.topbar > #zout, header.topbar > #zin, header.topbar > #theme, header.topbar > #power { order: 6; }
   header.topbar > #filters { order: 8; }
   header.topbar > #searchform { order: 9; flex: 1 1 260px; max-width: none; margin-right: 0; flex-wrap: wrap; }
   #search { min-width: 120px; }
@@ -958,3 +958,24 @@ button.lb-face:hover, button.lb-face:focus-visible { background: var(--lb-surfac
 .occasion .occ-why { margin: 0 0 10px; padding-left: 18px; color: var(--ink-3); font-size: 13px; line-height: 1.5; }
 .occasion .actions { margin: 0; }
 .fcard small.occ-chip { color: var(--accent); }
+
+/* ---------- uploads arriving from other devices: the ↓ button next to ⇧ and its popover (incoming.js) ---------- */
+#incoming { position: relative; }
+#incoming .ic path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#incoming .in-ring { position: absolute; inset: -1px; width: calc(100% + 2px); height: calc(100% + 2px); transform: rotate(-90deg); pointer-events: none; }
+#incoming .in-ring circle { fill: none; stroke-width: 2.5; }
+#incoming .in-ring .t { stroke: var(--border); }
+#incoming .in-ring .a { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: 100;
+                        transition: stroke-dashoffset var(--dur-4) var(--ease); }
+#incoming.in-busy { border-color: transparent; }
+#incoming:not(.in-busy) { background: var(--accent-tint); color: var(--accent); }
+#incoming .in-n { position: absolute; top: -6px; right: -6px; min-width: 16px; padding: 0 4px; border-radius: 8px;
+                  background: var(--accent); color: #fff; font-size: 10px; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+#incoming .in-n:empty { display: none; }
+.in-pop { position: fixed; z-index: 60; width: min(420px, calc(100vw - 24px)); max-height: min(70vh, 560px);
+          display: flex; flex-direction: column; border-radius: 14px; border: 1px solid var(--border);
+          background: var(--raised); color: var(--ink); box-shadow: var(--shadow-lift); }
+.in-pop .fb-head { padding: 14px 22px 4px; }
+.in-pop .fb-head h2 { margin: 0; font-size: 15px; }
+.in-pop .up-list { padding-bottom: 12px; }
+.in-pop .in-sum { cursor: pointer; padding: 8px 0 4px; font-size: 12.5px; color: var(--ink-2); }

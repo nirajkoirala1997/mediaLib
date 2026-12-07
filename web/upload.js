@@ -5,7 +5,7 @@
    it goes up as its own file, keeping the folders inside the zip (Takeout's "Takeout/Google Photos/" is dropped). The
    Takeout .json next to a photo gives its date and place, sent as taken/lat/lon: the app uses them only where the
    photo's own EXIF has none (upload.py). The .json files themselves are not uploaded
-   (Inbox by default); they go up 6 at a time (1 on a phone) through POST /api/upload (photolib/upload.py), each with its own progress.
+   (Inbox by default); they go up 6 at a time (2 on a phone) through POST /api/upload (photolib/upload.py), each with its own progress.
    The summary lists what was uploaded, what was already in the library (with a link), what is in the Trash
    (with Restore) and what was refused.
    Lifecycle (UP.mode): setup (this window) → run (the window folds away; the ⇧ button becomes a progress ring
@@ -314,13 +314,15 @@ async function upAddAll(entries) {                   // like upAdd, with every .
 function upAdd(entries) {                            // [{file, sub: "Trip/day 1" | ""}]
   if (UP.active) return toast("Wait for these uploads to finish, then add more");
   if (UP.items.length && UP.items.every(it => it.state !== "queued")) upReset();
+  const rows = document.createDocumentFragment();             // one layout for the whole pick, not one per file
   for (const { file, sub } of entries) {
     if (file.name.startsWith(".")) continue;                   // .DS_Store and friends
     const it = { file, sub, state: "queued", loaded: 0, res: null, err: "", row: el("div", "up-row") };
     UP.items.push(it);
-    upList.append(it.row);
     upRow(it);
+    rows.append(it.row);
   }
+  upList.append(rows);
   upDraw();
 }
 
@@ -411,6 +413,19 @@ function upDraw() {
   else if (UP.mode === "done" && UP.imp) { upSummary(); upRing(); }
 }
 
+// Progress events come many times a second per file: redraw the changed rows and the totals once a frame.
+const upDirty = new Set();
+let upFrame = 0;
+function upSoon(it) {
+  upDirty.add(it);
+  upFrame ||= requestAnimationFrame(() => {
+    upFrame = 0;
+    for (const x of upDirty) if (x.state === "uploading") upRow(x);
+    upDirty.clear();
+    upDraw();
+  });
+}
+
 /* ---------- sending ---------- */
 function upSend(it, dir, body = it.file, meta = {}) {
   return new Promise(resolve => {
@@ -425,7 +440,7 @@ function upSend(it, dir, body = it.file, meta = {}) {
     const done = r => { UP.xhrs.delete(x); resolve(r); };
     x.open("POST", `/api/upload?${q}`);
     x.setRequestHeader("X-Photolib-Upload", "1");
-    x.upload.onprogress = e => { it.loaded = e.loaded; upRow(it); upDraw(); };
+    x.upload.onprogress = e => { it.loaded = e.loaded; upSoon(it); };
     x.onload = () => {
       let j;
       try { j = JSON.parse(x.responseText); } catch { j = { error: x.responseText || `HTTP ${x.status}` }; }
@@ -507,7 +522,7 @@ async function upStart() {
       upRow(it); upDraw();
     }
   };
-  const sending = Promise.all(UP.phone ? [worker()] : Array.from({ length: 6 }, worker));
+  const sending = Promise.all(Array.from({ length: UP.phone ? 2 : 6 }, worker));   // a phone: 2, its Wi-Fi stays busy between files
   const tracking = upTrack(sending);                 // the import queue starts while later files still go up
   await sending;
   for (const it of UP.items) if (it.state === "queued") it.state = "cancelled", upRow(it);

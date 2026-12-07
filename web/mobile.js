@@ -637,8 +637,11 @@ async function mSession() {
   document.body.classList.add(M.role);
   hidGuestGuard();                                       // hidden.js: no Hidden view for a Guest
   if (M.session === "phone") document.body.classList.add("phone");
-  UP.phone = M.role !== "admin";                       // a Guest uploads into Inbox only, one at a time
-  $("#up-files").accept = "image/*,video/*";
+  UP.phone = M.role !== "admin";                       // a Guest uploads into Inbox only, 2 at a time
+  // Named types, HEIC first: with a bare "image/*" iOS Safari converts every HEIC photo to JPEG ("Preparing…")
+  // before the page gets the files, which is slow for a big pick and loses the original. Named, it hands them over as is.
+  $("#up-files").accept = "image/heic,image/heif,image/jpeg,image/png,image/gif,image/webp,video/quicktime,video/mp4," +
+    ".heic,.heif,.jpg,.jpeg,.png,.gif,.webp,.mov,.mp4,.m4v";
   $("#up-note").textContent = "Keep this screen on until the uploads finish: a phone stops them when it locks. " +
     "If that happens, pick the same photos again: the ones that already arrived are skipped.";
   if (UP.phone) $("#up-title").textContent = `Upload to ${INBOX_DIR}`;
