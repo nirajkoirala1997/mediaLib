@@ -74,6 +74,11 @@ function drawAlbums(r, D) {
   const createBtn = el("button", "mx-btn small primary crumb-act", "+ New album");
   createBtn.onclick = () => albCreatePrompt(null);
   crumbs.append(el("span", null, "Albums"), createBtn);
+  if (D.quality_missing?.length) {                     // otherwise Best of and the people albums just never appear
+    info.hidden = false;
+    info.replaceChildren(el("p", "pi-lead", "Best of and the people albums need two face quality models that " +
+      "aren't installed on this computer. Run setup again to download them; your photos aren't touched."));
+  }
 
   cards.replaceChildren(...albs.map(a => {
     const cardEl = el("a", "fcard"), cv = el("div", "cv");

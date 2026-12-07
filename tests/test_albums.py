@@ -178,6 +178,7 @@ class AlbumsTests(unittest.TestCase):
                 code, dl = post("/api/albums/delete", {"id": aid})
                 self.assertEqual((code, dl["ok"]), (200, True))
                 self.assertEqual(get("/api/albums")["albums"], [])
+                self.assertIn("quality_missing", get("/api/albums"))   # the page's "run setup again" note
 
                 with self.assertRaises(urllib.error.HTTPError) as cm:
                     get(f"/api/albums/{aid}")

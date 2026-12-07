@@ -1138,11 +1138,13 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/recent":
                 return self.send_json(added_today())
             if path == "/api/albums":
-                from . import best_album, occasion_score, people_albums   # automatic albums (Best of, Dashain) first
-                best = best_album.albums(db())
+                from . import best_album, face_quality, faces, occasion_score, people_albums
+                best = best_album.albums(db())                  # automatic albums (Best of, Dashain) first
                 return self.send_json({"albums": best + people_albums.albums(db(), [a["cover"] for a in best])
                                        + occasion_score.albums(db())
-                                       + albums.list_albums(db())["albums"]})
+                                       + albums.list_albums(db())["albums"],
+                                       # faces found but never scored: the page says why there's no Best of
+                                       "quality_missing": faces.has_models() and face_quality.missing()})
             if parts[:2] == ["api", "albums"] and len(parts) == 3 and parts[2].startswith("best-"):
                 from . import best_album
                 try:

@@ -17,6 +17,7 @@ import base64
 import html
 import json
 import math
+import sys
 import time
 
 import numpy as np
@@ -31,9 +32,18 @@ CROP = 192
 FACE_PX = 128                                     # faces are measured for sharpness at this width
 
 
-def has_model():
+def missing():
+    """The face quality models not on this computer. A library set up before face quality existed has the face
+    models but not these two, and the background index then skips this stage without a word, so say which."""
     d = faces.model_dir()
-    return (d / MODEL).is_file() and (d / EYES_MODEL).is_file()
+    return [n for n in (MODEL, EYES_MODEL) if not (d / n).is_file()]
+
+
+def has_model():
+    return not missing()
+
+
+MISSING_TEXT = "face quality: models missing ({}): run setup again to download them (your photos are not touched)"
 
 
 class Landmarks:
@@ -415,6 +425,8 @@ def main():
     a = ap.parse_args()
     db = pdb.connect()
     if a.cmd == "index":
+        if missing():                                   # else onnxruntime fails with a bare NO_SUCHFILE
+            sys.exit(MISSING_TEXT.format(", ".join(missing())))
         print(json.dumps(index(db, limit=a.limit)))
     else:
         with open(a.out, "w", encoding="utf-8") as f:

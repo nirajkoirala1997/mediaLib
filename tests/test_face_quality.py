@@ -228,5 +228,32 @@ class Stored(unittest.TestCase):
         self.assertIn("data:image/webp;base64,", page)
 
 
+class MissingModelTests(unittest.TestCase):
+    """A library set up before face quality has det_10g and w600k_r50 but not these two: say so, don't crash."""
+
+    def test_missing_names_the_absent_models(self):
+        from unittest import mock
+        from photolib import faces
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(faces, "model_dir", return_value=Path(d)):
+            self.assertEqual(Q.missing(), [Q.MODEL, Q.EYES_MODEL])
+            self.assertFalse(Q.has_model())
+            (Path(d) / Q.MODEL).write_bytes(b"")
+            self.assertEqual(Q.missing(), [Q.EYES_MODEL])
+            (Path(d) / Q.EYES_MODEL).write_bytes(b"")
+            self.assertEqual(Q.missing(), [])
+            self.assertTrue(Q.has_model())
+
+    def test_cli_index_says_run_setup(self):
+        from unittest import mock
+        from photolib import faces
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(faces, "model_dir", return_value=Path(d)), \
+                mock.patch("sys.argv", ["photolib.face_quality", "index"]), \
+                mock.patch.object(Q.pdb, "connect", return_value=None):
+            with self.assertRaises(SystemExit) as cm:
+                Q.main()
+        self.assertIn("run setup again", str(cm.exception.code))
+        self.assertIn(Q.MODEL, str(cm.exception.code))
+
+
 if __name__ == "__main__":
     unittest.main()
