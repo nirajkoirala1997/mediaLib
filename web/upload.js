@@ -16,7 +16,7 @@
 
 const UP_INBOX = `${ROOT_DIR}/${INBOX_DIR}`;
 const UP = { el: $("#uploader"), items: [], dirs: new Map(), confirm: "", active: false, handmade: [], stop: false,
-             phone: false, mode: "setup", pct: 0, imp: null, title: "",
+             phone: false, handheld: false, mode: "setup", pct: 0, imp: null, title: "",
              xhrs: new Set(), cancelled: false };   // in-flight requests (aborted on Cancel); the run was cancelled
 // Nothing here is saved across page loads: after a browser restart ⇧ opens fresh, and Rescan finishes
 // whatever the server had left (previews, search and face indexing).                       // phone.js sets it on a phone: one upload at a time, Inbox only
@@ -522,7 +522,7 @@ async function upStart() {
       upRow(it); upDraw();
     }
   };
-  const sending = Promise.all(Array.from({ length: UP.phone ? 2 : 6 }, worker));   // a phone: 2, its Wi-Fi stays busy between files
+  const sending = Promise.all(Array.from({ length: UP.phone || UP.handheld ? 2 : 6 }, worker));   // a phone: 2, its Wi-Fi stays busy between files
   const tracking = upTrack(sending);                 // the import queue starts while later files still go up
   await sending;
   for (const it of UP.items) if (it.state === "queued") it.state = "cancelled", upRow(it);
