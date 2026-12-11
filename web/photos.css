@@ -1017,3 +1017,8 @@ body.mobile #shortcuts { display: none; }       /* phones have no keyboard short
 .pl-map.tiles .pl-attr { display: block; }
 body.mobile .pl-map { height: clamp(240px, 58vw, 420px); border-radius: 12px; }
 body.mobile .pl-tools { top: 8px; right: 8px; }
+.pl-trip { margin-top: 12px; }
+.pl-trip > summary { cursor: pointer; color: var(--ink-2); font-size: 13px; font-weight: 600; }
+.pl-trip-map { display: block; width: 100%; height: clamp(160px, 26vh, 260px); margin-top: 8px; border-radius: 12px;
+  border: 1px solid var(--hair); }
+.pl-trip-list { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; padding-left: 18px; font-size: 12px; color: var(--ink-3); }

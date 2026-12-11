@@ -63,6 +63,7 @@ function drawMemories(r, D) {
       row("Items", `${fmtN(ev.n)}`)
     );
     info.replaceChildren(dl);
+    if (ev.route?.length > 1 && typeof plTrip === "function") info.append(plTrip(ev.route));   // places.js
     info.hidden = false;
     return;
   }

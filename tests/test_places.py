@@ -243,5 +243,39 @@ class PlaceAlbums(Api):
         self.assertIn("place-[a-z0-9-]+|", js)          # route() opens #albums/place-…
 
 
+class TripStops(Fixture):
+    def setUp(self):
+        super().setUp()
+        trip = [("a", KATHMANDU), ("b", (27.75, 85.32)), ("c", None), ("d", GANGTOK), ("e", GANGTOK), ("f", KATHMANDU)]
+        for k, (h, pos) in enumerate(trip):
+            self.add(pos, h=h)
+            with self.db:
+                self.db.execute("UPDATE media SET taken_ms = ? WHERE content_hash = ?", ((k + 1) * 1000, h))
+        with mock.patch.object(geo, "available", return_value=True), mock.patch.object(geo, "name", fake_name):
+            places.index(self.db)
+
+    def test_runs_at_one_place_merge_in_time_order(self):
+        got = places.stops(self.db, ["a", "b", "c", "d", "e", "f"])
+        # "near Kathmandu" is Kathmandu; c has no place and doesn't break the run; a return trip is a new stop
+        self.assertEqual([(s["place"], s["count"], s["t"], s["cover_h"]) for s in got],
+                         [("Kathmandu", 2, 1, "a"), ("Gangtok", 2, 4, "d"), ("Kathmandu", 1, 6, "f")])
+        self.assertAlmostEqual(got[0]["lat"], (KATHMANDU[0] + 27.75) / 2, places=4)
+        self.assertEqual(set(got[0]), {"lat", "lon", "place", "t", "cover_h", "count"})
+
+    def test_one_place_is_not_a_route(self):
+        self.assertEqual(places.stops(self.db, ["a", "b", "c"]), [])
+        self.assertEqual(places.stops(self.db, []), [])
+
+    def test_the_memory_page_carries_the_route(self):
+        from photolib import memories
+        with self.db:
+            self.db.execute("INSERT INTO proposal (id, key, kind, path, name, t0, t1, status, created) "
+                            "VALUES (1, 'trip:x', 'trip', 'x/Trip', 'Trip', 1000, 6000, 'proposed', 0)")
+            self.db.executemany("INSERT INTO proposal_item (proposal_id, media_id, status) VALUES (1, ?, 'proposed')",
+                                [(i,) for i in range(1, 7)])
+        ev = memories.memories(self.db, event_id=1, clip_index=None)["event"]
+        self.assertEqual([s["place"] for s in ev["route"]], ["Kathmandu", "Gangtok", "Kathmandu"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

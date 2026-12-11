@@ -188,6 +188,8 @@ def _event_memories(db, event_id):
         "t1": p["t1"] // 1000 if p["t1"] else None,
         "n": len(rows),
     }
+    from . import places                                # the route between its places, in time order (P2.1e)
+    ev["route"] = places.stops(db, [r["content_hash"] for r in rows])
     return _pack(rows, {"event": ev, "years": [], "on_this_day": [], "events": []})
 
 

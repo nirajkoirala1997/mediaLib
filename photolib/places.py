@@ -261,3 +261,38 @@ def album(db, album_id):
             return ({"id": album_id, "name": city, "n": n, "auto": True, "smart": "place",
                      "country": country, "state": state}, extra, args)
     raise LookupError("album not found")
+
+
+# ---------- trip route: ordered stops for #memories/<id> ----------
+
+def stops(db, hashes):
+    """hashes: an event's items in time order. [{lat, lon, place, t, cover_h, count}]: one stop per run of
+    consecutive photos at the same place (a photo without a place doesn't break a run). lat/lon: the run's centre;
+    t: its first photo (epoch s). [] when fewer than two stops: one spot is not a route."""
+    named = {}
+    for k in range(0, len(hashes), 400):
+        chunk = hashes[k:k + 400]
+        for h, lat, lon, place, state, country in db.execute(
+                f"SELECT content_hash, lat, lon, place, state, country FROM media_geo "
+                f"WHERE content_hash IN ({','.join('?' * len(chunk))})", chunk):
+            named[h] = (lat, lon, city(place) or state or country)
+    times = db.execute("SELECT content_hash, min(taken_ms) FROM media WHERE content_hash IN (%s) GROUP BY 1"
+                       % ",".join("?" * len(named)), list(named)).fetchall() if named else []
+    when = dict(times)
+    out = []
+    for h in hashes:
+        if h not in named:
+            continue
+        lat, lon, place = named[h]
+        s = out[-1] if out else None
+        if s is None or s["place"] != place:
+            t = when.get(h)
+            s = {"lat": 0.0, "lon": 0.0, "place": place, "t": t // 1000 if t is not None else None,
+                 "cover_h": h, "count": 0}
+            out.append(s)
+        s["lat"] += lat
+        s["lon"] += lon
+        s["count"] += 1
+    for s in out:
+        s["lat"], s["lon"] = round(s["lat"] / s["count"], 5), round(s["lon"] / s["count"], 5)
+    return out if len(out) > 1 else []

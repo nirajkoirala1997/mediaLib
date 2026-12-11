@@ -496,3 +496,69 @@ function plPaintPins(g, s, w, h, ink, acc, sea) {
   }
   g.textAlign = "start";
 }
+
+/* ---------- trip route on #memories/<id> (P2.1e): a small, still map of the stops in time order ---------- */
+
+function plTrip(stops) {
+  const box = el("details", "pl-trip");
+  box.open = localStorage.getItem("plTripOpen") !== "0";
+  box.ontoggle = () => { localStorage.setItem("plTripOpen", box.open ? "1" : "0"); if (box.open) paint(); };
+  const sum = el("summary", null, `Route · ${stops.length} stops`);
+  const cv = el("canvas", "pl-trip-map");
+  cv.setAttribute("role", "img");
+  cv.setAttribute("aria-label", "Route: " + stops.map(s => s.place || "?").join(" → "));
+  const list = el("ol", "pl-trip-list");
+  for (const s of stops) list.append(el("li", null, `${s.place || "Somewhere"} · ${fmtN(s.count)}`));
+  box.append(sum, cv, list);
+  const paint = () => {
+    const w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h) return;
+    const dpr = devicePixelRatio || 1;
+    cv.width = Math.round(w * dpr);
+    cv.height = Math.round(h * dpr);
+    const g = cv.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const xs = stops.map(s => plX(s.lon)), ys = stops.map(s => plY(s.lat));
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    // fit the stops with a margin; a short hop still shows its surroundings (never closer than ~city level)
+    const s = Math.min((w - 48) / Math.max(x1 - x0, 1e-4), (h - 40) / Math.max(y1 - y0, 1e-4), PL_TILE * 2 ** 12);
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const P = (x, y) => [(x - cx) * s + w / 2, (y - cy) * s + h / 2];
+    g.fillStyle = plCss("--paper", "#121215");
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = plCss("--surface", "#1b1b20");
+    g.strokeStyle = plCss("--border", "#303038");
+    g.lineWidth = 0.75;
+    g.beginPath();
+    for (const ring of PL_WORLD) {
+      for (let i = 0; i < ring.length; i += 2) {
+        const [x, y] = P(plX(ring[i] / 10), plY(ring[i + 1] / 10));
+        if (i) g.lineTo(x, y); else g.moveTo(x, y);
+      }
+      g.closePath();
+    }
+    g.fill();
+    g.stroke();
+    const acc = plCss("--accent", "#82a9ff"), paper = plCss("--paper", "#121215");
+    g.strokeStyle = acc;
+    g.lineWidth = 2.5;
+    g.lineJoin = g.lineCap = "round";
+    g.beginPath();
+    stops.forEach((st, i) => { const [x, y] = P(xs[i], ys[i]); if (i) g.lineTo(x, y); else g.moveTo(x, y); });
+    g.stroke();
+    g.font = "600 10px system-ui, sans-serif";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    stops.forEach((st, i) => {
+      const [x, y] = P(xs[i], ys[i]);
+      g.fillStyle = acc;
+      g.beginPath();
+      g.arc(x, y, 8, 0, 2 * Math.PI);
+      g.fill();
+      g.fillStyle = paper;
+      g.fillText(String(i + 1), x, y + 0.5);
+    });
+  };
+  new ResizeObserver(() => box.open && paint()).observe(cv);
+  return box;
+}
