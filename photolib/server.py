@@ -650,11 +650,52 @@ def _dated_hashes(con, t0=None, t1=None):
         f"SELECT DISTINCT content_hash FROM media WHERE content_hash IS NOT NULL AND {VISIBLE} AND {' AND '.join(where)}", args)}
 
 
+SEARCH_QUAL = re.compile(r'(?i)(?<!\S)(file|camera|type):("[^"]*"|\S+)')
+SEARCH_TYPES = {"video": "kind = 'video'", "photo": "kind = 'image'", "live": None,
+                "raw": "format = 'cr3'", "heic": "format = 'heic'", "jpeg": "format = 'jpeg'", "jpg": "format = 'jpeg'",
+                "png": "format = 'png'", "gif": "format = 'gif'"}
+
+
+def split_qualifiers(q):
+    """Pull file:/camera:/type: filters out of a search ('file:IMG_01 beach' -> ([('file', 'img_01')], 'beach')).
+    Values are lower-cased; "quoted values" may hold spaces. Unknown type: values raise ValueError."""
+    quals = []
+    for m in SEARCH_QUAL.finditer(q or ""):
+        key, val = m[1].lower(), m[2].strip('"').strip().lower()
+        if not val:
+            continue
+        if key == "type" and val not in SEARCH_TYPES:
+            raise ValueError(f"type: is one of {', '.join(sorted(SEARCH_TYPES))}")
+        quals.append((key, val))
+    return quals, " ".join(SEARCH_QUAL.sub(" ", q or "").split())
+
+
+def _qualifier_hashes(con, quals):
+    """Content hashes of visible files matching every file:/camera:/type: filter."""
+    where, args = [], []
+    for key, val in quals:
+        if key == "file":                          # anywhere in the path inside the library: file or folder name
+            where.append("instr(lower(substr(rel_path, ?)), ?) > 0")
+            args += [len(organize.LIB) + 2, val]
+        elif key == "camera":
+            where.append("instr(lower(coalesce(camera_make, '') || ' ' || coalesce(camera_model, '')), ?) > 0")
+            args.append(val)
+        elif val == "live":
+            where.append(f"kind = 'image' AND {live_paired()}")
+        else:
+            where.append(SEARCH_TYPES[val])
+    return {r[0] for r in con.execute(
+        f"SELECT DISTINCT content_hash FROM media WHERE content_hash IS NOT NULL AND {VISIBLE} AND {' AND '.join(where)}",
+        args)}
+
+
 def search(con, q, model=None, k=300, under=None, place=None, t0=None, t1=None, index=None):
     """Text search: photos whose own text (OCR) has the words come first, then CLIP matches. Columnar like
     /api/timeline, plus s = score (1 for a text match) and tx = 1 for a text match. With a date range (t0/t1, epoch
     seconds) only photos taken in it are ranked, so a narrow range still gets its best matches. The type and star
-    filters are applied in the page, as in the other views. LookupError: no CLIP index and no text match."""
+    filters are applied in the page, as in the other views. file:/camera:/type: narrow the search (split_qualifiers).
+    Without a CLIP index only names, filters and photo text are searched: no match is an empty result, with
+    clip = False so the page can say why."""
     from . import clip, ocr
     q = (q or "").strip()
     if not q:
@@ -665,11 +706,16 @@ def search(con, q, model=None, k=300, under=None, place=None, t0=None, t1=None, 
     if t0 is not None or t1 is not None:
         dated = _dated_hashes(con, t0, t1)
         within = dated if within is None else within & dated
+    quals, q = split_qualifiers(q)
+    if quals:
+        mine = _qualifier_hashes(con, quals)
+        within = mine if within is None else within & mine
     who, q = people.split_names(con, q)            # "Mira beach": only Mira's photos, ranked for "beach"
     for pid in who:
         mine = people.person_hashes(con, pid)
         within = mine if within is None else within & mine
-    if who and not q:                              # just names: their photos, newest first
+    only = (who or quals) and not q                # just names / filters: their photos, newest first
+    if only:
         hs = within or set()
         tiles = _tiles_for_hashes(con, list(hs))
         hits = sorted(((h, 1.0) for h in hs if h in tiles), key=lambda x: -(tiles[x[0]]["taken_ms"] or 0))
@@ -678,16 +724,13 @@ def search(con, q, model=None, k=300, under=None, place=None, t0=None, t1=None, 
         # Ask for extra: some hashes are only in the Trash or hidden and drop out below.
         texts = ocr.search(con, q, within=within, k=k + 200)
         ix = index or clip.get(model)
-        if ix is None and not texts:
-            raise LookupError("no CLIP index yet: run "
-                              + ("run.bat" if os.name == "nt" else "./run.command") + " photolib.clip index")
         seen = set(texts)
         hits = [(h, 1.0) for h in texts]
         if ix is not None and (within is None or within):
             hits += [(h, s) for h, s in ix.search(q, k=k + 200, within=within) if h not in seen]
         tiles = _tiles_for_hashes(con, [h for h, _ in hits])
-    text_hit = set() if who and not q else set(texts)
-    rows = [(tiles[h], s) for h, s in hits if h in tiles][:None if who and not q else k]
+    text_hit = set() if only else set(texts)
+    rows = [(tiles[h], s) for h, s in hits if h in tiles][:None if only else k]
     return {
         "id": [r["id"] for r, _ in rows], "h": [r["content_hash"] for r, _ in rows],
         "t": [r["taken_ms"] // 1000 if r["taken_ms"] is not None else None for r, _ in rows],
@@ -700,7 +743,7 @@ def search(con, q, model=None, k=300, under=None, place=None, t0=None, t1=None, 
         "ro": [r["rotation"] or 0 for r, _ in rows],
         "s": [round(s, 4) for _, s in rows],
         "tx": [1 if r["content_hash"] in text_hit else 0 for r, _ in rows],
-        "model": ix.name if ix else None, "models": clip.available(),
+        "model": ix.name if ix else None, "models": clip.available(), "clip": ix is not None or bool(only),
         "people": [r[0] for r in con.execute(f"SELECT name FROM person WHERE id IN ({','.join('?' * len(who))})", who)],
     }
 

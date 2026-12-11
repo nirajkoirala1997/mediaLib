@@ -135,6 +135,7 @@ function countLabel(r, D) {
   if (r.view === "unreadable") return `${fmtN(D.id.length)} file${D.id.length === 1 ? "" : "s"} couldn't be read · hover one for why`;
   if (r.view === "search") return D.error ? "Search unavailable"
     : D.people?.length ? `${D.people.join(" & ")}${D.model ? " · best matches" : ""} · ${fmtN(D.id.length)}`
+    : D.clip === false ? `${fmtN(D.id.length)} text match${D.id.length === 1 ? "" : "es"}`
     : `${fmtN(D.id.length)} best matches`;
   return `${fmtN(r.view === "folders" ? FOLDERS[r.folder]?.n ?? 0 : D.id.length)} items`;
 }
@@ -528,7 +529,9 @@ function emptyState(r, D) {
       : ["album", "No albums yet", "Choose + New album, or select photos and choose Add to album…"])
     : r.view === "people" ? (r.personId ? ["people", "No photos of this person yet", ""]
       : ["people", "No people yet", D?.face_models ? PEOPLE_WAIT : PEOPLE_NO_MODELS])
-    : r.view === "search" ? ["search", D?.error || "Nothing matched", D?.error ? "" : "Try other words, or clear the date and type filters."]
+    : r.view === "search" ? ["search", D?.error || "Nothing matched", D?.error ? ""
+      : D?.clip === false ? SEARCH_NO_CLIP + " Try a name, words written in a photo, or file:IMG_01."
+      : "Try other words, or clear the date and type filters."]
     : ["library", "No photos yet", EMPTY_HINT];
   const box = $("#empty"), i = el("span", "mx-empty-ic");
   i.innerHTML = icon(ic);
@@ -1713,6 +1716,8 @@ searchModel.addEventListener("change", () => {
   localStorage.clipModel = searchModel.value;
   load();
 });
+// Search without a CLIP index: names, file:/camera:/type: filters and words written in photos still work.
+const SEARCH_NO_CLIP = "Searching by what is in a photo isn't set up on this computer, so only names, file names and text in photos are searched.";
 function syncSearch(r, D) {
   if (document.activeElement !== searchBox) searchBox.value = r.q;
   const models = D.models || [];
@@ -1791,7 +1796,7 @@ async function pollStatus() {
     if (s.platform) applyPlatform(s.platform);
     const sw = document.getElementById("switchlib");
     if (sw) sw.hidden = s.session !== "local";
-    searchBox.hidden = !(s.clip && s.clip.length);
+    searchBox.hidden = !s.media;                // names, file:, photo text work without a CLIP index
     const pill = $("#status");
     const rs = s.rescan || {};
     const rbtn = $("#rescan");

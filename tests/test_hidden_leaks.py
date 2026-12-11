@@ -151,8 +151,6 @@ class Leaks(unittest.TestCase):
         for path in self.VIEWS + [f"/api/albums/{S['album']}", f"/api/people/{S['person']}",
                                   "/api/search?q=Asha", f"/api/item/{S['open']}"]:
             st, _, body = call(MAIN_PORT, "GET", path)
-            if st == 503:                                         # search without a CLIP model: person names still work
-                continue
             self.assertEqual(st, 200, (path, body[:200]))
             # Album, person and face ids can equal a media id in a small sandbox: those are checked by name below.
             self.assert_clean(path, body, media=not path.startswith(("/api/people", "/api/albums")))

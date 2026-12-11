@@ -155,7 +155,7 @@ class Phone(unittest.TestCase):
         for path in ("/", "/web/photos.js", "/web/mobile.js", "/api/timeline", "/api/folders", "/api/item/1",
                      "/original/1", "/api/memories", "/api/albums", "/api/people"):
             self.assertEqual(call(PHONE_PORT, "GET", path, headers=c)[0], 200, path)
-        # Search is allowed; without a CLIP index in the sandbox it answers 503 "not ready", never 403.
+        # Search is allowed; without a CLIP index it still answers (names, filters, text), never 403.
         self.assertNotEqual(call(PHONE_PORT, "GET", "/api/search?q=x", headers=c)[0], 403)
         self.assertNotEqual(call(PHONE_PORT, "GET", "/face/1.webp", headers=c)[0], 403)
         for path in ("/api/organised", "/api/trash", "/api/phone", "/api/organised/dupes", "/api/organised/undated",

@@ -125,7 +125,7 @@ $("#m-tabs").addEventListener("click", e => {
   if (!a) return;
   if (a.dataset.tab === "search") {
     e.preventDefault();
-    if (searchBox.hidden) return toast("Search isn't ready: the computer hasn't built a search index yet");
+    if (searchBox.hidden) return toast("Search isn't ready: the library has no photos yet");
     M.searchOpen = true;
     mSync();
     searchBox.focus();

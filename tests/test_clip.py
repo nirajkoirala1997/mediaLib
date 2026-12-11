@@ -223,8 +223,9 @@ class ClipTests(unittest.TestCase):
             server.search(self.db, "  ", index=ix)
         with self.assertRaises(ValueError):
             server.search(self.db, "red", k=0, index=ix)
-        with mock.patch.object(clip, "get", return_value=None), self.assertRaises(LookupError):
-            server.search(self.db, "red")
+        with mock.patch.object(clip, "get", return_value=None):                    # no index: empty, and says so
+            out = server.search(self.db, "red")
+        self.assertEqual((out["id"], out["clip"], out["model"]), ([], False, None))
 
     def test_flag_labels_and_event_tags(self):
         ix = self._ix()
