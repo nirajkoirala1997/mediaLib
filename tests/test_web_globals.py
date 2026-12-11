@@ -58,5 +58,21 @@ class WebGlobals(unittest.TestCase):
         for cls in ("lightbox", "topbar"):
             self.assertIn(f'class="{cls}', mobile.replace('class="topbar m-top', 'class="topbar'), cls)
 
+
+class PhonePicker(unittest.TestCase):
+    """iOS WebKit hands Safari the original HEIC only when accept is empty, "*/*" or holds "image/*"; named image
+    types make it ask Photos for "Compatible" and every photo is converted to JPEG after the picker's Done."""
+
+    def test_phone_picker_keeps_image_wildcard(self):
+        js = (server.WEB / "mobile.js").read_text()
+        accept = re.search(r'#up-files"\)\.accept = "([^"]*)"', js)
+        self.assertTrue(accept, "mobile.js sets #up-files accept")
+        self.assertIn("image/*", accept.group(1).split(","))
+
+    def test_every_phone_uploads_two_at_a_time(self):
+        self.assertIn('UP.handheld = M.session === "phone"', (server.WEB / "mobile.js").read_text())
+        self.assertIn("UP.phone || UP.handheld ? 2 : 6", (server.WEB / "upload.js").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()
