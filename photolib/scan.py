@@ -4,17 +4,22 @@
   ./run.command photolib.scan derive [--limit N] [--workers N]
   ./run.command photolib.scan pair               pair Live Photo stills with their videos
   ./run.command photolib.scan all
+  ./run.command photolib.scan video-dates [--apply]   re-read when videos were filmed; list (or store) wrong dates
 
 rel_path is relative to the volume (e.g. 'Photos/Travel/IMG_1.jpg'), never absolute.
 Prints 'PROGRESS n total' lines for the server's job runner.
 """
 import argparse
+import json
 import os
+import re
 import signal
+import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
+from datetime import datetime
 
 from . import media, organize
 from .db import LIB_DIR, VOLUME, connect
@@ -350,9 +355,64 @@ def pair_live(db):
     return len(pairs)
 
 
+def _video_tags(path):
+    out = subprocess.run([media.tool("ffprobe"), "-v", "error", "-print_format", "json", "-show_format", str(path)],
+                         capture_output=True, timeout=60).stdout
+    return (json.loads(out or b"{}").get("format", {}) or {}).get("tags", {}) or {}
+
+
+def _folder_date(rel):
+    """The date an organised event folder is named by ('2026-12-07' or '2026-12'), else None."""
+    parts = rel.split("/")
+    if len(parts) < 4 or parts[1] != organize.ORGANISED.rsplit("/", 1)[-1]:
+        return None
+    m = re.match(r"(\d{4}-\d{2}(?:-\d{2})?)\b", parts[3])
+    return m[1] if m else None
+
+
+def video_dates(db, apply=False, tol_ms=120_000, workers=8, tags=_video_tags):
+    """Re-read when each video was filmed (media.video_taken_ms) and list those whose taken_ms is off by more than
+    tol_ms. apply: store the new taken_ms (only that column, every copy of the same bytes). Files are never moved:
+    `folder` names the organised folder whose date no longer matches, for the user to move in the app."""
+    rows = db.execute(f"""SELECT content_hash, min(rel_path) AS rel, max(taken_ms) AS taken FROM media
+                          WHERE kind = 'video' AND content_hash IS NOT NULL AND {organize.PRESENT}
+                          GROUP BY content_hash ORDER BY rel""").fetchall()
+
+    def probe(r):
+        try:
+            return r, media.video_taken_ms(tags(VOLUME / r["rel"]))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return r, None
+
+    changes = []
+    with ThreadPoolExecutor(workers) as ex:
+        for r, new in ex.map(probe, rows):
+            if new is None or new < MIN_DATE_MS:
+                continue
+            if r["taken"] is not None and abs(new - r["taken"]) <= tol_ms:
+                continue
+            day = lambda ms: datetime.fromtimestamp(ms / 1000).strftime("%Y-%m-%d") if ms else ""
+            fd = _folder_date(r["rel"])
+            # Flag only a folder that was named for the old date and not the new one (a trip folder named for its
+            # first day already differed from later days: no note for those).
+            stale = fd and not day(new).startswith(fd) and (r["taken"] is None or day(r["taken"]).startswith(fd))
+            changes.append({"hash": r["content_hash"], "rel_path": r["rel"], "old_ms": r["taken"], "new_ms": new,
+                            "folder": r["rel"].rsplit("/", 1)[0] if stale else None})
+    if apply and changes:
+        with db:
+            db.executemany("UPDATE media SET taken_ms = ? WHERE content_hash = ?",
+                           [(c["new_ms"], c["hash"]) for c in changes])
+    return {"checked": len(rows), "changed": changes, "applied": bool(apply)}
+
+
+def _fmt_ms(ms):
+    return datetime.fromtimestamp(ms / 1000).strftime("%Y-%m-%d %H:%M") if ms else "no date"
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("step", choices=["ingest", "derive", "pair", "all"])
+    ap.add_argument("step", choices=["ingest", "derive", "pair", "all", "video-dates"])
+    ap.add_argument("--apply", action="store_true", help="video-dates: store the corrected dates (default: list only)")
     ap.add_argument("--root", default=LIB_DIR)
     ap.add_argument("--only", help="file of rel_paths (relative to --root), e.g. slice.txt")
     ap.add_argument("--limit", type=int)
@@ -363,6 +423,16 @@ def main():
     if a.only:
         only = {nfc(f"{a.root}/{l.strip()}") for l in open(a.only, encoding="utf-8") if l.strip()}
     db = connect()
+    if a.step == "video-dates":
+        res = video_dates(db, apply=a.apply)
+        for c in res["changed"]:
+            note = f"   folder date differs: {c['folder']}" if c["folder"] else ""
+            print(f"{_fmt_ms(c['old_ms'])} -> {_fmt_ms(c['new_ms'])}  {c['rel_path']}{note}")
+        moved = sum(1 for c in res["changed"] if c["folder"])
+        print(f"video-dates: {res['checked']} videos checked, {len(res['changed'])} with a wrong date, "
+              f"{moved} in a folder named for another date; " + ("dates stored." if a.apply else "nothing changed "
+              "(add --apply to store them)."))
+        return 0
     if a.step in ("ingest", "all"):
         ingest(db, a.root, only, a.workers)
     if a.step in ("pair", "all"):
