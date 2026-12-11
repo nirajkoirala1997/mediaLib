@@ -1293,21 +1293,11 @@ class Handler(BaseHTTPRequestHandler):
                 if entry is None:
                     return self.send_err(404)
                 zpath, _ = entry
-                try:
-                    data = zpath.read_bytes()
-                except OSError:
-                    return self.send_err(404)
-                finally:
+                try:                                    # streamed from disk in 1 MB chunks: a big zip never sits in memory
+                    return self.send_file(zpath, "application/zip", cache="no-store",
+                                          download="photolib-export.zip")
+                finally:                                # one download per token; the file is closed by now (Windows)
                     winfs.unlink(zpath, missing_ok=True)
-                self.send_response(200)
-                self.send_header("Content-Type", "application/zip")
-                self.send_header("Content-Length", str(len(data)))
-                self.send_header("Content-Disposition", 'attachment; filename="photolib-export.zip"')
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                if self.command != "HEAD":
-                    self.wfile.write(data)
-                return
             self.send_err(404)
         except (BrokenPipeError, ConnectionResetError):
             pass
