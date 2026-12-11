@@ -8,6 +8,8 @@
                               see "the library drive" near the end of this file.
   GET  /api/timeline          every unique media item, columnar, newest first
   GET  /api/timeline?folder=P files directly in folder P, oldest first
+  GET  /api/places             place cards (countries, cities: count, centre, covers, dates) and map points
+  GET  /api/places/items?country=C[&state=S][&city=X] | ?min_lat=&max_lat=&min_lon=&max_lon=   /api/timeline columns
   GET  /api/recent            "Added today": media first indexed since local midnight, columnar, newest first
   GET  /api/folders           folder tree with counts, date ranges, covers
   GET  /api/item/<id>         details for the viewer's info panel
@@ -971,7 +973,7 @@ def rotate_many(con, ids, delta=90, angle=None, volume=None):
 
 # GET JSON the browser may keep and revalidate (ETag): the big views people move between. Anything else stays
 # no-store: hidden photos, the Trash's or a job's live state, settings.
-REUSABLE_JSON = re.compile(r"/api/(timeline|memories|people(/\d+)?|albums(/[\w-]+)?)$")
+REUSABLE_JSON = re.compile(r"/api/(timeline|places(/items)?|memories|people(/\d+)?|albums(/[\w-]+)?)$")
 GZIP_MIN, GZIP_LEVEL = 1024, 1          # level 1: the 4 MB timeline in ~50 ms; higher levels save little more
 
 
@@ -1303,6 +1305,16 @@ class Handler(BaseHTTPRequestHandler):
                 folder = qs.get("folder", [None])[0]
                 fav_only = qs.get("fav", ["0"])[0] == "1"
                 return self.send_json(folder_items(folder) if folder else timeline(fav_only=fav_only))
+            if path == "/api/places":
+                from . import places
+                return self.send_json(places.summary(db()))
+            if path == "/api/places/items":
+                from . import places
+                try:
+                    extra, args = places.items_filter(parse_qs(urlparse(self.path).query))
+                except ValueError as e:
+                    return self.send_err(400, str(e))
+                return self.send_json(timeline(extra=extra, args=args))
             if path == "/api/recent":
                 return self.send_json(added_today())
             if path == "/api/albums":
@@ -1813,7 +1825,7 @@ def people_albums_id(album_id):
 
 # What each phone role may do. Anything not listed is a 403. GETs are read only.
 # People, search and face crops were added for the mobile UI's tabs.
-PHONE_GET = re.compile(r"^/(|index\.html|web/[^/.][^/]*|api/(state|timeline|recent|folders|memories|albums|people|search)"
+PHONE_GET = re.compile(r"^/(|index\.html|web/[^/.][^/]*|api/(state|timeline|places|places/items|recent|folders|memories|albums|people|search)"
                        r"|api/(item|albums|people)/\d+|api/albums/(best-\d{4}|occ-[a-z_]+|family|portraits|gems|grow-\d+|pair-\d+-\d+)|face/\d+\.webp|(thumb|prev)/[0-9a-f]{64}(\.webp)?|original/\d+|video/\d+\.mp4|share/\d+\.jpg)$")
 PHONE_GET_ADMIN = re.compile(r"^/api/(trash|hidden|unreadable|organised|organised/(items|empty|undated|similar|dupes|approvals|tags))$")
 # Database only (ratings, rotation overrides, virtual albums): no file changes.

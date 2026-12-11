@@ -7,7 +7,7 @@ from unittest import mock
 
 import legacy_config  # noqa: F401  (folder settings these tests use)
 
-from photolib import auto, db as pdb, geo, places
+from photolib import auto, db as pdb, geo, places, server
 from photolib.organize import HIDDEN, LIB, TRASH
 
 KATHMANDU = (27.7172, 85.3240)
@@ -15,7 +15,9 @@ GANGTOK = (27.3314, 88.6138)
 HAS_GEO = geo.available()
 
 
-class PlaceNames(unittest.TestCase):
+class Fixture(unittest.TestCase):
+    """A temp DB with add() and named(); no tests of its own."""
+
     def setUp(self):
         fd, self.path = tempfile.mkstemp(suffix=".db")
         os.close(fd)
@@ -40,6 +42,9 @@ class PlaceNames(unittest.TestCase):
     def named(self):
         return {r[0]: (r[1], r[2], r[3]) for r in self.db.execute("SELECT content_hash, place, state, country FROM media_geo")}
 
+
+
+class PlaceNames(Fixture):
     @unittest.skipUnless(HAS_GEO, "GeoNames data not installed")
     def test_names_visible_geotagged_items_once(self):
         k = self.add(KATHMANDU)
@@ -98,6 +103,94 @@ class PlaceNames(unittest.TestCase):
     def test_place_index_is_a_stage_when_geonames_is_there(self):
         with mock.patch.object(geo, "available", return_value=True):
             self.assertEqual(auto.index_stages()[0], "place_index")
+
+
+FAKE = {KATHMANDU: ("Kathmandu", "Bagmati Province", "Nepal"), (27.75, 85.32): ("near Kathmandu", "Bagmati Province", "Nepal"),
+        GANGTOK: ("Gangtok", "Sikkim", "India"), (-17.0, 179.9): ("Lautoka", "Western", "Fiji"),
+        (-17.0, -179.9): (None, "Eastern", "Fiji")}
+
+
+def fake_name(lat, lon):
+    p, s, c = FAKE[(lat, lon)]
+    return {"place": p, "state": s, "country": c, "km": 1}
+
+
+class Api(Fixture):
+    """/api/places and /api/places/items, through the server's own timeline() on the temp DB."""
+
+    def setUp(self):
+        super().setUp()
+        self.ids = {}
+        for name, pos, folder in [("ktm1", KATHMANDU, f"{LIB}/a"), ("ktm2", KATHMANDU, f"{LIB}/b"),
+                                  ("near", (27.75, 85.32), f"{LIB}/a"), ("gtk", GANGTOK, f"{LIB}/a"),
+                                  ("west", (-17.0, 179.9), f"{LIB}/a"), ("east", (-17.0, -179.9), f"{LIB}/a"),
+                                  ("hidden", KATHMANDU, f"{HIDDEN}/x"), ("trashed", KATHMANDU, f"{TRASH}/x"),
+                                  ("nogps", None, f"{LIB}/a")]:
+            self.add(pos, folder=folder, h=name)
+            self.ids[name] = self.n
+        with self.db:                                    # ktm1 is a Live Photo: its video never shows on its own
+            self.add(KATHMANDU, h="ktm1-video")
+            self.ids["ktm1-video"] = self.n
+            self.db.execute("UPDATE media SET kind = 'video', live_pair_id = ? WHERE id = ?", (self.ids["ktm1"], self.n))
+            self.db.execute("UPDATE media SET live_pair_id = ? WHERE id = ?", (self.n, self.ids["ktm1"]))
+            self.db.execute("UPDATE media SET taken_ms = id * 1000")
+        with mock.patch.object(geo, "available", return_value=True), mock.patch.object(geo, "name", fake_name):
+            places.index(self.db)
+        self.p = mock.patch.object(server, "db", lambda: self.db)
+        self.p.start()
+
+    def tearDown(self):
+        self.p.stop()
+        super().tearDown()
+
+    def items(self, **q):
+        extra, args = places.items_filter({k: [str(v)] for k, v in q.items()})
+        return set(server.timeline(extra=extra, args=args)["h"])
+
+    def test_summary_cards_and_points(self):
+        s = places.summary(self.db)
+        self.assertEqual(s["count"], 6)
+        self.assertEqual(set(s["points"]["h"]), {"ktm1", "ktm2", "near", "gtk", "west", "east"})
+        nepal = next(c for c in s["countries"] if c["country"] == "Nepal")
+        self.assertEqual((nepal["count"], nepal["t0"], nepal["t1"]), (3, 1, 3))
+        self.assertIn(nepal["cover"], {"ktm1", "ktm2", "near"})
+        self.assertEqual(s["countries"][0]["country"], "Nepal")             # biggest first
+        ktm = next(c for c in s["cities"] if c["city"] == "Kathmandu")     # "near Kathmandu" counts as Kathmandu
+        self.assertEqual((ktm["count"], ktm["state"]), (3, "Bagmati Province"))
+        self.assertAlmostEqual(ktm["lat"], (2 * KATHMANDU[0] + 27.75) / 3, places=3)
+        self.assertNotIn(None, [c["city"] for c in s["cities"]])          # only a state known: no city card
+        self.assertEqual(next(c for c in s["countries"] if c["country"] == "Fiji")["count"], 2)
+
+    def test_items_by_place(self):
+        self.assertEqual(self.items(country="Nepal"), {"ktm1", "ktm2", "near"})
+        self.assertEqual(self.items(country="Nepal", state="Bagmati Province", city="Kathmandu"),
+                         {"ktm1", "ktm2", "near"})
+        self.assertEqual(self.items(country="India", city="Kathmandu"), set())
+        cols = server.timeline(*(), **dict(zip(("extra", "args"), places.items_filter({"country": ["India"]}))))
+        self.assertEqual(set(cols), {"id", "h", "t", "v", "d", "ok", "l", "f", "r", "ro"})   # /api/timeline shape
+        self.assertEqual(cols["l"], [0])
+
+    def test_items_in_a_box_and_across_the_180_line(self):
+        self.assertEqual(self.items(min_lat=27, max_lat=28, min_lon=85, max_lon=86), {"ktm1", "ktm2", "near"})
+        self.assertEqual(self.items(min_lat=-18, max_lat=-16, min_lon=179, max_lon=-179), {"west", "east"})
+        self.assertEqual(self.items(min_lat=-18, max_lat=-16, min_lon=-179, max_lon=179), set())
+        for bad in ({}, {"min_lat": ["x"], "max_lat": ["1"], "min_lon": ["1"], "max_lon": ["1"]},
+                    {"min_lat": ["2"], "max_lat": ["1"], "min_lon": ["1"], "max_lon": ["1"]},
+                    {"min_lat": ["nan"], "max_lat": ["1"], "min_lon": ["1"], "max_lon": ["1"]}):
+            with self.assertRaises(ValueError):
+                places.items_filter(bad)
+
+    def test_hidden_trashed_and_live_videos_never_appear(self):
+        s = places.summary(self.db)
+        every = set(s["points"]["h"]) | self.items(country="Nepal") | self.items(min_lat=-90, max_lat=90,
+                                                                                   min_lon=-180, max_lon=180)
+        every |= {h for c in s["countries"] + s["cities"] for h in c["pool"]}
+        self.assertFalse(every & {"hidden", "trashed", "ktm1-video", "nogps"})
+
+    def test_cached_and_open_to_phones(self):
+        for path in ("/api/places", "/api/places/items"):
+            self.assertTrue(server.REUSABLE_JSON.match(path), path)         # gzip + ETag/304
+            self.assertTrue(server.PHONE_GET.match(path), path)             # Guest and Admin phones
 
 
 if __name__ == "__main__":
