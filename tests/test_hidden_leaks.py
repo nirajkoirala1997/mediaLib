@@ -256,7 +256,9 @@ class GuestPhone(unittest.TestCase):
         self.assertEqual(call(PHONE_PORT, "GET", f"/face/{S['open_face']}.webp", headers=self.c)[0], 200)
         self.assertEqual(call(PHONE_PORT, "GET", f"/api/item/{S['open']}", headers=self.c)[0], 200)
         for path, body in (("/api/rate", {"id": S["id"], "favourite": False}),
-                           ("/api/rotate", {"id": S["id"], "delta": 90})):
+                           ("/api/rotate", {"id": S["id"], "delta": 90}),
+                           ("/api/rate", {"ids": [S["open"], S["id"]], "favourite": False}),   # batch: one hidden id refuses all
+                           ("/api/rotate", {"ids": [S["open"], S["id"]], "delta": 90})):
             self.assertEqual(call(PHONE_PORT, "POST", path, body, headers=self.c)[0], 404, path)
         db = P.db.connect()
         try:

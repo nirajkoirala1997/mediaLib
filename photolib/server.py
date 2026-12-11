@@ -70,8 +70,8 @@
   POST /api/trash/empty       {batches, files, preview?}  delete those Trash batches for good: `files`
                               must equal their item count; progress streams as "trash_job"
   POST /api/reveal            {id} | {folder}  show that file, or open that library folder, in Finder
-  POST /api/rate              {id, favourite?, rating?}  set heart / 0..5 stars
-  POST /api/rotate            {id, delta? | angle?}        store orientation override & re-render previews
+  POST /api/rate              {id | ids, favourite?, rating?}  set heart / 0..5 stars (ids: up to 2000, one transaction)
+  POST /api/rotate            {id | ids, delta? | angle?}  orientation override & re-render previews (ids: up to 50, videos skipped)
   POST /api/export            {ids, mode, folder?, max_px?}  export resized JPEGs
   GET  /api/export/<token>    download exported zip
   (POSTs only from our own page: Host/Origin checked, JSON body required)
@@ -847,6 +847,70 @@ def rotate(con, mid, delta=90, angle=None, volume=None):
     return {"ok": True, "id": mid, "rotation": new_rot, "width": out["width"], "height": out["height"]}
 
 
+RATE_MAX, ROTATE_MAX = 2000, 50       # rotate re-renders previews one photo at a time: kept short, no background job
+
+
+def _ids(ids, cap):
+    if not isinstance(ids, list) or not ids:
+        raise ValueError("ids must be a non-empty list")
+    if any(not isinstance(i, int) or isinstance(i, bool) for i in ids):
+        raise ValueError("bad id")
+    if len(ids) > cap:
+        raise ValueError(f"at most {cap} items at once")
+    return list(dict.fromkeys(ids))
+
+
+def rate_many(con, ids, favourite=None, rating=None):
+    """rate() for many items in one transaction; exact duplicates follow. Unknown ids are counted as missing."""
+    ids = _ids(ids, RATE_MAX)
+    if favourite is None and rating is None:
+        raise ValueError("favourite or rating required")
+    if favourite is not None and (not isinstance(favourite, (bool, int)) or int(favourite) not in (0, 1)):
+        raise ValueError("bad favourite")
+    if rating is not None and (isinstance(rating, bool) or not isinstance(rating, int) or not (0 <= rating <= 5)):
+        raise ValueError("rating must be 0..5")
+    sets, args = [], []
+    if favourite is not None:
+        sets.append("favourite = ?"); args.append(int(bool(favourite)))
+    if rating is not None:
+        sets.append("rating = ?"); args.append(rating)
+    rows = [con.execute("SELECT id, content_hash FROM media WHERE id=?", (i,)).fetchone() for i in ids]
+    found = [r for r in rows if r is not None]
+    hashes = {r["content_hash"] for r in found if r["content_hash"]}
+    bare = [r["id"] for r in found if not r["content_hash"]]
+    with con:
+        for h in hashes:
+            con.execute(f"UPDATE media SET {', '.join(sets)} WHERE content_hash = ?", args + [h])
+        for i in bare:
+            con.execute(f"UPDATE media SET {', '.join(sets)} WHERE id = ?", args + [i])
+    return {"ok": True, "updated": len(found), "missing": len(ids) - len(found),
+            "favourite": None if favourite is None else int(bool(favourite)), "rating": rating}
+
+
+def rotate_many(con, ids, delta=90, angle=None, volume=None):
+    """rotate() each photo once per content (duplicates share the rotation); videos are skipped and counted."""
+    ids = _ids(ids, ROTATE_MAX)
+    done, skipped, missing, failed, seen = [], 0, 0, [], set()
+    for i in ids:
+        row = con.execute("SELECT kind, content_hash FROM media WHERE id=?", (i,)).fetchone()
+        if row is None:
+            missing += 1
+            continue
+        if row["kind"] == "video":
+            skipped += 1
+            continue
+        if row["content_hash"] in seen:
+            continue
+        seen.add(row["content_hash"])
+        try:
+            done.append(rotate(con, i, delta=delta, angle=angle, volume=volume))
+        except (ValueError, RuntimeError) as e:
+            if "multiple of 90" in str(e):
+                raise
+            failed.append({"id": i, "error": str(e)})
+    return {"ok": True, "items": done, "skipped_videos": skipped, "missing": missing, "failed": failed}
+
+
 # GET JSON the browser may keep and revalidate (ETag): the big views people move between. Anything else stays
 # no-store: hidden photos, the Trash's or a job's live state, settings.
 REUSABLE_JSON = re.compile(r"/api/(timeline|memories|people(/\d+)?|albums(/[\w-]+)?)$")
@@ -1576,8 +1640,14 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json({"error": "file missing on disk"}, 404)
                 else:
                     self.send_json({"ok": True})
-            elif path in ("/api/rate", "/api/rotate") and self._secret(body.get("id")):
+            elif path in ("/api/rate", "/api/rotate") and (
+                    any(self._secret(i) for i in body["ids"] if isinstance(i, int) and not isinstance(i, bool))
+                    if isinstance(body.get("ids"), list) else self._secret(body.get("id"))):
                 self.send_json({"error": "not found"}, 404)
+            elif path == "/api/rate" and "ids" in body:
+                self.send_json(rate_many(db(), body["ids"], favourite=body.get("favourite"), rating=body.get("rating")))
+            elif path == "/api/rotate" and "ids" in body:
+                self.send_json(rotate_many(db(), body["ids"], delta=body.get("delta", 90), angle=body.get("angle")))
             elif path == "/api/rate":
                 res = rate(db(), body.get("id"), favourite=body.get("favourite"), rating=body.get("rating"))
                 if res is None:

@@ -101,6 +101,14 @@ $("#selbar").addEventListener("click", e => {
   else if (act === "albumadd") openAlbPicker([...SEL]);
   else if (act === "albumrem") albRemoveSelected([...SEL]);
   else if (act === "export") openExporter([...SEL]);
+  else if (act === "selfav") openMenu(e.target.closest("[data-act]"), [
+    { label: "Favourite", icon: "heart", run: () => rateSelected({ favourite: true }) },
+    { label: "Not a favourite", run: () => rateSelected({ favourite: false }) }], { title: "Favourite" });
+  else if (act === "selstar") openMenu(e.target.closest("[data-act]"), [5, 4, 3, 2, 1, 0].map(n => (
+    { label: n ? "★".repeat(n) + "☆".repeat(5 - n) : "No stars", run: () => rateSelected({ rating: n }) })), { title: "Stars" });
+  else if (act === "selrotate") openMenu(e.target.closest("[data-act]"), [
+    { label: "Rotate right", icon: "rotate-right", run: () => rotateSelected(90) },
+    { label: "Rotate left", icon: "rotate-left", run: () => rotateSelected(-90) }], { title: "Rotate" });
   else if (act === "move") openPicker([...SEL]);
   else if (act === "delete") trashIds([...SEL]);
   else if (act === "restore") restoreIds([...SEL]);
@@ -111,6 +119,50 @@ $("#selbar").addEventListener("click", e => {
   else if (act === "dateset") orgSetDate([...SEL]);
   else if (act === "datereset") orgDates("reset", [...SEL]);
 });
+
+/* ---------- batch favourite / stars / rotate (P1.2) ---------- */
+const RATE_MAX = 2000, ROTATE_MAX = 50;                 // as server.py
+async function rateSelected(patch) {
+  const ids = [...SEL];
+  if (ids.length > RATE_MAX) return toast(`Select at most ${fmtN(RATE_MAX)} items to rate at once`);
+  try {
+    await post("/api/rate", Object.assign({ ids }, patch));
+  } catch (e) { return toast(`Couldn't save: ${e.message}`); }
+  const hs = new Set(ids.map(id => S.D.h[S.D.id.indexOf(id)]));   // duplicates follow on the server: here too
+  S.D.h.forEach((h, i) => {
+    if (!hs.has(h)) return;
+    if (patch.favourite !== undefined && S.D.f) S.D.f[i] = patch.favourite ? 1 : 0;
+    if (patch.rating !== undefined && S.D.r) S.D.r[i] = patch.rating;
+    const t = space.querySelector(`.tile[data-i="${i}"]`);
+    if (t && patch.favourite !== undefined) t.classList.toggle("fav", !!patch.favourite);
+  });
+  toast(patch.favourite !== undefined ? `${fmtN(ids.length)} ${patch.favourite ? "added to" : "removed from"} Favourites`
+    : `${fmtN(ids.length)} rated ${patch.rating ? "★".repeat(patch.rating) : "no stars"}`);
+  if (S.view === "favourites" && patch.favourite === false) load();
+}
+async function rotateSelected(delta) {
+  const ids = [...SEL];
+  if (ids.length > ROTATE_MAX) return toast(`Select at most ${ROTATE_MAX} photos to rotate at once`);
+  let j;
+  try {
+    toast(`Rotating ${fmtN(ids.length)}…`);
+    j = await post("/api/rotate", { ids, delta });
+  } catch (e) { return toast(`Couldn't rotate: ${e.message}`); }
+  for (const it of j.items) {
+    const h = S.D.h[S.D.id.indexOf(it.id)];
+    imgBust.set(h, Date.now());
+    S.D.h.forEach((hh, i) => {
+      if (hh !== h) return;
+      if (S.D.ro) S.D.ro[i] = it.rotation;
+      if (S.D.ok) S.D.ok[i] = 1;
+      const t = space.querySelector(`.tile[data-i="${i}"]`);
+      if (t) setTile(t, i);
+    });
+  }
+  const skip = j.skipped_videos ? ` · ${fmtN(j.skipped_videos)} video${j.skipped_videos > 1 ? "s" : ""} skipped` : "";
+  const bad = j.failed.length ? ` · ${fmtN(j.failed.length)} failed` : "";
+  toast(`Rotated ${fmtN(j.items.length)}${skip}${bad}`);
+}
 
 /* ---------- API ---------- */
 async function post(url, body) {
