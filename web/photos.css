@@ -295,6 +295,7 @@ body.dragging .crumbs a { outline: 1px dashed var(--chip-border); outline-offset
 /* ---------- trash ---------- */
 body.in-trash [data-act=move], body.in-trash [data-act=delete] { display: none; }
 body:not(.in-trash) [data-act=restore] { display: none; }
+body.in-trash #selbar .sel-tag, body.in-memories #selbar .sel-tag { display: none; }
 .head .hinfo { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .head .hrestore, .head .hpurge { flex: none; margin-bottom: -4px; }
 body:not(.in-trash) .trash-only { display: none; }
