@@ -50,7 +50,7 @@ class WebGlobals(unittest.TestCase):
         a missing one is a null at load time on the phone only, which nothing else would catch."""
         mobile = (server.WEB / "mobile.html").read_text()
         ids = set(re.findall(r'id="([^"]+)"', mobile))
-        shared = ("photos", "organize", "organised", "memories", "stories", "albums", "people", "upload", "mobile")
+        shared = ("photos", "organize", "organised", "memories", "stories", "albums", "people", "places", "upload", "mobile")
         for name in shared:
             self.assertIn(f'src="/web/{name}.js"', mobile, name)
             used = set(re.findall(r'\$\("#([A-Za-z][\w-]*)', (server.WEB / f"{name}.js").read_text()))

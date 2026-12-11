@@ -97,7 +97,7 @@ def _card(g, pool, **names):
 
 
 def summary(db):
-    """{count, countries: [...], cities: [...], points: {id, h, lat, lon, t}}, biggest first. A card:
+    """{count, geo, refs, countries: [...], cities: [...], points: {id, h, lat, lon, t}}, biggest first. A card:
     {country[, state, city], count, lat, lon (centre), cover, pool (cover hashes), t0, t1 (epoch s)}."""
     rows = _rows(db)
     pools = covers.Pools(covers.library_signals(db))
@@ -114,6 +114,8 @@ def summary(db):
     got = pools.result()
     return {
         "count": len(rows),
+        "geo": geo.available(),
+        "refs": refs(frozenset(countries)),
         "countries": sorted((_card(g, got.get(("c", c), []), country=c) for c, g in countries.items()),
                             key=lambda x: (-x["count"], x["country"])),
         "cities": sorted((_card(g, got.get(("p",) + k, []), country=k[0], state=k[1], city=k[2])
@@ -122,6 +124,34 @@ def summary(db):
                    "lat": [round(r[6], 5) for r in rows], "lon": [round(r[7], 5) for r in rows],
                    "t": [r[2] // 1000 if r[2] is not None else None for r in rows]},
     }
+
+
+REF_WORLD, REF_HOME = 1_000_000, 100_000        # map dots: big cities anywhere, towns in countries with photos
+_REFS = {}
+
+
+def refs(countries):
+    """[[name, lat, lon, population]] of GeoNames cities for the offline map's reference dots, biggest first:
+    cities of REF_WORLD+ anywhere and REF_HOME+ in the given countries. [] without the GeoNames data."""
+    if countries in _REFS:
+        return _REFS[countries]
+    out = []
+    if geo.available():
+        import numpy as np
+        geo._load()                                       # builds places.npz on first use
+        d = np.load(geo.GEO / "places.npz")
+        with open(geo.GEO / "places.tsv", encoding="utf-8") as f:
+            names = [line.rstrip("\n").split("\t") for line in f]
+        pop = d["pop"]
+        for i in np.argsort(-pop):
+            p = int(pop[i])
+            if p < REF_HOME:
+                break
+            if p >= REF_WORLD or names[i][2] in countries:
+                out.append([names[i][0], round(float(d["lat"][i]), 3), round(float(d["lon"][i]), 3), p])
+    _REFS.clear()
+    _REFS[countries] = out
+    return out
 
 
 def items_filter(qs):

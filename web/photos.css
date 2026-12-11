@@ -999,3 +999,21 @@ body.mobile #shortcuts { display: none; }       /* phones have no keyboard short
 /* ---------- unreadable files (P1.3) ---------- */
 #unreadable { color: var(--danger, #e5484d); text-decoration: none; cursor: pointer; }
 #unreadable:hover { text-decoration: underline; }
+
+/* ---------- Places (places.js): map above the Country / City cards ---------- */
+.pl-map { grid-column: 1 / -1; position: relative; height: clamp(280px, 52vh, 560px); border-radius: 14px; overflow: hidden;
+  border: 1px solid var(--hair); background: var(--paper); }
+.pl-canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.pl-canvas:active { cursor: grabbing; }
+.pl-tools { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+  justify-content: flex-end; }
+.pl-tools .mx-btn { background: var(--bar-glass); backdrop-filter: blur(8px); }
+.pl-z { min-width: 32px; font-size: 16px; line-height: 1; }
+.pl-tiles { display: inline-flex; gap: 6px; align-items: center; padding: 5px 10px; border-radius: 999px; font-size: 12px;
+  background: var(--bar-glass); backdrop-filter: blur(8px); color: var(--ink-2); border: 1px solid var(--border); cursor: pointer; }
+.pl-attr { position: absolute; right: 8px; bottom: 6px; font-size: 10.5px; padding: 1px 6px; border-radius: 6px;
+  background: var(--bar-glass); color: var(--ink-3); display: none; }
+.pl-attr a { color: inherit; }
+.pl-map.tiles .pl-attr { display: block; }
+body.mobile .pl-map { height: clamp(240px, 58vw, 420px); border-radius: 12px; }
+body.mobile .pl-tools { top: 8px; right: 8px; }
