@@ -193,5 +193,55 @@ class Api(Fixture):
             self.assertTrue(server.PHONE_GET.match(path), path)             # Guest and Admin phones
 
 
+class PlaceAlbums(Api):
+    def setUp(self):
+        super().setUp()
+        self.m = mock.patch.object(places, "ALBUM_MIN", 2)
+        self.m.start()
+
+    def tearDown(self):
+        self.m.stop()
+        super().tearDown()
+
+    def test_slugs_are_stable_and_unique(self):
+        self.assertEqual(places.slug("India", "Sikkim", "Gangtok"), "place-india-sikkim-gangtok")
+        self.assertNotEqual(places.slug("India", "Bihar", "Aurangabad"), places.slug("India", "Maharashtra", "Aurangabad"))
+        self.assertEqual(places.slug("Côte d'Ivoire", "", "Abidjan"), "place-cote-d-ivoire-abidjan")
+        self.assertTrue(places.SLUG.match(places.slug("Côte d'Ivoire", "", "Abidjan")))
+
+    def test_only_cities_with_enough_photos(self):
+        cards = places.albums(self.db)
+        self.assertEqual([c["id"] for c in cards], ["place-nepal-bagmati-province-kathmandu"])
+        c = cards[0]
+        self.assertEqual((c["name"], c["n"], c["smart"], c["auto"], c["t0"], c["t1"]),
+                         ("Kathmandu", 3, "place", True, 1, 3))
+        self.assertIn(c["cover"], {"ktm1", "ktm2", "near"})
+        self.assertIn("covers", c)                       # smart_meta.enrich ran
+        with mock.patch.object(places, "ALBUM_MIN", 4):
+            self.assertEqual(places.albums(self.db), [])
+
+    def test_cards_follow_library_changes(self):
+        self.assertEqual(places.albums(self.db)[0]["n"], 3)
+        with self.db:                                    # hide one: the card must not come from the cache
+            self.db.execute("UPDATE media SET rel_path = ? WHERE id = ?", (f"{HIDDEN}/x/n.jpg", self.ids["near"]))
+        self.assertEqual(places.albums(self.db)[0]["n"], 2)
+        places.albums(self.db)[0]["n"] = 99              # callers get copies
+        self.assertEqual(places.albums(self.db)[0]["n"], 2)
+
+    def test_album_photos_and_unknown_id(self):
+        meta, extra, args = places.album(self.db, "place-nepal-bagmati-province-kathmandu")
+        self.assertEqual((meta["name"], meta["n"]), ("Kathmandu", 3))
+        self.assertEqual(set(server.timeline(extra=extra, args=args)["h"]), {"ktm1", "ktm2", "near"})
+        with self.assertRaises(LookupError):
+            places.album(self.db, "place-india-sikkim-gangtok")          # one photo: no album
+
+    def test_routes_reach_place_albums(self):
+        aid = "/api/albums/place-nepal-bagmati-province-kathmandu"
+        self.assertTrue(server.PHONE_GET.match(aid))
+        self.assertTrue(server.REUSABLE_JSON.match(aid))
+        js = (server.WEB / "photos.js").read_text()
+        self.assertIn("place-[a-z0-9-]+|", js)          # route() opens #albums/place-…
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

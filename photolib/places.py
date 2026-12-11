@@ -3,9 +3,12 @@
 index() fills media_geo from media.lat/lon with geo.name(), in batches, for whatever is not named yet (or whose
 position changed). Without the GeoNames data it does nothing and the table stays empty.
 """
+import copy
 import math
+import re
+import unicodedata
 
-from . import covers, geo
+from . import covers, geo, smart_meta
 from .organize import VISIBLE, live_paired
 
 BATCH = 500
@@ -144,3 +147,87 @@ def items_filter(qs):
     lon = "lon BETWEEN ? AND ?" if lo0 <= lo1 else "(lon >= ? OR lon <= ?)"
     return (f" AND lat BETWEEN ? AND ? AND {lon} AND (abs(lat) > 1e-6 OR abs(lon) > 1e-6)",
             (la0, la1, lo0, lo1))
+
+
+# ---------- place albums: smart: "place" cards in /api/albums ----------
+
+ALBUM_PREFIX = "place-"
+ALBUM_MIN = 30               # distinct photos a city needs for its own album
+ALBUM_TOP = 12               # at most this many, biggest first
+SLUG = re.compile(r"^place-[a-z0-9-]+$")
+_CITY_SQL = f"CASE WHEN place LIKE '{NEAR}%' THEN substr(place, {len(NEAR) + 1}) ELSE place END"
+
+
+def slug(*names):
+    """A stable album id from country, state, city: always all three, so a second "Aurangabad" never renames the
+    first. ASCII only (GeoNames names are ASCII already; anything else is dropped)."""
+    parts = [re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", n or "").encode("ascii", "ignore")
+                    .decode().lower()).strip("-") for n in names]
+    return ALBUM_PREFIX + "-".join(p for p in parts if p)
+
+
+def _top(db):
+    """[(country, state, city, n, t0_ms, t1_ms)] for cities with enough distinct visible photos."""
+    return db.execute(f"""
+        SELECT g.country, coalesce(g.state, ''), {_CITY_SQL.replace('place', 'g.place')} AS city,
+               count(DISTINCT media.content_hash) AS n, min(media.taken_ms), max(media.taken_ms)
+        FROM media JOIN media_geo g ON g.content_hash = media.content_hash
+        WHERE g.place IS NOT NULL AND {VISIBLE} AND NOT (media.kind = 'video' AND {live_paired()})
+        GROUP BY 1, 2, 3 HAVING n >= ? ORDER BY n DESC, city LIMIT ?""", (ALBUM_MIN, ALBUM_TOP)).fetchall()
+
+
+def _filter(country, state, city):
+    return (f" AND content_hash IN (SELECT content_hash FROM media_geo WHERE country = ? AND coalesce(state, '') = ?"
+            f" AND (place = ? OR place = ?))", (country, state, city, NEAR + city))
+
+
+_CACHE = {}
+
+
+def _state(db):
+    """Changes whenever the cards could: files added, moved, hidden, trashed, starred or rated; names added; faces
+    named (smart_meta's people count). One pass over media, far cheaper than building the cards."""
+    m = db.execute("SELECT count(*), max(id), total(length(rel_path)), total(favourite), total(coalesce(rating, 0)), "
+                   "total(thumb_ok), total(coalesce(live_pair_id, 0)) FROM media").fetchone()
+    g = db.execute("SELECT count(*), max(rowid) FROM media_geo").fetchone()
+    f = db.execute("SELECT count(*), total(coalesce(person_id, 0)) FROM face").fetchone()
+    path = db.execute("PRAGMA database_list").fetchone()[2]
+    return (path, tuple(m), tuple(g), tuple(f), ALBUM_MIN, ALBUM_TOP)
+
+
+def albums(db):
+    """[{id, name, n, cover, covers, t0, t1, auto, smart: "place", country, state, ...}] for /api/albums. Cached
+    until the library changes (copies: callers may change what they get)."""
+    key = _state(db)
+    got = _CACHE.get(key)
+    if got is None:
+        got = _albums(db)
+        _CACHE.clear()
+        _CACHE[key] = got
+    return copy.deepcopy(got)
+
+
+def _albums(db):
+    out = []
+    for country, state, city, n, t0, t1 in _top(db):
+        extra, args = _filter(country, state, city)
+        rows = db.execute(f"""SELECT id, content_hash, kind, thumb_ok FROM media
+                              WHERE {VISIBLE} AND NOT (kind = 'video' AND {live_paired()}){extra}
+                              ORDER BY favourite DESC, coalesce(rating, 0) DESC, taken_ms DESC""", args).fetchall()
+        cover = next((r["content_hash"] for r in rows if r["kind"] != "video" and r["thumb_ok"]),
+                     rows[0]["content_hash"] if rows else None)
+        card = {"id": slug(country, state, city), "name": city, "n": n, "cover": cover,
+                "t0": t0 // 1000 if t0 is not None else None, "t1": t1 // 1000 if t1 is not None else None,
+                "auto": True, "smart": "place", "country": country, "state": state}
+        out.append(smart_meta.enrich(db, card, [r for r in rows if r["content_hash"] != cover]))
+    return out
+
+
+def album(db, album_id):
+    """(album dict, extra, args): the server fills the photos with timeline(extra, args). LookupError if unknown."""
+    for country, state, city, n, _, _ in _top(db):
+        if slug(country, state, city) == album_id:
+            extra, args = _filter(country, state, city)
+            return ({"id": album_id, "name": city, "n": n, "auto": True, "smart": "place",
+                     "country": country, "state": state}, extra, args)
+    raise LookupError("album not found")
