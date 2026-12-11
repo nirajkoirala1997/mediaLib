@@ -8,6 +8,7 @@ import os
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -150,6 +151,38 @@ class ViewerAndExport(unittest.TestCase):
             httpd.server_close()
             for c in cons:
                 c.close()
+
+    def test_zip_download_is_streamed_not_read_whole(self):
+        port = 19000 + (os.getpid() + 500) % 1000
+        httpd = ThreadingHTTPServer(("127.0.0.1", port), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        big = self.root / "photolib-export-big.zip"
+        payload = os.urandom(3 * (1 << 20) + 123)       # > 1 chunk, not a multiple of the chunk size
+        big.write_bytes(payload)
+        with server._export_lock:
+            server._exports["bigtok"] = (big, time.time())
+        real_read_bytes = Path.read_bytes
+
+        def no_whole_read(p):
+            if Path(p) == big:
+                raise AssertionError("export zip read into memory")
+            return real_read_bytes(p)
+
+        try:
+            with mock.patch.object(Path, "read_bytes", no_whole_read):
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/export/bigtok", timeout=10) as r:
+                    self.assertEqual(r.headers["Content-Type"], "application/zip")
+                    self.assertEqual(r.headers["Content-Length"], str(len(payload)))
+                    self.assertEqual(r.headers["Cache-Control"], "no-store")
+                    self.assertIn('filename="photolib-export.zip"', r.headers["Content-Disposition"])
+                    self.assertEqual(r.read(), payload)
+            self.assertFalse(big.exists())
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/api/export/bigtok", timeout=5)
+            self.assertEqual(ctx.exception.code, 404)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
 
     def test_cleanup_exports_removes_tracked_and_leftover_zips(self):
         tracked = self.root / "tracked.zip"
