@@ -68,11 +68,12 @@ function upReset() {
 const UP_STEPS = { upload: ["Uploading", "Sending the files to the library"],
                    optimise: ["Optimising", "Previews, thumbnails and Live Photos"],
                    organise: ["Organising", "Events and folders"],
+                   place_index: ["Naming places", "So you can browse them by where they were taken"],
                    search_index: ["Search indexing", "So you can find them by what's in them"],
                    face_index: ["Face indexing", "Finding faces for People"],
                    face_quality: ["Face quality", "Eyes, smiles and angles, for your best photos"],
                    ocr_index: ["Reading text", "So you can find them by the words in them"] };
-const UP_WEIGHT = { upload: 50, optimise: 25, organise: 5, search_index: 10, face_index: 10, face_quality: 5, ocr_index: 5 };
+const UP_WEIGHT = { upload: 50, optimise: 25, organise: 5, place_index: 1, search_index: 10, face_index: 10, face_quality: 5, ocr_index: 5 };
 const upBtn = $("#upload");
 
 function upMode(m) {

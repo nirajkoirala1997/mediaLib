@@ -314,3 +314,13 @@ CREATE TABLE IF NOT EXISTS smart_removed (
   at       INTEGER NOT NULL,
   PRIMARY KEY (album, media_id)
 );
+
+-- Place names for geotagged photos (places.py): geo.name() is too slow to call per request. lat/lon are the values
+-- the name was computed from, so a changed position (later: location edits) is noticed and named again.
+CREATE TABLE IF NOT EXISTS media_geo (
+  content_hash TEXT PRIMARY KEY,
+  lat REAL NOT NULL, lon REAL NOT NULL,
+  place   TEXT,                          -- NULL when far from any town (only state/country known)
+  state   TEXT,
+  country TEXT
+);
