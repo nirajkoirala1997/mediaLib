@@ -1752,6 +1752,19 @@ class PhoneHandler(Handler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _expired(self):
+        """No session (idle timeout, Disconnect on the Mac, or a new code scanned elsewhere): a 401 the phone page
+        knows, so it shows one "scan the code again" screen instead of failing request by request (P1.6)."""
+        self._discard_body()
+        body = json.dumps({"error": "session expired", "session": "expired"}).encode()
+        self.send_response(401)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("X-Photolib-Session", "expired")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         PHONE.touch()
         u = urlparse(self.path)
@@ -1778,8 +1791,9 @@ class PhoneHandler(Handler):
             return
         role = self._role()
         if not role:
-            return self._deny("Not connected. On the Mac, press Connect Phone and scan the code."
-                              if u.path in ("/", "/index.html") else None)
+            if u.path in ("/", "/index.html"):
+                return self._deny("Not connected. On the Mac, press Connect Phone and scan the code.")
+            return self._expired()
         if not (PHONE_GET.match(u.path) or (role == phone.ADMIN and PHONE_GET_ADMIN.match(u.path))):
             return self._deny()
         if u.path in ("/", "/index.html"):                  # the phone gets the mobile shell
@@ -1789,9 +1803,11 @@ class PhoneHandler(Handler):
     def do_POST(self):
         PHONE.touch()
         u = urlparse(self.path)
-        role = self._role() if self._same_site() else None
-        if not role:
+        if not self._same_site():
             return self._deny()
+        role = self._role()
+        if not role:
+            return self._expired()
         if u.path == "/api/upload":
             dest = parse_qs(u.query).get("dest", [upload.INBOX])[0]
             return self._upload() if role == phone.ADMIN or _in_inbox(dest) else self._deny()

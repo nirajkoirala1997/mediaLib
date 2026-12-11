@@ -10,6 +10,42 @@
    toggleSelect / SEL from organize.js, and UP from upload.js. Top-level names here start with M / m. */
 
 const M = { session: null, role: null, searchOpen: false, cols: 4 };
+
+/* ---------- session expired (P1.6) ----------
+   The phone listener answers 401 + X-Photolib-Session: expired once the session is gone (idle timeout, Disconnect
+   on the Mac, a new code). The first such answer, from any request or upload, replaces the page with one screen. */
+function mExpired() {
+  if (document.getElementById("m-expired")) return;
+  const box = el("div", "m-expired");
+  box.id = "m-expired";
+  box.setAttribute("role", "alertdialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-labelledby", "m-expired-t");
+  box.innerHTML = `<div class="m-expired-in">${icon("phone")}
+    <h2 id="m-expired-t">This phone is no longer connected</h2>
+    <p>Scan the QR code on the computer again: on the computer, open Photos and press <b>Connect Phone</b>.</p>
+    <button type="button" class="mx-btn primary">I've scanned it · Reload</button></div>`;
+  box.querySelector("button").onclick = () => location.replace("/");
+  document.body.append(box);
+  document.body.classList.add("m-is-expired");
+  for (const v of document.querySelectorAll("video")) v.pause();
+}
+const mIsExpired = (status, header) => status === 401 && header === "expired";
+{
+  const f = window.fetch;
+  window.fetch = async (...a) => {
+    const r = await f(...a);
+    if (mIsExpired(r.status, r.headers.get("X-Photolib-Session"))) mExpired();
+    return r;
+  };
+  const send = XMLHttpRequest.prototype.send;                 // uploads (upload.js) use XHR
+  XMLHttpRequest.prototype.send = function (...a) {
+    this.addEventListener("loadend", () => {
+      if (mIsExpired(this.status, this.getResponseHeader("X-Photolib-Session"))) mExpired();
+    });
+    return send.apply(this, a);
+  };
+}
 const M_COLS = [2, 7];                                   // pinch range (2.7b steps through it)
 const M_TITLES = { photos: "Photos", search: "Search", favourites: "Favourites", albums: "Albums", people: "People",
                    memories: "Memories", folders: "Folders", organised: "Organised", trash: "Trash", library: "Library" };

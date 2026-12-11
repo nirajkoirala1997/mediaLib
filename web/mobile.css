@@ -313,3 +313,12 @@ body.mobile .mx-menu.sheet .mx-menu-list.grid > button:active .ic { background: 
 body.mobile .mx-menu.sheet .mx-menu-list.grid > button.on .ic { background: var(--accent-tint); border-color: color-mix(in srgb, var(--accent) 45%, var(--hair)); color: var(--accent); }
 body.mobile .mx-menu.sheet .mx-menu-list.grid > button:hover, body.mobile .mx-menu.sheet .mx-menu-list.grid > button:focus-visible { background: none; }
 body.mobile .mx-menu.sheet:has(.grid) h3 { margin: 2px 10px 12px; font-weight: 500; }
+
+/* ---------- session expired (P1.6, mobile.js mExpired) ---------- */
+.m-expired { position: fixed; inset: 0; z-index: calc(var(--z-modal) + 10); display: grid; place-items: center; padding: 28px;
+  background: var(--paper); color: var(--ink); text-align: center; }
+.m-expired-in { max-width: 340px; display: grid; justify-items: center; gap: 12px; }
+.m-expired-in > .ic { width: 44px; height: 44px; color: var(--faint); }
+.m-expired h2 { margin: 0; font-size: 20px; }
+.m-expired p { margin: 0; color: var(--faint); font-size: 15px; line-height: 1.45; }
+.m-expired .mx-btn { margin-top: 8px; }
