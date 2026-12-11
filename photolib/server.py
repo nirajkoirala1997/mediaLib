@@ -70,8 +70,9 @@
   POST /api/trash/empty       {batches, files, preview?}  delete those Trash batches for good: `files`
                               must equal their item count; progress streams as "trash_job"
   POST /api/reveal            {id} | {folder}  show that file, or open that library folder, in Finder
-  POST /api/rate              {id, favourite?, rating?}  set heart / 0..5 stars
-  POST /api/rotate            {id, delta? | angle?}        store orientation override & re-render previews
+  GET  /api/unreadable        files that could not be read: timeline columns + err, path (not for Guest phones)
+  POST /api/rate              {id | ids, favourite?, rating?}  set heart / 0..5 stars (ids: up to 2000, one transaction)
+  POST /api/rotate            {id | ids, delta? | angle?}  orientation override & re-render previews (ids: up to 50, videos skipped)
   POST /api/export            {ids, mode, folder?, max_px?}  export resized JPEGs
   GET  /api/export/<token>    download exported zip
   (POSTs only from our own page: Host/Origin checked, JSON body required)
@@ -241,6 +242,20 @@ def timeline(fav_only=False, extra="", args=(), order="taken_ms IS NULL, taken_m
         "r": [r[11] or 0 for r in rows],
         "ro": [r[12] or 0 for r in rows],
     }
+
+
+UNREADABLE = "error IS NOT NULL AND error != 'emptied from Trash'"
+
+
+def unreadable_items():
+    """Files the scanner or the preview maker could not read (P1.3), newest first: /api/timeline columns plus
+    `err` (media.error) and `path` (where it is, for Show in Finder). Hidden and Trash rows are left out."""
+    out = timeline(extra=f" AND {UNREADABLE}")
+    info = {r[0]: (r[1], r[2]) for r in db().execute(
+        f"SELECT id, error, rel_path FROM media WHERE {UNREADABLE} AND content_hash IS NOT NULL AND {VISIBLE}")}
+    out["err"] = [info.get(i, (None, None))[0] for i in out["id"]]
+    out["path"] = [info.get(i, (None, None))[1] for i in out["id"]]
+    return out
 
 
 def added_today():
@@ -635,11 +650,52 @@ def _dated_hashes(con, t0=None, t1=None):
         f"SELECT DISTINCT content_hash FROM media WHERE content_hash IS NOT NULL AND {VISIBLE} AND {' AND '.join(where)}", args)}
 
 
+SEARCH_QUAL = re.compile(r'(?i)(?<!\S)(file|camera|type):("[^"]*"|\S+)')
+SEARCH_TYPES = {"video": "kind = 'video'", "photo": "kind = 'image'", "live": None,
+                "raw": "format = 'cr3'", "heic": "format = 'heic'", "jpeg": "format = 'jpeg'", "jpg": "format = 'jpeg'",
+                "png": "format = 'png'", "gif": "format = 'gif'"}
+
+
+def split_qualifiers(q):
+    """Pull file:/camera:/type: filters out of a search ('file:IMG_01 beach' -> ([('file', 'img_01')], 'beach')).
+    Values are lower-cased; "quoted values" may hold spaces. Unknown type: values raise ValueError."""
+    quals = []
+    for m in SEARCH_QUAL.finditer(q or ""):
+        key, val = m[1].lower(), m[2].strip('"').strip().lower()
+        if not val:
+            continue
+        if key == "type" and val not in SEARCH_TYPES:
+            raise ValueError(f"type: is one of {', '.join(sorted(SEARCH_TYPES))}")
+        quals.append((key, val))
+    return quals, " ".join(SEARCH_QUAL.sub(" ", q or "").split())
+
+
+def _qualifier_hashes(con, quals):
+    """Content hashes of visible files matching every file:/camera:/type: filter."""
+    where, args = [], []
+    for key, val in quals:
+        if key == "file":                          # anywhere in the path inside the library: file or folder name
+            where.append("instr(lower(substr(rel_path, ?)), ?) > 0")
+            args += [len(organize.LIB) + 2, val]
+        elif key == "camera":
+            where.append("instr(lower(coalesce(camera_make, '') || ' ' || coalesce(camera_model, '')), ?) > 0")
+            args.append(val)
+        elif val == "live":
+            where.append(f"kind = 'image' AND {live_paired()}")
+        else:
+            where.append(SEARCH_TYPES[val])
+    return {r[0] for r in con.execute(
+        f"SELECT DISTINCT content_hash FROM media WHERE content_hash IS NOT NULL AND {VISIBLE} AND {' AND '.join(where)}",
+        args)}
+
+
 def search(con, q, model=None, k=300, under=None, place=None, t0=None, t1=None, index=None):
     """Text search: photos whose own text (OCR) has the words come first, then CLIP matches. Columnar like
     /api/timeline, plus s = score (1 for a text match) and tx = 1 for a text match. With a date range (t0/t1, epoch
     seconds) only photos taken in it are ranked, so a narrow range still gets its best matches. The type and star
-    filters are applied in the page, as in the other views. LookupError: no CLIP index and no text match."""
+    filters are applied in the page, as in the other views. file:/camera:/type: narrow the search (split_qualifiers).
+    Without a CLIP index only names, filters and photo text are searched: no match is an empty result, with
+    clip = False so the page can say why."""
     from . import clip, ocr
     q = (q or "").strip()
     if not q:
@@ -650,11 +706,16 @@ def search(con, q, model=None, k=300, under=None, place=None, t0=None, t1=None, 
     if t0 is not None or t1 is not None:
         dated = _dated_hashes(con, t0, t1)
         within = dated if within is None else within & dated
+    quals, q = split_qualifiers(q)
+    if quals:
+        mine = _qualifier_hashes(con, quals)
+        within = mine if within is None else within & mine
     who, q = people.split_names(con, q)            # "Mira beach": only Mira's photos, ranked for "beach"
     for pid in who:
         mine = people.person_hashes(con, pid)
         within = mine if within is None else within & mine
-    if who and not q:                              # just names: their photos, newest first
+    only = (who or quals) and not q                # just names / filters: their photos, newest first
+    if only:
         hs = within or set()
         tiles = _tiles_for_hashes(con, list(hs))
         hits = sorted(((h, 1.0) for h in hs if h in tiles), key=lambda x: -(tiles[x[0]]["taken_ms"] or 0))
@@ -663,16 +724,13 @@ def search(con, q, model=None, k=300, under=None, place=None, t0=None, t1=None, 
         # Ask for extra: some hashes are only in the Trash or hidden and drop out below.
         texts = ocr.search(con, q, within=within, k=k + 200)
         ix = index or clip.get(model)
-        if ix is None and not texts:
-            raise LookupError("no CLIP index yet: run "
-                              + ("run.bat" if os.name == "nt" else "./run.command") + " photolib.clip index")
         seen = set(texts)
         hits = [(h, 1.0) for h in texts]
         if ix is not None and (within is None or within):
             hits += [(h, s) for h, s in ix.search(q, k=k + 200, within=within) if h not in seen]
         tiles = _tiles_for_hashes(con, [h for h, _ in hits])
-    text_hit = set() if who and not q else set(texts)
-    rows = [(tiles[h], s) for h, s in hits if h in tiles][:None if who and not q else k]
+    text_hit = set() if only else set(texts)
+    rows = [(tiles[h], s) for h, s in hits if h in tiles][:None if only else k]
     return {
         "id": [r["id"] for r, _ in rows], "h": [r["content_hash"] for r, _ in rows],
         "t": [r["taken_ms"] // 1000 if r["taken_ms"] is not None else None for r, _ in rows],
@@ -685,7 +743,7 @@ def search(con, q, model=None, k=300, under=None, place=None, t0=None, t1=None, 
         "ro": [r["rotation"] or 0 for r, _ in rows],
         "s": [round(s, 4) for _, s in rows],
         "tx": [1 if r["content_hash"] in text_hit else 0 for r, _ in rows],
-        "model": ix.name if ix else None, "models": clip.available(),
+        "model": ix.name if ix else None, "models": clip.available(), "clip": ix is not None or bool(only),
         "people": [r[0] for r in con.execute(f"SELECT name FROM person WHERE id IN ({','.join('?' * len(who))})", who)],
     }
 
@@ -845,6 +903,70 @@ def rotate(con, mid, delta=90, angle=None, volume=None):
         ocr.clear(con, row["content_hash"])          # text is read again from the upright preview
     out = con.execute("SELECT width, height FROM media WHERE id=?", (mid,)).fetchone()
     return {"ok": True, "id": mid, "rotation": new_rot, "width": out["width"], "height": out["height"]}
+
+
+RATE_MAX, ROTATE_MAX = 2000, 50       # rotate re-renders previews one photo at a time: kept short, no background job
+
+
+def _ids(ids, cap):
+    if not isinstance(ids, list) or not ids:
+        raise ValueError("ids must be a non-empty list")
+    if any(not isinstance(i, int) or isinstance(i, bool) for i in ids):
+        raise ValueError("bad id")
+    if len(ids) > cap:
+        raise ValueError(f"at most {cap} items at once")
+    return list(dict.fromkeys(ids))
+
+
+def rate_many(con, ids, favourite=None, rating=None):
+    """rate() for many items in one transaction; exact duplicates follow. Unknown ids are counted as missing."""
+    ids = _ids(ids, RATE_MAX)
+    if favourite is None and rating is None:
+        raise ValueError("favourite or rating required")
+    if favourite is not None and (not isinstance(favourite, (bool, int)) or int(favourite) not in (0, 1)):
+        raise ValueError("bad favourite")
+    if rating is not None and (isinstance(rating, bool) or not isinstance(rating, int) or not (0 <= rating <= 5)):
+        raise ValueError("rating must be 0..5")
+    sets, args = [], []
+    if favourite is not None:
+        sets.append("favourite = ?"); args.append(int(bool(favourite)))
+    if rating is not None:
+        sets.append("rating = ?"); args.append(rating)
+    rows = [con.execute("SELECT id, content_hash FROM media WHERE id=?", (i,)).fetchone() for i in ids]
+    found = [r for r in rows if r is not None]
+    hashes = {r["content_hash"] for r in found if r["content_hash"]}
+    bare = [r["id"] for r in found if not r["content_hash"]]
+    with con:
+        for h in hashes:
+            con.execute(f"UPDATE media SET {', '.join(sets)} WHERE content_hash = ?", args + [h])
+        for i in bare:
+            con.execute(f"UPDATE media SET {', '.join(sets)} WHERE id = ?", args + [i])
+    return {"ok": True, "updated": len(found), "missing": len(ids) - len(found),
+            "favourite": None if favourite is None else int(bool(favourite)), "rating": rating}
+
+
+def rotate_many(con, ids, delta=90, angle=None, volume=None):
+    """rotate() each photo once per content (duplicates share the rotation); videos are skipped and counted."""
+    ids = _ids(ids, ROTATE_MAX)
+    done, skipped, missing, failed, seen = [], 0, 0, [], set()
+    for i in ids:
+        row = con.execute("SELECT kind, content_hash FROM media WHERE id=?", (i,)).fetchone()
+        if row is None:
+            missing += 1
+            continue
+        if row["kind"] == "video":
+            skipped += 1
+            continue
+        if row["content_hash"] in seen:
+            continue
+        seen.add(row["content_hash"])
+        try:
+            done.append(rotate(con, i, delta=delta, angle=angle, volume=volume))
+        except (ValueError, RuntimeError) as e:
+            if "multiple of 90" in str(e):
+                raise
+            failed.append({"id": i, "error": str(e)})
+    return {"ok": True, "items": done, "skipped_videos": skipped, "missing": missing, "failed": failed}
 
 
 # GET JSON the browser may keep and revalidate (ETag): the big views people move between. Anything else stays
@@ -1154,7 +1276,8 @@ class Handler(BaseHTTPRequestHandler):
                     "ok": True, "pid": _terminal_pid(),
                     "media": q(f"SELECT count(*) FROM media WHERE {VISIBLE}"),
                     "ready": q(f"SELECT count(*) FROM media WHERE thumb_ok=1 AND {VISIBLE}"),
-                    "errors": q(f"SELECT count(*) FROM media WHERE error IS NOT NULL AND {VISIBLE}"),
+                    "errors": q(f"SELECT count(DISTINCT content_hash) FROM media WHERE {UNREADABLE} AND content_hash IS NOT NULL "
+                                f"AND {VISIBLE}"),                  # = tiles in /api/unreadable
                     "trash": q(f"SELECT count(*) FROM media WHERE {organize.TRASHED} AND content_hash IS NOT NULL"),
                     "trash_job": trash_job_state(),
                     "move_job": move_job_state(),
@@ -1239,6 +1362,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(organize.trash_list(db()))
             if path == "/api/hidden":
                 return self.send_json(hidden_items())
+            if path == "/api/unreadable":
+                return self.send_json(unreadable_items())
             if path == "/api/organised":
                 return self.send_json({**review.tree(db()), "dupes": dupes.summary(db()),
                                        "empty": len(cleanup.empty_folders(db())),
@@ -1576,8 +1701,14 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json({"error": "file missing on disk"}, 404)
                 else:
                     self.send_json({"ok": True})
-            elif path in ("/api/rate", "/api/rotate") and self._secret(body.get("id")):
+            elif path in ("/api/rate", "/api/rotate") and (
+                    any(self._secret(i) for i in body["ids"] if isinstance(i, int) and not isinstance(i, bool))
+                    if isinstance(body.get("ids"), list) else self._secret(body.get("id"))):
                 self.send_json({"error": "not found"}, 404)
+            elif path == "/api/rate" and "ids" in body:
+                self.send_json(rate_many(db(), body["ids"], favourite=body.get("favourite"), rating=body.get("rating")))
+            elif path == "/api/rotate" and "ids" in body:
+                self.send_json(rotate_many(db(), body["ids"], delta=body.get("delta", 90), angle=body.get("angle")))
             elif path == "/api/rate":
                 res = rate(db(), body.get("id"), favourite=body.get("favourite"), rating=body.get("rating"))
                 if res is None:
@@ -1684,7 +1815,7 @@ def people_albums_id(album_id):
 # People, search and face crops were added for the mobile UI's tabs.
 PHONE_GET = re.compile(r"^/(|index\.html|web/[^/.][^/]*|api/(state|timeline|recent|folders|memories|albums|people|search)"
                        r"|api/(item|albums|people)/\d+|api/albums/(best-\d{4}|occ-[a-z_]+|family|portraits|gems|grow-\d+|pair-\d+-\d+)|face/\d+\.webp|(thumb|prev)/[0-9a-f]{64}(\.webp)?|original/\d+|video/\d+\.mp4|share/\d+\.jpg)$")
-PHONE_GET_ADMIN = re.compile(r"^/api/(trash|hidden|organised|organised/(items|empty|undated|similar|dupes|approvals|tags))$")
+PHONE_GET_ADMIN = re.compile(r"^/api/(trash|hidden|unreadable|organised|organised/(items|empty|undated|similar|dupes|approvals|tags))$")
 # Database only (ratings, rotation overrides, virtual albums): no file changes.
 # /api/albums/restore: a Guest may Undo their own remove from Best of and the people albums; putting back an
 # occasion album's folders is refused in the handler (taking them out is admin only too).
@@ -1752,6 +1883,19 @@ class PhoneHandler(Handler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _expired(self):
+        """No session (idle timeout, Disconnect on the Mac, or a new code scanned elsewhere): a 401 the phone page
+        knows, so it shows one "scan the code again" screen instead of failing request by request (P1.6)."""
+        self._discard_body()
+        body = json.dumps({"error": "session expired", "session": "expired"}).encode()
+        self.send_response(401)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("X-Photolib-Session", "expired")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         PHONE.touch()
         u = urlparse(self.path)
@@ -1778,8 +1922,9 @@ class PhoneHandler(Handler):
             return
         role = self._role()
         if not role:
-            return self._deny("Not connected. On the Mac, press Connect Phone and scan the code."
-                              if u.path in ("/", "/index.html") else None)
+            if u.path in ("/", "/index.html"):
+                return self._deny("Not connected. On the Mac, press Connect Phone and scan the code.")
+            return self._expired()
         if not (PHONE_GET.match(u.path) or (role == phone.ADMIN and PHONE_GET_ADMIN.match(u.path))):
             return self._deny()
         if u.path in ("/", "/index.html"):                  # the phone gets the mobile shell
@@ -1789,9 +1934,11 @@ class PhoneHandler(Handler):
     def do_POST(self):
         PHONE.touch()
         u = urlparse(self.path)
-        role = self._role() if self._same_site() else None
-        if not role:
+        if not self._same_site():
             return self._deny()
+        role = self._role()
+        if not role:
+            return self._expired()
         if u.path == "/api/upload":
             dest = parse_qs(u.query).get("dest", [upload.INBOX])[0]
             return self._upload() if role == phone.ADMIN or _in_inbox(dest) else self._deny()

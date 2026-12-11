@@ -295,6 +295,7 @@ body.dragging .crumbs a { outline: 1px dashed var(--chip-border); outline-offset
 /* ---------- trash ---------- */
 body.in-trash [data-act=move], body.in-trash [data-act=delete] { display: none; }
 body:not(.in-trash) [data-act=restore] { display: none; }
+body.in-trash #selbar .sel-tag, body.in-memories #selbar .sel-tag { display: none; }
 .head .hinfo { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .head .hrestore, .head .hpurge { flex: none; margin-bottom: -4px; }
 body:not(.in-trash) .trash-only { display: none; }
@@ -994,3 +995,7 @@ button.lb-face:hover, button.lb-face:focus-visible { background: var(--lb-surfac
   border: 1px solid var(--border); justify-self: start; white-space: nowrap; }
 .kb-cols dd { margin: 0; font-size: 13px; }
 body.mobile #shortcuts { display: none; }       /* phones have no keyboard shortcuts */
+
+/* ---------- unreadable files (P1.3) ---------- */
+#unreadable { color: var(--danger, #e5484d); text-decoration: none; cursor: pointer; }
+#unreadable:hover { text-decoration: underline; }
