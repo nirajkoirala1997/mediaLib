@@ -321,8 +321,8 @@ class Search(IndexBase):
         with mock.patch("photolib.clip.get", lambda *a, **k: None):
             out = self.search("total 1250", index=None)
             self.assertEqual((out["id"], out["tx"], out["model"]), ([1], [1], None))
-            with self.assertRaises(LookupError):                                     # no text match, no CLIP
-                self.search("zebra", index=None)
+            out = self.search("zebra", index=None)                                   # no text match, no CLIP
+            self.assertEqual((out["id"], out["clip"]), ([], False))
 
     def test_filters_and_hidden(self):
         self.assertEqual(self.search("supermarket", t0=2, t1=3)["id"], [3, 2])      # photo 1 (taken at 1 s) is out

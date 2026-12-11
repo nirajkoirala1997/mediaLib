@@ -137,13 +137,16 @@ class Phone(unittest.TestCase):
         self.assertGreaterEqual(len(self.token), 40)
 
     def test_nothing_without_a_session(self):
-        for path in ("/", "/api/timeline", "/api/state", "/web/photos.js", f"/thumb/{'a' * 64}.webp", "/original/1"):
-            self.assertEqual(call(PHONE_PORT, "GET", path)[0], 403, path)
+        self.assertEqual(call(PHONE_PORT, "GET", "/")[0], 403)          # the page: "Not connected … scan the code"
+        for path in ("/api/timeline", "/api/state", "/web/photos.js", f"/thumb/{'a' * 64}.webp", "/original/1"):
+            st, h, body = call(PHONE_PORT, "GET", path)                  # P1.6: a 401 the page turns into one screen
+            self.assertEqual((st, h.get("X-Photolib-Session")), (401, "expired"), path)
+            self.assertNotIn(b"Photos", body)                            # nothing about the library
         st, _, body = call(PHONE_PORT, "GET", "/?t=wrong")
         self.assertEqual(st, 403)
         self.assertIn(b"expired", body)
-        self.assertEqual(call(PHONE_PORT, "GET", "/api/timeline", headers={"Cookie": "photolib_phone=made-up"})[0], 403)
-        self.assertEqual(call(PHONE_PORT, "POST", "/api/upload?name=a.jpg", jpeg_bytes(5), {"X-Photolib-Upload": "1"})[0], 403)
+        self.assertEqual(call(PHONE_PORT, "GET", "/api/timeline", headers={"Cookie": "photolib_phone=made-up"})[0], 401)
+        self.assertEqual(call(PHONE_PORT, "POST", "/api/upload?name=a.jpg", jpeg_bytes(5), {"X-Photolib-Upload": "1"})[0], 401)
 
     def test_allowlist(self):
         c = self.session()
@@ -152,7 +155,7 @@ class Phone(unittest.TestCase):
         for path in ("/", "/web/photos.js", "/web/mobile.js", "/api/timeline", "/api/folders", "/api/item/1",
                      "/original/1", "/api/memories", "/api/albums", "/api/people"):
             self.assertEqual(call(PHONE_PORT, "GET", path, headers=c)[0], 200, path)
-        # Search is allowed; without a CLIP index in the sandbox it answers 503 "not ready", never 403.
+        # Search is allowed; without a CLIP index it still answers (names, filters, text), never 403.
         self.assertNotEqual(call(PHONE_PORT, "GET", "/api/search?q=x", headers=c)[0], 403)
         self.assertNotEqual(call(PHONE_PORT, "GET", "/face/1.webp", headers=c)[0], 403)
         for path in ("/api/organised", "/api/trash", "/api/phone", "/api/organised/dupes", "/api/organised/undated",
@@ -262,7 +265,7 @@ class Phone(unittest.TestCase):
             self.assertEqual(st, 200)
             c = {"Cookie": h["Set-Cookie"].split(";")[0]}
             self.assertEqual(call(PHONE_PORT, "GET", "/api/trash", headers=c)[0], 200)
-        self.assertEqual(call(PHONE_PORT, "GET", "/api/trash", headers=c)[0], 403)   # the session too
+        self.assertEqual(call(PHONE_PORT, "GET", "/api/trash", headers=c)[0], 401)   # the session too (no role)
         with mock.patch.object(P.phone, "is_private", lambda ip: True):
             url = json.loads(call(MAIN_PORT, "POST", "/api/phone/code", {"role": "admin"})[2])["admin_url"]
             P.server.PHONE.admin = (P.server.PHONE.admin[0], time.time() - 1)        # nobody scanned it in time
@@ -318,7 +321,7 @@ class Phone(unittest.TestCase):
         self.assertEqual(st, 200)
         self.token = json.loads(body)["url"].split("?t=")[1]
         self.assertNotEqual(self.token, old)
-        self.assertEqual(call(PHONE_PORT, "GET", "/api/timeline", headers=c)[0], 403)
+        self.assertEqual(call(PHONE_PORT, "GET", "/api/timeline", headers=c)[0], 401)   # P1.6: "scan again" screen
         self.assertEqual(call(PHONE_PORT, "GET", f"/?t={old}")[0], 403)
         self.session()
 
@@ -360,3 +363,13 @@ class Phone(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PhoneExpiredPage(unittest.TestCase):
+    """P1.6: the phone page turns the 401 into one "scan the code again" screen, for fetches and uploads alike."""
+    def test_page_watches_fetch_and_uploads(self):
+        js = (Path(__file__).resolve().parent.parent / "web" / "mobile.js").read_text()
+        self.assertIn('status === 401 && header === "expired"', js)
+        self.assertIn('r.headers.get("X-Photolib-Session")', js)
+        self.assertIn('XMLHttpRequest.prototype.send', js)
+        self.assertIn("Scan the QR code on the computer again", js)

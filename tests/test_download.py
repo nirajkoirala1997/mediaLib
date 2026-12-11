@@ -248,8 +248,9 @@ class FromThePhone(unittest.TestCase):
 
     def test_no_session_may_not(self):
         for path in (f"/share/{IDS['IMG_0002.HEIC']}.jpg", f"/original/{IDS['IMG_0002.HEIC']}?dl=1"):
-            self.assertEqual(get(PHONE_PORT, path)[0], 403, path)
-            self.assertEqual(get(PHONE_PORT, path, {"Cookie": "photolib_phone=forged"})[0], 403, path)
+            # No session is refused with the "session expired" 401 the phone page knows (P1.6), never the file.
+            self.assertEqual(get(PHONE_PORT, path)[0], 401, path)
+            self.assertEqual(get(PHONE_PORT, path, {"Cookie": "photolib_phone=forged"})[0], 401, path)
 
 
 class Pages(unittest.TestCase):
