@@ -273,6 +273,7 @@ class GuestPhone(unittest.TestCase):
 
     def test_hidden_view_and_actions_are_refused(self):
         self.assertEqual(call(PHONE_PORT, "GET", "/api/hidden", headers=self.c)[0], 403)
+        self.assertEqual(call(PHONE_PORT, "GET", "/api/unreadable", headers=self.c)[0], 403)   # P1.3: admin only
         for path in ("/api/hide", "/api/unhide"):
             self.assertEqual(call(PHONE_PORT, "POST", path, {"ids": [S["open"]]}, headers=self.c)[0], 403, path)
 

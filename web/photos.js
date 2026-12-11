@@ -56,6 +56,7 @@ function pickCover(key, pool, fallback) {
 function route() {
   const h = decodeURIComponent(location.hash.slice(1));
   if (h === "favourites") return { view: "favourites" };
+  if (h === "unreadable") return { view: "unreadable" };
   if (h === "library") return { view: "library" };                     // the phone's Library hub (mobile.js)
   if (h === "memories") return { view: "memories", eventId: null, folder: "MEM" };
   if (h.startsWith("memories/")) return { view: "memories", eventId: Number(h.slice(9)) || null, folder: h };
@@ -90,6 +91,7 @@ const dataURL = r => r.view === "folders" ? `/api/timeline?folder=${encodeURICom
   : r.view === "search" ? `/api/search?q=${encodeURIComponent(r.q)}${localStorage.clipModel ? "&model=" + encodeURIComponent(localStorage.clipModel) : ""}${dateQuery()}`
   : r.view === "vaults" ? "/api/vaults"
   : r.view === "hidden" ? "/api/hidden"
+  : r.view === "unreadable" ? "/api/unreadable"
   : r.view === "trash" ? "/api/trash" : r.view === "organised" ? orgDataURL(r) : r.view === "library" ? null : "/api/timeline";
 // A view with nothing to show in the grid (e.g. a year in Organised: cards only) has no URL.
 const NO_ITEMS = () => ({ id: [], h: [], t: [], v: [], d: [], ok: [], l: [], f: [], r: [], ro: [], p: [] });
@@ -130,6 +132,7 @@ function countLabel(r, D) {
     : `${fmtN(D.people?.length || 0)} ${(D.people?.length || 0) === 1 ? "person" : "people"}`;
   if (r.view === "memories") return r.eventId ? `${fmtN(D.id.length)} items`
     : `${fmtN(D.id.length)} on this day${D.events?.length ? ` · ${fmtN(D.events.length)} past events` : ""}`;
+  if (r.view === "unreadable") return `${fmtN(D.id.length)} file${D.id.length === 1 ? "" : "s"} couldn't be read · hover one for why`;
   if (r.view === "search") return D.error ? "Search unavailable"
     : D.people?.length ? `${D.people.join(" & ")}${D.model ? " · best matches" : ""} · ${fmtN(D.id.length)}`
     : `${fmtN(D.id.length)} best matches`;
@@ -420,7 +423,7 @@ function goHash(hash) {
 }
 
 /* On the phone, the Library hub (#library) is the level above Favourites, Memories, Albums, People, Review and Trash. */
-const HUB_KIDS = new Set(["favourites", "memories", "albums", "people", "organised", "trash", "hidden"]);
+const HUB_KIDS = new Set(["favourites", "memories", "albums", "people", "organised", "trash", "hidden", "unreadable"]);
 function goUp() {
   if (goUpView()) return true;
   if (!document.body.classList.contains("mobile") || !HUB_KIDS.has(S.view)) return false;
@@ -519,6 +522,7 @@ function emptyState(r, D) {
     : r.view === "trash" ? ["trash", "Trash is empty", "Deleted photos wait here until you restore them."]
     : r.view === "hidden" ? ["eyeoff", "Nothing hidden", "Select photos, or press H in the viewer, and choose Hide."]
     : r.view === "favourites" ? ["heart", "No favourites yet", "Use the heart in the viewer to mark photos."]
+    : r.view === "unreadable" ? ["library", "Every file can be read", "Nothing here: all files in the library opened fine."]
     : r.view === "memories" ? ["sparkle", "No memories today", "Photos taken on this day in past years show up here."]
     : r.view === "albums" ? (r.albumId ? ["album", "This album is empty", "Select photos anywhere in your library to add them."]
       : ["album", "No albums yet", "Choose + New album, or select photos and choose Add to album…"])
@@ -701,6 +705,7 @@ function setTile(t, i) {
   t.style.width = t.style.height = `${S.cell}px`;
   t.dataset.i = i;
   t.classList.toggle("err", ok[i] === 2);
+  if (S.D.err) t.title = `${S.D.path?.[i]?.split("/").pop() || ""}: ${S.D.err[i] || "could not be read"}`;
   t.classList.toggle("pending", ok[i] === 0);
   t.classList.toggle("vid", !!v[i]);
   t.classList.toggle("live", !!(l?.[i] && !v[i]));
@@ -1810,6 +1815,11 @@ async function pollStatus() {
     } else {
       pill.hidden = s.ready >= s.media;
       pill.textContent = `Previews ${fmtN(s.ready)} / ${fmtN(s.media)}`;
+    }
+    const bad = $("#unreadable");                 // P1.3: files that could not be read (not on Guest phones)
+    if (bad) {
+      bad.hidden = !s.errors || s.role === "guest";
+      bad.textContent = `${fmtN(s.errors || 0)} can't be read`;
     }
     if (rbtn) rbtn.title = pill.hidden ? "Rescan library for new or changed files" : pill.textContent;   // the sidebar collapses to an icon: keep the progress in the tooltip
     const changed = (lastReady !== null && s.ready !== lastReady)

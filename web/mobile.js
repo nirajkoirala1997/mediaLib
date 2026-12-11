@@ -48,7 +48,7 @@ const mIsExpired = (status, header) => status === 401 && header === "expired";
 }
 const M_COLS = [2, 7];                                   // pinch range (2.7b steps through it)
 const M_TITLES = { photos: "Photos", search: "Search", favourites: "Favourites", albums: "Albums", people: "People",
-                   memories: "Memories", folders: "Folders", organised: "Organised", trash: "Trash", library: "Library" };
+                   memories: "Memories", folders: "Folders", organised: "Organised", trash: "Trash", library: "Library", unreadable: "Can't be read" };
 // Everything the Library tab holds: the hub itself and the views it opens (photos.js HUB_KIDS: Back returns to the hub).
 const M_LIB = new Set(["library", ...HUB_KIDS]);
 

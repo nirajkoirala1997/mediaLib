@@ -70,6 +70,7 @@
   POST /api/trash/empty       {batches, files, preview?}  delete those Trash batches for good: `files`
                               must equal their item count; progress streams as "trash_job"
   POST /api/reveal            {id} | {folder}  show that file, or open that library folder, in Finder
+  GET  /api/unreadable        files that could not be read: timeline columns + err, path (not for Guest phones)
   POST /api/rate              {id, favourite?, rating?}  set heart / 0..5 stars
   POST /api/rotate            {id, delta? | angle?}        store orientation override & re-render previews
   POST /api/export            {ids, mode, folder?, max_px?}  export resized JPEGs
@@ -241,6 +242,20 @@ def timeline(fav_only=False, extra="", args=(), order="taken_ms IS NULL, taken_m
         "r": [r[11] or 0 for r in rows],
         "ro": [r[12] or 0 for r in rows],
     }
+
+
+UNREADABLE = "error IS NOT NULL AND error != 'emptied from Trash'"
+
+
+def unreadable_items():
+    """Files the scanner or the preview maker could not read (P1.3), newest first: /api/timeline columns plus
+    `err` (media.error) and `path` (where it is, for Show in Finder). Hidden and Trash rows are left out."""
+    out = timeline(extra=f" AND {UNREADABLE}")
+    info = {r[0]: (r[1], r[2]) for r in db().execute(
+        f"SELECT id, error, rel_path FROM media WHERE {UNREADABLE} AND content_hash IS NOT NULL AND {VISIBLE}")}
+    out["err"] = [info.get(i, (None, None))[0] for i in out["id"]]
+    out["path"] = [info.get(i, (None, None))[1] for i in out["id"]]
+    return out
 
 
 def added_today():
@@ -1154,7 +1169,8 @@ class Handler(BaseHTTPRequestHandler):
                     "ok": True, "pid": _terminal_pid(),
                     "media": q(f"SELECT count(*) FROM media WHERE {VISIBLE}"),
                     "ready": q(f"SELECT count(*) FROM media WHERE thumb_ok=1 AND {VISIBLE}"),
-                    "errors": q(f"SELECT count(*) FROM media WHERE error IS NOT NULL AND {VISIBLE}"),
+                    "errors": q(f"SELECT count(DISTINCT content_hash) FROM media WHERE {UNREADABLE} AND content_hash IS NOT NULL "
+                                f"AND {VISIBLE}"),                  # = tiles in /api/unreadable
                     "trash": q(f"SELECT count(*) FROM media WHERE {organize.TRASHED} AND content_hash IS NOT NULL"),
                     "trash_job": trash_job_state(),
                     "move_job": move_job_state(),
@@ -1239,6 +1255,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(organize.trash_list(db()))
             if path == "/api/hidden":
                 return self.send_json(hidden_items())
+            if path == "/api/unreadable":
+                return self.send_json(unreadable_items())
             if path == "/api/organised":
                 return self.send_json({**review.tree(db()), "dupes": dupes.summary(db()),
                                        "empty": len(cleanup.empty_folders(db())),
@@ -1684,7 +1702,7 @@ def people_albums_id(album_id):
 # People, search and face crops were added for the mobile UI's tabs.
 PHONE_GET = re.compile(r"^/(|index\.html|web/[^/.][^/]*|api/(state|timeline|recent|folders|memories|albums|people|search)"
                        r"|api/(item|albums|people)/\d+|api/albums/(best-\d{4}|occ-[a-z_]+|family|portraits|gems|grow-\d+|pair-\d+-\d+)|face/\d+\.webp|(thumb|prev)/[0-9a-f]{64}(\.webp)?|original/\d+|video/\d+\.mp4|share/\d+\.jpg)$")
-PHONE_GET_ADMIN = re.compile(r"^/api/(trash|hidden|organised|organised/(items|empty|undated|similar|dupes|approvals|tags))$")
+PHONE_GET_ADMIN = re.compile(r"^/api/(trash|hidden|unreadable|organised|organised/(items|empty|undated|similar|dupes|approvals|tags))$")
 # Database only (ratings, rotation overrides, virtual albums): no file changes.
 # /api/albums/restore: a Guest may Undo their own remove from Best of and the people albums; putting back an
 # occasion album's folders is refused in the handler (taking them out is admin only too).
