@@ -153,6 +153,7 @@ STP.innerHTML = `
   <div class="st-bottom">
     <span class="st-when"></span>
     <button type="button" class="st-btn st-fav" data-st="fav" aria-label="Favourite" aria-pressed="false" title="Favourite (f)">${icon("heart", "fillable")}</button>
+    <button type="button" class="st-pill" data-st="album" title="Keep this story's photos as an album">Save as album</button>
     <button type="button" class="st-pill" data-st="all">See all</button>
   </div>
   <button type="button" class="st-arrow prev" data-st="prevstory" aria-label="Previous story">${icon("chevron-left")}</button>
@@ -423,6 +424,28 @@ async function stFav() {
   }
   if (stStory() === s && ST.i === i) stPaintFav();
 }
+/* P1.5: keep a story as an ordinary album (its photos, in story order; the title is the suggested name). */
+function stSaveAlbum() {
+  const s = stStory(), ids = [...s.slides.id];
+  if (!ids.length) return;
+  const was = ST.paused;
+  stPause(true);                                         // the story waits while the name is typed
+  askText({
+    title: "Save story as album",
+    label: `Album name (${fmtN(ids.length)} ${ids.length === 1 ? "item" : "items"})`,
+    value: [s.title, s.subtitle].filter(Boolean).join(" · "),
+    ok: "Save",
+    run: async name => {
+      const res = await post("/api/albums/create", { name, ids });
+      if (typeof ALB_LIST !== "undefined") ALB_LIST = null;
+      toast(`Saved “${res.name}” (${fmtN(res.added)} item${res.added === 1 ? "" : "s"})`, "Open",
+            () => { stClose(); location.hash = albHref(res.id); });
+      if (!was) stPause(false);
+    },
+  });
+  const resume = () => { if (ASK.el.hidden) { if (!was && ST.paused) stPause(false); } else setTimeout(resume, 200); };
+  setTimeout(resume, 200);                               // Cancel: play on where it was
+}
 function stPaintMute() {
   const b = $("[data-st=mute]", STP);
   b.innerHTML = icon(ST.muted ? "mute" : "volume");
@@ -450,6 +473,7 @@ STP.addEventListener("click", e => {
   else if (a === "prevstory") stPrevStory();
   else if (a === "nextstory") stNextStory();
   else if (a === "replay") stGo(0, 0);
+  else if (a === "album") stSaveAlbum();
   else if (a === "all") { const link = stStory().link; stClose(); if (link) location.hash = link; }
 });
 
@@ -502,6 +526,7 @@ STP.addEventListener("contextmenu", e => e.preventDefault());
 
 document.addEventListener("keydown", e => {
   if (STP.hidden || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (!ASK.el.hidden) return;                            // typing an album name (Save as album): the dialog's keys
   const k = e.key;
   if (k === "Escape") stClose();
   else if (k === "ArrowRight") stEnd.hidden ? stNext() : null;
