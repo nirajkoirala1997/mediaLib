@@ -140,6 +140,25 @@ def _cr3_preview(path):
     return Image.open(io.BytesIO(data[s:e + 2]))
 
 
+APPLE_DATE = "com.apple.quicktime.creationdate"
+
+
+def video_taken_ms(tags):
+    """When a video was filmed, from its container tags (ffprobe format tags), or None.
+    iPhone: com.apple.quicktime.creationdate is the capture time with its UTC offset ("2026-12-06T14:03:30+0530").
+    creation_time is only the fallback: iOS resets it when it exports a copy (e.g. "Compatible" H.264 sent from the
+    phone), so for those it is the transfer time, a day or more after the video was filmed."""
+    for key in (APPLE_DATE, "creation_time"):
+        s = tags.get(key)
+        if not isinstance(s, str) or not s.strip() or s.startswith(("1970", "1904")):
+            continue
+        try:
+            return int(datetime.fromisoformat(s.strip().replace("Z", "+00:00")).timestamp() * 1000)
+        except (ValueError, OverflowError, OSError):
+            continue
+    return None
+
+
 def _video(path):
     probe = json.loads(subprocess.run(
         [tool("ffprobe"), "-v", "error", "-print_format", "json", "-show_streams", "-show_format",
@@ -155,12 +174,9 @@ def _video(path):
     if rot % 180:
         w, h = h, w
     meta = {"width": w, "height": h, "duration_s": dur or None, "codec": v.get("codec_name")}
-    ct = (probe.get("format", {}).get("tags", {}) or {}).get("creation_time")
-    if ct and not ct.startswith("1970") and not ct.startswith("1904"):
-        try:
-            meta["taken_ms"] = int(datetime.fromisoformat(ct.replace("Z", "+00:00")).timestamp() * 1000)
-        except ValueError:
-            pass
+    taken = video_taken_ms(probe.get("format", {}).get("tags", {}) or {})
+    if taken is not None:
+        meta["taken_ms"] = taken
     # ffmpeg applies rotation itself when decoding.
     png = b""
     # Seek to ~1s (skips black first frames); some files can't seek there, so retry at 0.
