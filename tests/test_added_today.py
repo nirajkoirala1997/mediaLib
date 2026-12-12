@@ -79,6 +79,23 @@ class AddedTodayTests(unittest.TestCase):
         self.assertNotIn(self.db.execute("SELECT id FROM media WHERE rel_path = 'Photos/Travel/Goa/IMG_0100.jpg'")
                          .fetchone()[0], P.server.added_today()["id"])
 
+    def test_recent_means_last_48_hours(self):
+        ids = [r[0] for r in self.db.execute("SELECT id FROM media WHERE rel_path LIKE 'Photos/Travel/Goa/%' ORDER BY rel_path")]
+        self.assertEqual(len(ids), 2)
+        now = int(time.time() * 1000)
+        old = {i: self.db.execute("SELECT added_ms FROM media WHERE id=?", (i,)).fetchone()[0] for i in ids}
+        try:
+            with self.db:
+                self.db.execute("UPDATE media SET added_ms=? WHERE id=?", (now - 30 * 3600_000, ids[0]))
+                self.db.execute("UPDATE media SET added_ms=? WHERE id=?", (now - 50 * 3600_000, ids[1]))
+            out = P.server.added_today()["id"]
+            self.assertIn(ids[0], out)                  # yesterday's arrivals stay
+            self.assertNotIn(ids[1], out)               # older than 48 hours: gone
+        finally:
+            with self.db:
+                for i, v in old.items():
+                    self.db.execute("UPDATE media SET added_ms=? WHERE id=?", (v, i))
+
     def test_new_file_is_added_today_and_keeps_its_time(self):
         f = SB / "Photos/New/IMG_0200.jpg"
         _jpeg(f, 11)
