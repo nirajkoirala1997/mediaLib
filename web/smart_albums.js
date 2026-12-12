@@ -29,11 +29,11 @@ function smartIcon(name) {
 }
 
 /* type → how it looks. group: which filter chip it lives under. match(a): does a card from /api/albums belong.
-   cover: "stack" (fanned 3 photos) | "single" (utility, muted). big: the big typographic overlay text, if any.
+   cover: "stack" (fanned 3 photos) | "single" (utility, muted).
    generator: null = made by the server today; a string names the server module a future one would live in. */
 const SMART_TYPES = {
   year:     { label: "Year",        group: "years",   icon: "sun",      accent: "#f5b942", cover: "stack",
-              match: a => a.best, big: a => String(a.id).slice(5), generator: null },
+              match: a => a.best, generator: null },
   people:   { label: "People",      group: "people",  icon: "heart",    accent: "#ff7a9c", cover: "stack",
               match: a => a.people && a.id !== "gems", generator: null },
   moment:   { label: "Moments",     group: "moments", icon: "gem",      accent: "#a78bfa", cover: "stack",
@@ -75,7 +75,6 @@ function smartCard(a, hero) {
   const card = el("a", `scard t-${k}${hero ? " hero" : ""}${T.cover === "single" ? " muted" : ""}`);
   card.href = albHref(a.id);
   card.style.setProperty("--acc", T.accent);
-  const big = T.big?.(a);
   const when = span(a);
   card.setAttribute("aria-label", `Smart album: ${a.name}. ${T.label}. ${smartMeta(a)}${when ? `. ${when}` : ""}`);
 
@@ -93,8 +92,6 @@ function smartCard(a, hero) {
     layer.append(img);
     stack.append(layer);
   });
-  const top = stack.lastElementChild;
-  if (big) top?.append(el("span", "sbig", big));
   card.append(stack);
 
   const cap = el("div", "scap");
