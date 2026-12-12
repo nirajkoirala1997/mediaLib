@@ -108,6 +108,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import winfs
+from . import personal
 from . import albums, approve, config, covers, drives, people, storage, cleanup, dupes, export, group, media, memories, mirror, opener, organize, phone, proposals, purge, review, scan, undated, upload
 from .organize import VISIBLE, live_paired
 from . import db as _db
@@ -273,13 +274,13 @@ def added_today():
     return {**out, "day": datetime.date.today().isoformat(), "stamp": f"{len(out['id'])}:{top or 0}"}
 
 
-def hidden_items():
+def hidden_items(pred=organize.HIDDEN_SQL):
     """The Hidden view (PLAN 3.5): hidden photos, one tile per content, newest first. Mac and Admin phones only."""
     rows = db().execute(f"""
         SELECT id, content_hash, taken_ms, kind, duration_s, thumb_ok, error, paired, favourite, rating, rotation FROM (
           SELECT *, {live_paired()} AS paired,
                  row_number() OVER (PARTITION BY content_hash ORDER BY rel_path) AS rn
-          FROM media WHERE content_hash IS NOT NULL AND {organize.HIDDEN_SQL}
+          FROM media WHERE content_hash IS NOT NULL AND {pred}
             AND NOT (kind = 'video' AND {live_paired()}))
         WHERE rn = 1
         ORDER BY taken_ms IS NULL, taken_ms DESC, rel_path DESC""").fetchall()
@@ -294,6 +295,11 @@ def hidden_items():
         "r": [r[9] or 0 for r in rows],
         "ro": [r[10] or 0 for r in rows],
     }
+
+
+def personal_items():
+    """The Personal view: the same shape as hidden_items(), for PERSONAL. Only once Personal is unlocked."""
+    return hidden_items(organize.PERSONAL_SQL)
 
 
 def folder_items(folder):
@@ -370,12 +376,13 @@ def item(mid):
     out["name"] = os.path.basename(r["rel_path"])
     out["trashed"] = organize.in_trash(r["rel_path"])
     out["hidden"] = organize.in_hidden(r["rel_path"])
+    out["personal"] = organize.in_personal(r["rel_path"])
     if r["live_pair_id"] and not db().execute(
             f"SELECT 1 FROM media WHERE id=? AND {organize.PRESENT}", (r["live_pair_id"],)).fetchone():
         out["live_pair_id"] = None   # partner is in the Trash: no Live playback
 
     # Copies as visible as the item: a visible photo never names a hidden path (D4 keeps them together anyway).
-    same = organize.HIDDEN_SQL if out["hidden"] else VISIBLE
+    same = organize.HIDDEN_SQL if out["hidden"] else organize.PERSONAL_SQL if out["personal"] else VISIBLE
     out["copies"] = [p[0] for p in db().execute(
         f"SELECT rel_path FROM media WHERE content_hash=? AND id<>? AND {same} ORDER BY rel_path",
         (r["content_hash"], mid))]
@@ -989,6 +996,22 @@ def _if_none_match(value):
     return {t.strip().removeprefix("W/") for t in (value or "").split(",") if t.strip()}
 
 
+def _int_ids(body, with_id=False):
+    """The media ids a POST body names: "ids" (and "id" when `with_id`), ints only."""
+    ids = body.get("ids") if isinstance(body.get("ids"), list) else []
+    if with_id:
+        ids = ids + [body.get("id")]
+    return [i for i in ids if isinstance(i, int) and not isinstance(i, bool)]
+
+
+def _personal_changed():
+    """Something moved into or out of Personal: drop caches that could still show it."""
+    from . import covers, stories
+    stories._CACHE.clear()
+    covers._SIG.clear()
+    people._cache["key"] = None
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "photolib"
@@ -1006,15 +1029,126 @@ class Handler(BaseHTTPRequestHandler):
     def _role(self):
         return None                                     # the Mac itself: no phone role
 
+    _nostore = False                                    # this response holds Personal data: no-store, no ETag
+
+    def handle_one_request(self):
+        self._nostore = False
+        super().handle_one_request()
+
+    def send_header(self, keyword, value):
+        if self._nostore:
+            if keyword.lower() == "etag":
+                return
+            if keyword.lower() == "cache-control":
+                value = "no-store"
+        super().send_header(keyword, value)
+
+    def _cookie(self, name):
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == name:
+                return v
+        return None
+
+    def _personal_owner(self):
+        """Who a Personal session belongs to: "local" for the Mac, the phone session for an Admin phone, None
+        for a Guest (never Personal)."""
+        return "local"
+
+    def _personal_ok(self):
+        owner = self._personal_owner()
+        return owner is not None and personal.check(self._cookie(personal.COOKIE), owner)
+
     def _secret(self, mid=None, face=None):
-        """A hidden item (or one trashed while hidden) asked for by a Guest phone: answer as if it did not exist.
-        The Mac and Admin phones may open hidden items (the Hidden view, PLAN 3.5 D1)."""
-        if self._role() != phone.GUEST:
-            return False
+        """Answer as if the item did not exist: a hidden item (or one trashed while hidden) asked for by a Guest
+        phone (the Mac and Admin phones may open hidden items, PLAN 3.5 D1), or a Personal item (or one trashed
+        from Personal) while Personal is locked here. An unlocked Personal item is sent no-store."""
         if face is not None:
             r = db().execute("SELECT media_id FROM face WHERE id = ?", (face,)).fetchone()
             mid = r[0] if r else None
-        return mid is not None and organize.is_secret(db(), mid)
+        if mid is None:
+            return False
+        if self._role() == phone.GUEST and organize.is_secret(db(), mid):
+            return True
+        if organize.is_locked(db(), mid):
+            if not self._personal_ok():
+                return True
+            self._nostore = True
+        return False
+
+    def _hash_secret(self, h):
+        """/thumb and /prev are fetched by content hash: a Personal hash while locked does not exist."""
+        if not organize.hash_locked(db(), h):
+            return False
+        if not self._personal_ok():
+            return True
+        self._nostore = True
+        return False
+
+    def _post_hits_secret(self, path, body):
+        """A POST naming an item this client may not see (a Personal item while locked, a hidden one from a
+        Guest), or a Trash batch holding Personal files while locked: answered 404, as if it did not exist."""
+        if path.startswith("/api/albums/") and isinstance(body.get("ids"), list) and not self._personal_ok():
+            # Albums answer for an id they can't use as for one that doesn't exist: drop locked ids silently.
+            body["ids"] = [i for i in body["ids"] if not (isinstance(i, int) and organize.is_locked(db(), i))]
+            return False
+        ids = _int_ids(body, with_id=path in ("/api/rate", "/api/rotate", "/api/reveal"))
+        if any(organize.is_locked(db(), i) for i in ids) and not self._personal_ok():
+            return True
+        faces = body.get("faces") if path.startswith("/api/people/") else None
+        if isinstance(faces, list) and not self._personal_ok():     # a Personal photo's face, named or rejected
+            fids = [f for f in faces if isinstance(f, int) and not isinstance(f, bool)]
+            for i in range(0, len(fids), 500):
+                chunk = fids[i:i + 500]
+                if db().execute(f"SELECT 1 FROM face f JOIN media m ON m.id = f.media_id WHERE f.id IN "
+                                f"({','.join('?' * len(chunk))}) AND {organize.sql(organize.LOCKED, 'm')} LIMIT 1",
+                                chunk).fetchone():
+                    return True
+        if path in ("/api/undo", "/api/restore", "/api/trash/empty") and not self._personal_ok():
+            bs = body.get("batches") if path == "/api/trash/empty" else [body.get("batch")]
+            bs = [b for b in bs if isinstance(b, str)] if isinstance(bs, list) else []
+            for b in bs:
+                if any(organize.touches_personal(r[0]) or organize.touches_personal(r[1]) for r in db().execute(
+                        "SELECT src, dst FROM move_log WHERE batch = ? AND state = 'done'", (b,))):
+                    return True
+        return False
+
+    def _set_personal_cookie(self, tok):
+        """The Personal session cookie: HttpOnly, SameSite=Strict, gone when the browser closes (no Max-Age)."""
+        v = f"{personal.COOKIE}={tok}; HttpOnly; SameSite=Strict; Path=/" if tok else \
+            f"{personal.COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
+        self.send_response(200)
+        self.send_header("Set-Cookie", v)
+
+    def _personal_post(self, path, body):
+        """POST /api/personal/{setup,unlock,lock,password}. Mac and Admin phones only."""
+        owner = self._personal_owner()
+        if owner is None:
+            return self.send_err(404)
+        tok = self._cookie(personal.COOKIE)
+        try:
+            if path == "/api/personal/setup":
+                new = personal.setup(db(), body.get("password"), body.get("confirm"), owner)
+            elif path == "/api/personal/unlock":
+                new = personal.unlock(db(), body.get("password"), owner)
+            elif path == "/api/personal/password":
+                new = personal.change(db(), tok, owner, body.get("current"), body.get("password"), body.get("confirm"))
+            elif path == "/api/personal/lock":
+                personal.lock(tok)
+                new = None
+            else:
+                return self.send_err(404)
+        except personal.Wait as e:
+            return self.send_json({"error": str(e), "retry_after": e.retry_after}, 429)
+        except personal.Error as e:
+            return self.send_json({"error": str(e)}, 400)
+        out = json.dumps({"ok": True, **personal.status(db(), new, owner)}).encode()
+        self._set_personal_cookie(new)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(out)
 
     def _same_site(self):
         """Host is us and Origin, if sent, is us too: blocks other websites and DNS rebinding."""
@@ -1033,6 +1167,8 @@ class Handler(BaseHTTPRequestHandler):
                        etag=_etag(body) if reuse else None)
 
     def send_body(self, body, ctype, cache, code=200, etag=None):
+        if self._nostore:
+            etag = None
         """Bytes from memory. etag: the browser keeps them and asks again with If-None-Match; when nothing changed
         the answer is an empty 304, so a page visited before doesn't wait for the same megabytes again. Big text
         goes gzip-compressed when the browser takes it (a phone on Wi-Fi gets the 4 MB timeline as under 2 MB)."""
@@ -1213,6 +1349,8 @@ class Handler(BaseHTTPRequestHandler):
                 h = parts[1].removesuffix(".webp")
                 if not HEX.match(h):
                     return self.send_err(400)
+                if self._hash_secret(h):
+                    return self.send_err(404)
                 return self.send_file(CACHE / parts[0] / h[:2] / f"{h}.webp", "image/webp",
                                       "public, max-age=31536000, immutable")
             if parts[0] == "face" and len(parts) == 2 and parts[1].removesuffix(".webp").isdigit():
@@ -1277,13 +1415,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(browse_folders((parse_qs(urlparse(self.path).query).get("path") or [""])[0]))
             if path == "/api/state":
                 q = lambda s: db().execute(s).fetchone()[0]
+                p_owner = self._personal_owner()
+                p_ok = self._personal_ok()
+                pers = None if p_owner is None else {"configured": personal.configured(db()), "unlocked": p_ok}
+                if p_ok:
+                    pers["count"] = q(f"SELECT count(DISTINCT content_hash) FROM media WHERE content_hash IS NOT NULL "
+                                      f"AND {organize.PERSONAL_SQL} AND NOT (kind = 'video' AND {live_paired()})")
                 return self.send_json({
+                    "personal": pers,
                     "ok": True, "pid": _terminal_pid(),
                     "media": q(f"SELECT count(*) FROM media WHERE {VISIBLE}"),
                     "ready": q(f"SELECT count(*) FROM media WHERE thumb_ok=1 AND {VISIBLE}"),
                     "errors": q(f"SELECT count(DISTINCT content_hash) FROM media WHERE {UNREADABLE} AND content_hash IS NOT NULL "
                                 f"AND {VISIBLE}"),                  # = tiles in /api/unreadable
-                    "trash": q(f"SELECT count(*) FROM media WHERE {organize.TRASHED} AND content_hash IS NOT NULL"),
+                    "trash": q(f"SELECT count(*) FROM media WHERE {organize.TRASHED} AND content_hash IS NOT NULL"
+                               + ("" if p_ok else f" AND NOT ({organize.LOCKED})")),
                     "trash_job": trash_job_state(),
                     "move_job": move_job_state(),
                     "favourites": q(f"SELECT count(DISTINCT content_hash) FROM media WHERE favourite=1 AND content_hash IS NOT NULL AND {VISIBLE}"),
@@ -1390,7 +1536,20 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/folders":
                 return self.send_json(folders())
             if path == "/api/trash":
-                return self.send_json(organize.trash_list(db()))
+                p_ok = self._personal_ok()
+                self._nostore = p_ok
+                return self.send_json(organize.trash_list(db(), personal=p_ok))
+            if path == "/api/personal/status":
+                if self._personal_owner() is None:
+                    return self.send_err(404)
+                return self.send_json(personal.status(db(), self._cookie(personal.COOKIE), self._personal_owner()))
+            if path == "/api/personal":
+                if self._personal_owner() is None:
+                    return self.send_err(404)
+                if not self._personal_ok():
+                    return self.send_json({"locked": True}, 401)
+                self._nostore = True
+                return self.send_json(personal_items())
             if path == "/api/hidden":
                 return self.send_json(hidden_items())
             if path == "/api/unreadable":
@@ -1615,6 +1774,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_err(400, "bad json")
         if path == "/api/storage/select":
             return self._storage_select(body)
+        if path.startswith("/api/personal/"):
+            return self._personal_post(path, body)
+        if self._post_hits_secret(path, body):
+            return self.send_json({"error": "not found"}, 404)
         try:
             if path == "/api/shutdown":
                 # Starts stop() and answers at once with its live status: the page polls /api/shutdown/status
@@ -1646,7 +1809,7 @@ class Handler(BaseHTTPRequestHandler):
                 n = cleanup.restore_dirs(db(), batch)          # folders the batch emptied and removed, if any
                 if n and not db().execute("SELECT 1 FROM move_log WHERE batch = ? AND state = 'done'", (batch,)).fetchone():
                     return self.send_json({"undone": 0, "failed": [], "folders": n})   # an empty folder, deleted
-                self.send_json(organize.undo(db(), batch))
+                self.send_json(organize.undo(db(), batch, personal_ok=self._personal_ok()))
             elif path == "/api/folders/remove-empty":
                 self.send_json(cleanup.remove_own(db(), str(body.get("batch") or ""), body.get("paths")))
             elif path == "/api/folders/delete":
@@ -1668,12 +1831,19 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/hide":
                 confirm = body.get("confirm") or []
                 confirm = [c for c in confirm if isinstance(c, str)] if isinstance(confirm, list) else []
+                target = body.get("target", "hidden")
+                if target == "personal" and not self._personal_ok():
+                    return self.send_json({"error": "Personal is locked", "locked": True}, 401)
                 if body.get("preview"):
-                    return self.send_json(organize.hide(db(), body.get("ids") or [], confirm, preview=True))
-                r = organize.hide(db(), body.get("ids") or [], confirm)
+                    return self.send_json(organize.hide(db(), body.get("ids") or [], confirm, preview=True, target=target))
+                r = organize.hide(db(), body.get("ids") or [], confirm, target=target)
+                if target == "personal" or any(organize.is_locked(db(), i) for i in _int_ids(body)):
+                    _personal_changed()
                 self.send_json({**r, **cleanup.tidy_after(db(), r["batch"])} if r["hidden"] else r)
             elif path == "/api/unhide":
-                self.send_json(organize.unhide(db(), body.get("ids") or []))
+                r = organize.unhide(db(), body.get("ids") or [])
+                _personal_changed()
+                self.send_json(r)
             elif path == "/api/trash/empty":
                 if body.get("preview"):
                     self.send_json(purge.preview(db(), body.get("batches")))
@@ -1683,7 +1853,8 @@ class Handler(BaseHTTPRequestHandler):
                 ids = body.get("ids")
                 if not isinstance(ids, list):
                     cleanup.restore_dirs(db(), str(body.get("batch") or ""))   # a deleted folder's empty subfolders too
-                self.send_json(organize.undo(db(), str(body.get("batch") or ""), ids if isinstance(ids, list) else None))
+                self.send_json(organize.undo(db(), str(body.get("batch") or ""), ids if isinstance(ids, list) else None,
+                                             personal_ok=self._personal_ok()))
             elif path == "/api/organised/approve":
                 pids = approve.scope(db(), ids=body.get("ids"), under=body.get("under"), month=body.get("month"))
                 if not pids:
@@ -1715,6 +1886,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json({**PHONE.status(), "error": str(e)}, 400)
             elif path == "/api/phone/disconnect":
                 PHONE.disconnect()
+                personal.lock_phones()
                 self.send_json(PHONE.status())
             elif path == "/api/organised/empty/remove":
                 self.send_json(cleanup.remove(db(), body.get("paths")))
@@ -1772,16 +1944,19 @@ class Handler(BaseHTTPRequestHandler):
                 if kind not in export.KINDS:
                     raise ValueError("bad export kind")
                 videos = body.get("videos") is True
+                pers = body.get("personal") is True and self._personal_ok()   # only the Personal view asks
                 if path == "/api/export/estimate":
-                    return self.send_json(export.estimate(db(), body.get("ids") or [], kind, max_px, videos, volume=VOLUME))
+                    return self.send_json(export.estimate(db(), body.get("ids") or [], kind, max_px, videos, volume=VOLUME,
+                                                          personal=pers))
                 mode = body.get("mode", "zip")
                 if mode == "folder":
                     self.send_json(export.export_to_folder(
                         db(), body.get("ids") or [], body.get("folder"), max_px=max_px, quality=quality, volume=VOLUME,
-                        kind=kind, videos=videos))
+                        kind=kind, videos=videos, personal=pers))
                 elif mode == "zip":
                     zpath, info = export.export_to_zip(
-                        db(), body.get("ids") or [], max_px=max_px, quality=quality, volume=VOLUME, kind=kind, videos=videos)
+                        db(), body.get("ids") or [], max_px=max_px, quality=quality, volume=VOLUME, kind=kind, videos=videos,
+                        personal=pers)
                     tok = uuid.uuid4().hex
                     with _export_lock:
                         _prune_exports()
@@ -1873,7 +2048,7 @@ def people_albums_id(album_id):
 # People, search and face crops were added for the mobile UI's tabs.
 PHONE_GET = re.compile(r"^/(|index\.html|web/[^/.][^/]*|api/(state|timeline|places|places/items|recent|folders|memories|albums|people|search)"
                        r"|api/(item|albums|people)/\d+|api/albums/(best-\d{4}|occ-[a-z_]+|place-[a-z0-9-]+|lib-[a-z]+|season-[a-z]+|night|family|portraits|gems|grow-\d+|pair-\d+-\d+)|face/\d+\.webp|(thumb|prev)/[0-9a-f]{64}(\.webp)?|original/\d+|video/\d+\.mp4|share/\d+\.jpg)$")
-PHONE_GET_ADMIN = re.compile(r"^/api/(trash|hidden|unreadable|similar|similar/\d+|organised|organised/(items|empty|undated|similar|dupes|approvals|tags))$")
+PHONE_GET_ADMIN = re.compile(r"^/api/(trash|hidden|personal|personal/status|unreadable|similar|similar/\d+|organised|organised/(items|empty|undated|similar|dupes|approvals|tags))$")
 # Database only (ratings, rotation overrides, virtual albums): no file changes.
 # /api/albums/restore: a Guest may Undo their own remove from Best of and the people albums; putting back an
 # occasion album's folders is refused in the handler (taking them out is admin only too).
@@ -1884,6 +2059,7 @@ PHONE_POST_ADMIN = PHONE_POST_GUEST | frozenset({
     "/api/move", "/api/move/preview", "/api/undo", "/api/folders/remove-empty", "/api/folders/delete", "/api/mkdir",
     "/api/folders/move", "/api/folders/move/preview", "/api/trash", "/api/restore",
     "/api/hide", "/api/unhide",
+    "/api/personal/setup", "/api/personal/unlock", "/api/personal/lock", "/api/personal/password",
     "/api/organised/approve", "/api/organised/unapprove", "/api/organised/edit", "/api/organised/undated",
     "/api/organised/dupes/trash", "/api/organised/empty/remove", "/api/organised/empty/undo",
     "/api/people/name", "/api/people/reject", "/api/people/restore", "/api/people/rename", "/api/people/merge", "/api/people/group", "/api/people/hide"})
@@ -1920,6 +2096,10 @@ class PhoneHandler(Handler):
             if k == phone.COOKIE:
                 return v
         return None
+
+    def _personal_owner(self):
+        sid = self._sid()
+        return sid if sid and self._role() == phone.ADMIN else None   # ends with the phone session
 
     def _role(self):
         role = PHONE.role(self._sid())
@@ -2699,6 +2879,8 @@ def storage_state():
 
 def _set_storage(state):
     _storage.update(state=state, since=time.time())
+    if state != "online":
+        personal.lock_all()                     # drive gone: every Personal session ends
 
 
 def _quietly(label, fn, *a):
@@ -2774,11 +2956,11 @@ def folder_stamp(base=None):
     mtime, so an unchanged stamp means nothing was copied in: no rescan needed. Reads folders only (one stat each),
     never a photo, so it costs a few ms even on a large library. Same folders as scan.walk (the Trash is skipped)."""
     base = base or (scan.VOLUME / organize.LIB)
-    hidden = str(scan.VOLUME / organize.HIDDEN)
+    hidden = {str(scan.VOLUME / t) for t in organize.TIERS}
     sig = []
     for d, dirs, _files in os.walk(base):
         dirs[:] = [x for x in dirs if x not in media.SKIP_NAMES
-                   and (not x.startswith(".") or os.path.join(d, x) == hidden)]
+                   and (not x.startswith(".") or os.path.join(d, x) in hidden)]
         try:
             sig.append((d, os.stat(d).st_mtime_ns))
         except OSError:

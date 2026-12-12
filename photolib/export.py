@@ -86,12 +86,12 @@ def _check(kind, max_px):
     return max_px if kind == "resized" else None
 
 
-def estimate(db, ids, kind="resized", max_px=1600, videos=False, volume: Path | None = None):
+def estimate(db, ids, kind="resized", max_px=1600, videos=False, volume: Path | None = None, personal=False):
     """Roughly how big the export will be, before making it: {photos, videos, skipped, bytes}.
     Copies count their file size; JPEGs about a quarter of a byte per pixel (q85-92 photos), capped by max_px."""
     vol = pdb.VOLUME if volume is None else Path(volume)
     cap = _check(kind, max_px)
-    plan, skipped = _plan(_fetch_rows(db, ids), kind, videos, vol)
+    plan, skipped = _plan(_fetch_rows(db, ids, personal), kind, videos, vol)
     total, nv = 0, 0
     for r, what in plan:
         if what == "copy":
@@ -110,15 +110,17 @@ def _result(n, skipped):
     return {"exported": n, "skipped": [p for p, _ in skipped], "skipped_why": [w for _, w in skipped]}
 
 
-def _fetch_rows(db, ids):
+def _fetch_rows(db, ids, personal=False):
+    """Visible files only; `personal`: Personal files too (the caller checked Personal is unlocked)."""
     if not ids or len(ids) > 10_000:
         raise ExportError("nothing selected")
     try:
         clean = [int(i) for i in ids]
     except (TypeError, ValueError):
         raise ExportError("bad ids")
+    pred = f"({organize.VISIBLE} OR {organize.PERSONAL_SQL})" if personal else organize.VISIBLE
     rows = db.execute(
-        f"SELECT id, rel_path, content_hash, kind, format, rotation, size, width, height FROM media WHERE id IN ({','.join('?' * len(clean))}) AND {organize.VISIBLE}",
+        f"SELECT id, rel_path, content_hash, kind, format, rotation, size, width, height FROM media WHERE id IN ({','.join('?' * len(clean))}) AND {pred}",
         clean,
     ).fetchall()
     by_id = {r["id"]: r for r in rows}
@@ -148,11 +150,11 @@ def check_dest_dir(dest: str, volume: Path, home: Path | None = None) -> Path:
 
 
 def export_to_folder(db, ids, dest: str, max_px: int = 1600, quality: int = 85, volume: Path | None = None,
-                     home: Path | None = None, kind: str = "resized", videos: bool = False):
+                     home: Path | None = None, kind: str = "resized", videos: bool = False, personal=False):
     vol = pdb.VOLUME if volume is None else Path(volume)
     cap = _check(kind, max_px)
     dest_dir = check_dest_dir(dest, vol, home)
-    plan, skipped = _plan(_fetch_rows(db, ids), kind, videos, vol)
+    plan, skipped = _plan(_fetch_rows(db, ids, personal), kind, videos, vol)
     q = quality if kind == "resized" else media.SHARE_Q
     used, n = set(), 0
     for r, what in plan:
@@ -176,10 +178,10 @@ def export_to_folder(db, ids, dest: str, max_px: int = 1600, quality: int = 85, 
 
 
 def export_to_zip(db, ids, max_px: int = 1600, quality: int = 85, volume: Path | None = None,
-                  kind: str = "resized", videos: bool = False):
+                  kind: str = "resized", videos: bool = False, personal=False):
     vol = pdb.VOLUME if volume is None else Path(volume)
     cap = _check(kind, max_px)
-    plan, skipped = _plan(_fetch_rows(db, ids), kind, videos, vol)
+    plan, skipped = _plan(_fetch_rows(db, ids, personal), kind, videos, vol)
     q = quality if kind == "resized" else media.SHARE_Q
     fd, tmp_path = tempfile.mkstemp(prefix="photolib-export-", suffix=".zip")
     os.close(fd)

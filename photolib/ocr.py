@@ -34,7 +34,7 @@ from PIL import Image, ImageOps
 
 from . import db as pdb
 from .media import cache_paths
-from .organize import PRESENT
+from .organize import PRESENT, VISIBLE
 
 MODEL_NAME = "ppocr-v5"
 DET, EN, DEVA = "det", "en", "devanagari"
@@ -407,8 +407,10 @@ def search(db, q, within=None, k=300):
                               WHERE {" AND ".join(["t.text LIKE ?"] * len(words))} ORDER BY m.taken DESC""",
                           [f"%{w}%" for w in words])
     out = []
+    if within is None:          # hidden and Personal text never crowds out the visible hits
+        within = {h for (h,) in db.execute(f"SELECT DISTINCT content_hash FROM media WHERE {VISIBLE}")}
     for (h,) in rows:
-        if within is None or h in within:
+        if h in within:
             out.append(h)
             if len(out) >= k:
                 break

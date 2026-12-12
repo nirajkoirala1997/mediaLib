@@ -48,7 +48,7 @@ const mIsExpired = (status, header) => status === 401 && header === "expired";
 }
 const M_COLS = [2, 7];                                   // pinch range (2.7b steps through it)
 const M_TITLES = { photos: "Photos", search: "Search", favourites: "Favourites", albums: "Albums", people: "People", places: "Places",
-                   memories: "Memories", folders: "Folders", organised: "Organised", trash: "Trash", library: "Library", unreadable: "Can't be read" };
+                   memories: "Memories", folders: "Folders", organised: "Organised", trash: "Trash", hidden: "Hidden", personal: "Personal", library: "Library", unreadable: "Can't be read" };
 // Everything the Library tab holds: the hub itself and the views it opens (photos.js HUB_KIDS: Back returns to the hub).
 const M_LIB = new Set(["library", ...HUB_KIDS]);
 
@@ -185,7 +185,9 @@ async function mHubDraw() {
   const favTile = mHubTile("#favourites", "heart", "Favourites", st.favourites != null ? mPlural(st.favourites, "photo", "photos") : "Your hearts");
   const hidTile = mHubTile("#hidden", "eyeoff", "Hidden", st.hidden != null ? mCount(st.hidden, "Nothing hidden") : "Out of sight", "admin-only");
   const trashTile = mHubTile("#trash", "trash", "Trash", st.trash != null ? mCount(st.trash, "Empty") : "Deleted items", "admin-only");
-  quick.append(favTile, memTile, mHubTile("#places", "pin", "Places", "Where they were taken"), mHubTile("#organised", "review", "Organised", "Proposed folders", "admin-only"), hidTile, trashTile);
+  const pst = st.personal;                              // no count until unlocked (the server sends none)
+  const perTile = mHubTile("#personal", "lock", "Personal", pst?.unlocked ? mCount(pst.count, "Unlocked") : "Locked", "admin-only");
+  quick.append(favTile, memTile, mHubTile("#places", "pin", "Places", "Where they were taken"), mHubTile("#organised", "review", "Organised", "Proposed folders", "admin-only"), hidTile, perTile, trashTile);
   const newBtn = el("button", "hub-new");
   newBtn.type = "button";
   newBtn.innerHTML = `${icon("plus")}<span>New</span>`;
@@ -203,6 +205,7 @@ async function mHubDraw() {
     favTile.querySelector("small").textContent = mPlural(s.favourites, "photo", "photos");
     if (s.hidden != null) hidTile.querySelector("small").textContent = mCount(s.hidden, "Nothing hidden");   // null: Guest
     trashTile.querySelector("small").textContent = mCount(s.trash, "Empty");
+    if (s.personal) perTile.querySelector("small").textContent = s.personal.unlocked ? mCount(s.personal.count, "Unlocked") : "Locked";
   });
   json("/api/albums").then(d => {
     if (seq !== mHubSeq) return;
@@ -672,6 +675,7 @@ async function mSession() {
   M.role = s.role || (M.session === "local" ? "admin" : "guest");
   document.body.classList.add(M.role);
   hidGuestGuard();                                       // hidden.js: no Hidden view for a Guest
+  perGuestGuard();                                       // personal.js: nor Personal
   if (M.session === "phone") document.body.classList.add("phone");
   UP.phone = M.role !== "admin";                       // a Guest uploads into Inbox only
   UP.handheld = M.session === "phone";                 // any phone, Admin too: 2 files at a time (upload.js)

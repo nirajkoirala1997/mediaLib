@@ -12,7 +12,7 @@ from PIL import Image
 
 from . import winfs
 from . import faces as F
-from .organize import VISIBLE, live_paired
+from .organize import LOCKED, VISIBLE, live_paired
 
 _VIS_M = VISIBLE.replace("rel_path", "m.rel_path")
 FACE_PX = 160
@@ -230,13 +230,18 @@ def list_people(db, vec_dir=None):
                             GROUP BY p.id ORDER BY p.auto, photos DESC, lower(p.name)"""):
         people.append({"id": r["id"], "name": r["name"], "auto": r["auto"], "hidden": r["hidden"], "photos": r["photos"], "faces": r["faces"],
                        "suggested": per.get(r["id"], 0), "cover": _cover(db, "person_id = ?", (r["id"],))})
-    total = db.execute("""SELECT count(*), count(p.id) - total(p.auto), count(p.id)
-                          FROM face f LEFT JOIN person p ON p.id = f.person_id""").fetchone()
-    scanned = db.execute("SELECT count(*) FROM face_scan").fetchone()[0]
+    # Counts leave Personal out: a locked photo's faces never show, even as a number.
+    lk = LOCKED.replace("rel_path", "m.rel_path")
+    total = db.execute(f"""SELECT count(*), count(p.id) - total(p.auto), count(p.id)
+                          FROM face f LEFT JOIN person p ON p.id = f.person_id
+                          WHERE NOT EXISTS (SELECT 1 FROM media m WHERE m.id = f.media_id AND {lk})""").fetchone()
+    scanned = db.execute(f"""SELECT count(*) FROM face_scan s WHERE NOT EXISTS
+                             (SELECT 1 FROM media m WHERE m.content_hash = s.content_hash AND {lk})""").fetchone()[0]
     # Faces found after the last grouping that no person claims (not even as a suggestion): "Group N new faces…"
     loose = [r[0] for r in db.execute("""SELECT id FROM face WHERE person_id IS NULL AND (source IS NULL OR source <> 'rejected')
                                           AND id > (SELECT max(max_face) FROM face_group_run)""")]
-    loose = len([f for f in loose if f not in sugg])
+    unseen = _unseen_faces(db)
+    loose = len([f for f in loose if f not in sugg and f not in unseen])
     return {"people": [p for p in people if p["faces"] or p["suggested"]], "groups": [], "groups_total": 0,
             "faces": total[0], "named": int(total[1]), "grouped": total[2], "loose": loose,
             "never_grouped": db.execute("SELECT 1 FROM face_group_run").fetchone() is None, "scanned": scanned}
@@ -251,7 +256,7 @@ def save_groups(db, vec_dir=None, min_size=3):
         return {"groups": 0, "faces": 0}
     top = db.execute("SELECT coalesce(max(id), 0) FROM face").fetchone()[0]   # read first: the indexer may add more
     sugg = F.suggest(db, vecs=vecs)
-    grps = F.groups(db, vecs=vecs, exclude=sugg, min_size=min_size)
+    grps = F.groups(db, vecs=vecs, exclude=set(sugg) | _unseen_faces(db), min_size=min_size)
     grps = [[f for f in g if f <= top] for g in grps]
     with db:
         db.execute("INSERT INTO face_group_run(at, max_face, groups) VALUES (strftime('%s','now'), ?, ?)", (top, len(grps)))

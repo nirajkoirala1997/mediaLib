@@ -27,15 +27,20 @@ from .db import LIB_DIR, VOLUME
 LIB = LIB_DIR
 TRASH = f"{LIB}/.photolib-trash"
 HIDDEN = f"{LIB}/.photolib-hidden"      # hidden photos (PLAN 3.5): out of casual sight, NOT security
+PERSONAL = f"{LIB}/.photolib-personal"  # Personal: behind a password in every client (personal.py); not encrypted
 # SQL predicates on rel_path. Exact prefix tests ('_' is a LIKE wildcard).
 TRASHED = f"substr(rel_path, 1, {len(TRASH) + 1}) = '{TRASH}/'"
 HIDDEN_SQL = f"substr(rel_path, 1, {len(HIDDEN) + 1}) = '{HIDDEN}/'"
+PERSONAL_SQL = f"substr(rel_path, 1, {len(PERSONAL) + 1}) = '{PERSONAL}/'"
 # PRESENT: on disk and not in the Trash, hidden included (scan, pairing, bookkeeping, backups).
 PRESENT = f"NOT ({TRASHED})"
 # VISIBLE: what people see: PRESENT and not hidden (every view, search, suggestion, export).
-VISIBLE = f"({PRESENT} AND NOT ({HIDDEN_SQL}))"
+VISIBLE = f"({PRESENT} AND NOT ({HIDDEN_SQL}) AND NOT ({PERSONAL_SQL}))"
 # SECRET: hidden now, or hidden when it went to the Trash. What a Guest phone may never reach by id.
 SECRET = f"instr(rel_path, '/{HIDDEN.rsplit('/', 1)[1]}/') > 0"
+# LOCKED: in Personal now, or in Personal when it went to the Trash. Nobody reaches it by id or hash while locked.
+_PSEG = f"/{PERSONAL.rsplit('/', 1)[1]}/"
+LOCKED = f"instr(rel_path, '{_PSEG}') > 0"
 
 
 def sql(pred, alias):
@@ -92,6 +97,33 @@ def in_trash(rel):
 
 def in_hidden(rel):
     return rel.startswith(HIDDEN + "/")
+
+
+def in_personal(rel):
+    return rel.startswith(PERSONAL + "/")
+
+
+def touches_personal(rel):
+    """True for a path in Personal, or one that was in Personal when it went to the Trash."""
+    return _PSEG in (rel or "")
+
+
+def is_locked(db, mid):
+    """True when media `mid` is in Personal, or was when trashed."""
+    try:
+        mid = int(mid)
+    except (TypeError, ValueError):
+        return False
+    return db.execute(f"SELECT 1 FROM media WHERE id = ? AND {LOCKED}", (mid,)).fetchone() is not None
+
+
+def hash_locked(db, h):
+    """True when any file with content hash `h` is in Personal (or was when trashed)."""
+    return db.execute(f"SELECT 1 FROM media WHERE content_hash = ? AND {LOCKED} LIMIT 1", (h,)).fetchone() is not None
+
+
+class Locked(MoveError):
+    """The batch touches Personal and Personal is locked."""
 
 
 def is_secret(db, mid):
@@ -610,7 +642,7 @@ def _prune(batch):
         remove_if_empty(d)                        # empty, or Finder / Explorer litter only; never a file
 
 
-def undo(db, batch, media_ids=None, *, _locked=False, _follow=True, skip_moved=False):
+def undo(db, batch, media_ids=None, *, _locked=False, _follow=True, skip_moved=False, personal_ok=True):
     """Reverse a move or trash batch: all of it, or only `media_ids` and their companions.
     `skip_moved`: a file that was moved again since (it is no longer where this batch put it) stays where it is;
     its row becomes 'superseded' and counts in `moved_since`, not as a failure (approval undo)."""
@@ -628,6 +660,8 @@ def undo(db, batch, media_ids=None, *, _locked=False, _follow=True, skip_moved=F
             rows = [r for r in rows if (r["dst"].rsplit("/", 1)[0], _stem(r["dst"].rsplit("/", 1)[1])) in kin]
         if not rows:
             raise MoveError("nothing to undo")
+        if not personal_ok and any(touches_personal(r["src"]) or touches_personal(r["dst"]) for r in rows):
+            raise Locked("nothing to undo")         # same words as a missing batch: nothing to probe
         for r in rows:
             if skip_moved and _moved_since(db, r):
                 with db:
@@ -668,14 +702,15 @@ def _moved_since(db, r):
     return not os.path.lexists(VOLUME / r["dst"])
 
 
-def trash_list(db):
-    """Trashed files still in the Trash, grouped by batch, newest batch first (for the Trash view)."""
+def trash_list(db, personal=True):
+    """Trashed files still in the Trash, grouped by batch, newest batch first (for the Trash view).
+    personal=False: leave out files trashed from Personal (Personal is locked)."""
     rows = db.execute(f"""
         SELECT m.id, m.content_hash, m.taken_ms, m.kind, m.duration_s, m.thumb_ok, m.error, m.size,
                l.batch, l.src, t.at
         FROM trash t JOIN move_log l ON l.batch = t.batch AND l.state = 'done' AND l.media_id IS NOT NULL
         JOIN media m ON m.id = l.media_id AND m.rel_path = l.dst
-        WHERE t.state = 'trashed'
+        WHERE t.state = 'trashed' {"" if personal else f"AND NOT ({sql(LOCKED, 'm')})"}
         ORDER BY t.at DESC, m.taken_ms IS NULL, m.taken_ms, m.rel_path""").fetchall()
     batches, index = [], {}
     for r in rows:
@@ -733,28 +768,49 @@ def _sources():
     return set(SOURCES)
 
 
-def hidden_folder(src_dir, taken_ms):
-    """Where a file in volume-relative folder `src_dir` goes when hidden."""
+TIERS = (HIDDEN, PERSONAL)
+
+
+def in_tier(rel):
+    return in_hidden(rel) or in_personal(rel)
+
+
+def _tier_inner(d):
+    """The path inside HIDDEN or PERSONAL ('' for the root), or None when `d` is in neither."""
+    for root in TIERS:
+        if d == root:
+            return ""
+        if d.startswith(root + "/"):
+            return d[len(root) + 1:]
+    return None
+
+
+def hidden_folder(src_dir, taken_ms, root=HIDDEN):
+    """Where a file in volume-relative folder `src_dir` goes when hidden into `root` (HIDDEN or PERSONAL).
+    A file already in the other tier keeps its inner path: Hidden <-> Personal is a swap of the prefix."""
+    tin = _tier_inner(src_dir)
+    if tin is not None:
+        return f"{root}/{tin}" if tin else f"{root}/{_date_folder(taken_ms)}"
     inner = src_dir[len(LIB) + 1:] if src_dir.startswith(LIB + "/") else ""
     if not inner or inner.split("/", 1)[0] in _sources():
         inner = _date_folder(taken_ms)
-    return f"{HIDDEN}/{inner}"
+    return f"{root}/{inner}"
 
 
 def unhidden_folder(hid_dir, taken_ms):
     """Where a file in HIDDEN folder `hid_dir` goes back to. A dump or Inbox path whose folder is gone (dumps get
     removed once organised) lands in organised/ by date instead of re-creating the dump."""
-    inner = hid_dir[len(HIDDEN) + 1:] if hid_dir.startswith(HIDDEN + "/") else ""
+    inner = _tier_inner(hid_dir) or ""
     top = inner.split("/", 1)[0]
     if not inner or (top in _sources() and not (VOLUME / LIB / top).is_dir()):
         inner = _date_folder(taken_ms)
     return f"{LIB}/{inner}"
 
 
-def _mark_hidden_root():
+def _mark_hidden_root(root=HIDDEN):
     """The dot keeps Finder and Linux file managers from showing it; Explorer needs the hidden attribute. The
     UF_HIDDEN flag also covers Finder windows set to show dot files. Best effort: exFAT has no UF_HIDDEN flag."""
-    p = VOLUME / HIDDEN
+    p = VOLUME / root
     os.makedirs(p, exist_ok=True)
     try:
         import stat
@@ -815,12 +871,20 @@ def _relocate(db, rows, target_of, batch, progress=None):
     return moved, failed
 
 
-def hide(db, ids, confirm=(), preview=False, progress=None):
-    """Hide files (with companions and every copy of the same bytes). Hand-made folders need naming in
-    `confirm` (NeedsConfirm), like trash(). `preview`: checks only, returns {"ok", "total", "copies"}.
-    Undo with undo(batch); un-hide with unhide()."""
+def hide(db, ids, confirm=(), preview=False, progress=None, target="hidden"):
+    """Hide files (with companions and every copy of the same bytes) into Hidden, or into Personal with
+    target="personal". Files already in the other tier move across, keeping their inner path. Hand-made folders
+    need naming in `confirm` (NeedsConfirm), like trash(). `preview`: checks only, returns {"ok", "total",
+    "copies"}. Undo with undo(batch); un-hide with unhide(). The caller checks Personal is unlocked when any id
+    is in Personal (server.py)."""
+    if target not in ("hidden", "personal"):
+        raise MoveError("bad target")
+    root = PERSONAL if target == "personal" else HIDDEN
     picked = [r for r in _full_rows(db, ids) if not in_trash(r["rel_path"])]
-    rows = [r for r in _same_bytes(db, picked) if not in_hidden(r["rel_path"])]
+    chosen = {r["id"] for r in picked}
+    # A Personal copy found only through its bytes never moves out of Personal: that would show it.
+    rows = [r for r in _same_bytes(db, picked) if not r["rel_path"].startswith(root + "/")
+            and (r["id"] in chosen or not in_personal(r["rel_path"]))]
     if not rows:
         raise MoveError("nothing to hide")
     hand = sorted({f for r in rows if (f := top_folder(r["rel_path"])) in HANDMADE} - set(confirm or ()))
@@ -830,16 +894,20 @@ def hide(db, ids, confirm=(), preview=False, progress=None):
         return {"ok": True, "total": len(rows), "copies": len(rows) - len({r["id"] for r in picked} & {r["id"] for r in rows})}
     batch = uuid.uuid4().hex[:12]
     with _lock:
-        _mark_hidden_root()
-        moved, failed = _relocate(db, rows, lambda p, d, t: f"{hidden_folder(d, t)}/{p.rsplit('/', 1)[1]}",
+        _mark_hidden_root(root)
+        moved, failed = _relocate(db, rows, lambda p, d, t: f"{hidden_folder(d, t, root)}/{p.rsplit('/', 1)[1]}",
                                   batch, progress)
+        for r_ in TIERS:
+            if r_ != root:
+                _prune_dir(VOLUME / r_, keep_root=True)
     return {"batch": batch, "hidden": moved, "failed": failed}
 
 
 def unhide(db, ids, preview=False, progress=None):
     """Bring hidden files (with companions and every hidden copy of the same bytes) back to where they came from."""
-    picked = [r for r in _full_rows(db, ids) if in_hidden(r["rel_path"])]
-    rows = [r for r in _same_bytes(db, picked) if in_hidden(r["rel_path"])]
+    picked = [r for r in _full_rows(db, ids) if in_tier(r["rel_path"])]
+    tiers = {r["rel_path"].startswith(PERSONAL + "/") for r in picked}
+    rows = [r for r in _same_bytes(db, picked) if in_tier(r["rel_path"]) and in_personal(r["rel_path"]) in tiers]
     if not rows:
         raise MoveError("nothing to un-hide")
     if preview:
@@ -847,7 +915,8 @@ def unhide(db, ids, preview=False, progress=None):
     batch = uuid.uuid4().hex[:12]
     with _lock:
         moved, failed = _relocate(db, rows, lambda p, d, t: _back(db, p, d, t), batch, progress)
-        _prune_dir(VOLUME / HIDDEN, keep_root=True)
+        for root in TIERS:
+            _prune_dir(VOLUME / root, keep_root=True)
     return {"batch": batch, "unhidden": moved, "failed": failed}
 
 
@@ -855,9 +924,15 @@ def _back(db, path, hid_dir, taken_ms):
     """Where hidden file `path` goes when un-hidden: the exact path it was hidden from (move_log), name included,
     when that came from organised/ or a hand-made folder. Dump/Inbox files, and anything without a journal
     entry, go by unhidden_folder(): never back into a removed dump."""
-    r = db.execute("SELECT src FROM move_log WHERE dst = ? AND state = 'done' ORDER BY id DESC LIMIT 1",
-                   (path,)).fetchone()
-    if r and not in_hidden(r[0]) and not in_trash(r[0]) and r[0].startswith(LIB + "/") \
+    r, at, seen = None, path, {path}
+    for _ in range(20):          # Library -> Hidden -> Personal: follow the journal back past the tiers
+        r = db.execute("SELECT src FROM move_log WHERE dst = ? AND state = 'done' ORDER BY id DESC LIMIT 1",
+                       (at,)).fetchone()
+        if not r or not in_tier(r[0]) or r[0] in seen:
+            break
+        at = r[0]
+        seen.add(at)
+    if r and not in_tier(r[0]) and not in_trash(r[0]) and r[0].startswith(LIB + "/") \
             and top_folder(r[0]) not in _sources():
         return r[0]
     return f"{unhidden_folder(hid_dir, taken_ms)}/{path.rsplit('/', 1)[1]}"
