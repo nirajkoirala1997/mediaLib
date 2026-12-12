@@ -18,8 +18,14 @@ Upload rules:
     own EXIF has nothing (coalesce), and EXIF wins where it has a value. A duplicate's row is never changed.
   * Destination: Inbox/ by default, or any existing library folder (never a dot-folder, so never the Trash).
     A hand-made folder (D8) must be named in `confirm`, as for Trash.
+  * Resumable (P3.7): with `upload_id` (16-64 hex chars, made by the client per file) and `size` (the whole file),
+    the .part is named after the id and survives a cut-off. status() says how many bytes it holds; the client then
+    sends the rest from `offset` (at most that count; the .part is cut back to it). An offset past the end is refused
+    (409 with the right one); one request per id at a time. The final name is still taken with rename_excl, so two devices sending IMG_0001.MOV never
+    collide. Parts nobody resumed for PART_TTL are removed when the next upload into that folder starts.
 """
 import collections
+import re
 import errno
 import hashlib
 import os
@@ -43,6 +49,9 @@ MEDIA_EXT = {"jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "cr3",
              "mp4", "m4v", "mov", "3gp", "avi", "wmv"}
 SIDECAR_EXT = {"xmp", "aae"}
 _lock = threading.Lock()                          # dedupe + final rename + DB row, one upload at a time
+UPLOAD_ID = re.compile(r"[0-9a-f]{16,64}")
+PART_TTL = 2 * 86400                              # an unfinished resumable .part is kept this long
+_resuming, _resuming_lk = set(), threading.Lock()   # (dest, upload_id) with a request streaming in
 
 
 class Transfers:
@@ -145,13 +154,15 @@ def _check_meta(taken_ms, lat, lon):
     return taken_ms, lat, lon
 
 
-def receive(db, rfile, length, dest=None, name=None, mtime_ms=None, confirm=(), taken_ms=None, lat=None, lon=None,
-            who=None):
-    """Read `length` bytes from `rfile` into `dest`/`name`. Returns a dict with status uploaded | duplicate.
-    taken_ms / lat / lon: fallback metadata for the new row (see the module notes).
-    who: {"role": "mac" | "guest" | "admin", "ip": ...}, shown to the host while it arrives (TRANSFERS)."""
-    name, ext = _clean_name(name)
-    taken_ms, lat, lon = _check_meta(taken_ms, lat, lon)
+class WrongOffset(UploadError):
+    """A resume that doesn't start where the .part ends: `offset` is where it does."""
+
+    def __init__(self, offset):
+        super().__init__(f"resume from byte {offset}", 409)
+        self.offset = offset
+
+
+def _dest(dest):
     dest = (dest or "").strip("/") or INBOX
     if dest == INBOX:
         ensure_inbox()
@@ -159,6 +170,49 @@ def receive(db, rfile, length, dest=None, name=None, mtime_ms=None, confirm=(), 
         organize.check_folder(dest)
     except MoveError as e:
         raise UploadError(str(e))
+    return dest
+
+
+def _part_rel(dest, upload_id):
+    if not isinstance(upload_id, str) or not UPLOAD_ID.fullmatch(upload_id):
+        raise UploadError("bad upload id")
+    return f"{dest}/.photolib-upload-{upload_id}.part"
+
+
+def _have(part):
+    try:
+        return os.stat(part).st_size
+    except FileNotFoundError:
+        return 0
+
+
+def status(dest, upload_id):
+    """How many bytes of a resumable upload already arrived: {"offset": n} (0 when there is no .part)."""
+    return {"offset": _have(VOLUME / _part_rel(_dest(dest), upload_id))}
+
+
+def _sweep(dest, now=None):
+    """Remove resumable parts in dest that nobody came back for (older than PART_TTL)."""
+    now = time.time() if now is None else now
+    try:
+        with os.scandir(VOLUME / dest) as it:
+            old = [e.path for e in it if e.name.startswith(".photolib-upload-") and e.name.endswith(".part")
+                   and now - e.stat().st_mtime > PART_TTL]
+    except OSError:
+        return
+    for p in old:
+        winfs.unlink(p, missing_ok=True)
+
+
+def receive(db, rfile, length, dest=None, name=None, mtime_ms=None, confirm=(), taken_ms=None, lat=None, lon=None,
+            who=None, upload_id=None, offset=0, size=None):
+    """Read `length` bytes from `rfile` into `dest`/`name`. Returns a dict with status uploaded | duplicate.
+    taken_ms / lat / lon: fallback metadata for the new row (see the module notes).
+    who: {"role": "mac" | "guest" | "admin", "ip": ...}, shown to the host while it arrives (TRANSFERS).
+    upload_id / offset / size: a resumable upload; the body is bytes offset..size of the file (see the notes)."""
+    name, ext = _clean_name(name)
+    taken_ms, lat, lon = _check_meta(taken_ms, lat, lon)
+    dest = _dest(dest)
     top = top_folder(dest + "/x")
     if top in HANDMADE and top not in set(confirm or ()):
         raise NeedsConfirm([top])
@@ -169,38 +223,73 @@ def receive(db, rfile, length, dest=None, name=None, mtime_ms=None, confirm=(), 
     if mtime_ms is not None and (not isinstance(mtime_ms, int) or not 0 < mtime_ms < 4102444800000):
         raise UploadError("bad mtime")
 
-    part_rel = f"{dest}/.photolib-upload-{uuid.uuid4().hex}.part"
-    part = VOLUME / part_rel
-    h = hashlib.sha256()
-    tid = TRANSFERS.start(name, dest, length, who)
-    outcome = {"status": "failed", "error": None, "path": None}
+    if upload_id is None:
+        part_rel = f"{dest}/.photolib-upload-{uuid.uuid4().hex}.part"
+        offset, size = 0, length
+    else:
+        part_rel = _part_rel(dest, upload_id)
+        if not (isinstance(size, int) and isinstance(offset, int) and 0 <= offset < size):
+            raise UploadError("bad offset or size")
+        if offset + length != size:
+            raise UploadError(f"the body should be the last {size - offset} bytes, not {length}")
+    key = (dest, part_rel)
+    with _resuming_lk:
+        if key in _resuming:
+            raise UploadError("this file is already arriving", 409)
+        _resuming.add(key)
     try:
-        r = _receive_body(db, rfile, length, dest, name, ext, mtime_ms, taken_ms, lat, lon, part_rel, part, h, tid)
-        outcome.update(status=r["status"], path=r.get("path") or r.get("existing_path"))
-        return r
-    except Exception as e:
-        outcome["error"] = str(e) or type(e).__name__
-        raise
+        part = VOLUME / part_rel
+        if upload_id is not None:
+            _sweep(dest)
+            have = _have(part)
+            if offset > have:
+                raise WrongOffset(have)
+            if have > offset:                           # the client resends from earlier: drop the overlap
+                os.truncate(part, offset)
+        h = hashlib.sha256()
+        if offset:
+            with open(part, "rb") as f:                 # the bytes that arrived before: into the hash again
+                for chunk in iter(lambda: f.read(CHUNK), b""):
+                    h.update(chunk)
+        tid = TRANSFERS.start(name, dest, size, who)
+        TRANSFERS.progress(tid, offset)
+        outcome = {"status": "failed", "error": None, "path": None}
+        try:
+            r = _receive_body(db, rfile, length, dest, name, ext, mtime_ms, taken_ms, lat, lon, part_rel, part, h, tid,
+                              offset, keep_cut=upload_id is not None)
+            outcome.update(status=r["status"], path=r.get("path") or r.get("existing_path"))
+            return r
+        except Exception as e:
+            outcome["error"] = str(e) or type(e).__name__
+            raise
+        finally:
+            TRANSFERS.finish(tid, outcome["status"], outcome["path"], outcome["error"])
     finally:
-        TRANSFERS.finish(tid, outcome["status"], outcome["path"], outcome["error"])
+        with _resuming_lk:
+            _resuming.discard(key)
 
 
-def _receive_body(db, rfile, length, dest, name, ext, mtime_ms, taken_ms, lat, lon, part_rel, part, h, tid):
-    got, head = 0, b""
+def _receive_body(db, rfile, length, dest, name, ext, mtime_ms, taken_ms, lat, lon, part_rel, part, h, tid,
+                  offset=0, keep_cut=False):
+    got, keep = 0, False
     try:
-        with open(part, "xb") as f:
+        with open(part, "ab" if keep_cut else "xb") as f:   # resumable: append to what arrived
             while got < length:
-                chunk = rfile.read(min(CHUNK, length - got))
+                try:
+                    chunk = rfile.read(min(CHUNK, length - got))
+                except OSError:                             # reset or timed out (a phone left the Wi-Fi): cut off
+                    chunk = b""
                 if not chunk:
                     break
-                if len(head) < 64:
-                    head += chunk[:64 - len(head)]
                 h.update(chunk)
                 f.write(chunk)
                 got += len(chunk)
-                TRANSFERS.progress(tid, got)
+                TRANSFERS.progress(tid, offset + got)
         if got != length:
-            raise UploadError(f"upload cut off ({got} of {length} bytes)")
+            keep = keep_cut                                 # resumable: the bytes so far wait for the rest
+            raise UploadError(f"upload cut off ({offset + got} of {offset + length} bytes)")
+        with open(part, "rb") as f:
+            head = f.read(64)
         fmt = media.sniff(part)
         kind = media.kind_of(fmt)
         if ext in SIDECAR_EXT:
@@ -244,7 +333,8 @@ def _receive_body(db, rfile, length, dest, name, ext, mtime_ms, taken_ms, lat, l
         return {"status": "uploaded", "id": mid, "path": final, "renamed": final.rsplit("/", 1)[1] != name,
                 "sidecar": kind is None, "kind": kind or "sidecar"}
     finally:
-        winfs.unlink(part, missing_ok=True)                  # gone already when it was renamed into place
+        if not keep:
+            winfs.unlink(part, missing_ok=True)              # gone already when it was renamed into place
 
 
 def _place(part_rel, dest, name):
