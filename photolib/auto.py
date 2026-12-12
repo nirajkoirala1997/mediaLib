@@ -61,9 +61,15 @@ def _open_ids(db):
 
 
 def index_stages():
-    """Which index stages _index will run: a subset of ["search_index", "face_index", "ocr_index"] (installed
+    """Which index stages _index will run: a subset of ["place_index", "search_index", "face_index", "ocr_index"] (installed
     models only)."""
     out = []
+    try:
+        from . import geo
+        if geo.available():
+            out.append("place_index")
+    except Exception:
+        pass
     try:
         from . import clip
         if any(clip.has_model_files(n) for n in clip.KNOWN):
@@ -98,12 +104,18 @@ def _detail(step, stage, msg):
 
 
 def _index(db, progress, step=None, stop=None):
-    """CLIP, faces and text (OCR) for whatever has not been done yet. Skipped quietly when a model isn't installed,
+    """Place names, CLIP, faces and text (OCR) for whatever has not been done yet. Skipped quietly when a model isn't installed,
     and a stage with nothing to do never loads its model. step(stage, done, total[, detail]), optional: stage is
     "search_index", "face_index" or "ocr_index". stop(), optional: checked per batch / photo."""
     out, quiet = {}, progress or (lambda *a: None)
     sub = (lambda stage: (lambda d, t: step(stage, d, t))) if step else (lambda stage: None)
     with _indexing:
+        try:                                                   # place names: no model, quick, so first
+            from . import places
+            if not (stop and stop()):
+                out["places"] = places.index(db, step=sub("place_index"), stop=stop)
+        except Exception as e:
+            out["places"] = f"skipped ({type(e).__name__}: {e})"
         try:
             from . import clip
             for name in clip.KNOWN:

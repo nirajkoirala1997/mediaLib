@@ -287,7 +287,7 @@ class Importer:
         self._first = 0.0                          # when the oldest queued id arrived
         self._active = 0                           # upload bodies streaming in right now
         self._stop = threading.Event()
-        # stage: idle | optimise | organise | search_index | face_index | ocr_index; stage_done/stage_total count items in
+        # stage: idle | optimise | organise | place_index | search_index | face_index | ocr_index; stage_done/stage_total count items in
         # that stage, stage_detail says what is happening when there are no counts yet ("Loading face model…").
         # stages: the stages this run goes through (indexing only with auto_organise and installed models).
         # last: what the last batch did (rendered, live / events, organised), for the upload summary.

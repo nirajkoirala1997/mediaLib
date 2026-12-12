@@ -5,7 +5,7 @@
 
 let ALB_LIST = null;
 // Smart Albums (API: auto: true) of photos, not folders (Best of, the people albums): Remove takes out the photo only.
-const albByPhoto = id => typeof id === "string" && !id.startsWith("occ-");
+const albByPhoto = id => typeof id === "string" && !id.startsWith("occ-") && !id.startsWith("place-");
 const ALB_PEOPLE_TEXT = {
   grow: "The best few photos of them from each year, picked automatically, oldest to newest as they grow.",
   pair: "The best photos of the two of them together, both in the picture as the main faces.",
@@ -44,6 +44,7 @@ function drawAlbums(r, D) {
       rem.title = occ ? "Takes the whole folder of each selected photo out of this album (keeps files untouched)"
                       : "Remove from this album (keeps files untouched)";
       rem.classList.toggle("admin-only", occ);
+      rem.hidden = a.smart === "place";               // a place album follows where photos were taken: nothing to remove
     }
     if (a.auto) {                                       // a Smart Album, made automatically: nothing to rename or delete
       const sb = el("span", "sbadge inline");
@@ -54,6 +55,9 @@ function drawAlbums(r, D) {
       info.replaceChildren(el("p", "pi-lead", kind
         ? `${ALB_PEOPLE_TEXT[kind] || ""}${["grow", "pair", "family"].includes(kind) ? " Only people you've named count." : ""} A photo that shouldn't be here? ` +
           "Remove it: it leaves this album only, and the next best takes its place."
+        : a.smart === "place"
+        ? `Every photo taken in or near ${a.name}${a.state ? `, ${a.state}` : ""}${a.country ? `, ${a.country}` : ""}, ` +
+          "from where your camera or phone recorded it. It fills itself as new photos are indexed."
         : a.best
         ? "The year's best photos of people, picked automatically: faces to the camera, eyes open, sharp, one per " +
           "moment, and no one person filling it. Your favourites come first. A photo that shouldn't be here? " +

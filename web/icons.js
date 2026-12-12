@@ -10,6 +10,7 @@ const ICONS = {
   upload: '<path d="M12 15.5V4M7.5 8.5 12 4l4.5 4.5"/><path d="M4.5 14.5v3a2.5 2.5 0 0 0 2.5 2.5h10a2.5 2.5 0 0 0 2.5-2.5v-3"/>',
   drive: '<rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M5.5 13 8 5.5h8L18.5 13"/><path d="M16.5 16.5h.01"/>',
   minus: '<path d="M5.5 12h13"/>',
+  pin: '<path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.5"/>',
   plus: '<path d="M12 5.5v13M5.5 12h13"/>',
   theme: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/>',
   power: '<path d="M12 3.5v8"/><path d="M7.2 6.3a7.5 7.5 0 1 0 9.6 0"/>',

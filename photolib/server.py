@@ -8,6 +8,8 @@
                               see "the library drive" near the end of this file.
   GET  /api/timeline          every unique media item, columnar, newest first
   GET  /api/timeline?folder=P files directly in folder P, oldest first
+  GET  /api/places             place cards (countries, cities: count, centre, covers, dates) and map points
+  GET  /api/places/items?country=C[&state=S][&city=X] | ?min_lat=&max_lat=&min_lon=&max_lon=   /api/timeline columns
   GET  /api/recent            "Added today": media first indexed since local midnight, columnar, newest first
   GET  /api/folders           folder tree with counts, date ranges, covers
   GET  /api/item/<id>         details for the viewer's info panel
@@ -971,7 +973,7 @@ def rotate_many(con, ids, delta=90, angle=None, volume=None):
 
 # GET JSON the browser may keep and revalidate (ETag): the big views people move between. Anything else stays
 # no-store: hidden photos, the Trash's or a job's live state, settings.
-REUSABLE_JSON = re.compile(r"/api/(timeline|memories|people(/\d+)?|albums(/[\w-]+)?)$")
+REUSABLE_JSON = re.compile(r"/api/(timeline|places(/items)?|memories|people(/\d+)?|albums(/[\w-]+)?)$")
 GZIP_MIN, GZIP_LEVEL = 1024, 1          # level 1: the 4 MB timeline in ~50 ms; higher levels save little more
 
 
@@ -1303,13 +1305,24 @@ class Handler(BaseHTTPRequestHandler):
                 folder = qs.get("folder", [None])[0]
                 fav_only = qs.get("fav", ["0"])[0] == "1"
                 return self.send_json(folder_items(folder) if folder else timeline(fav_only=fav_only))
+            if path == "/api/places":
+                from . import places
+                return self.send_json(places.summary(db()))
+            if path == "/api/places/items":
+                from . import places
+                try:
+                    extra, args = places.items_filter(parse_qs(urlparse(self.path).query))
+                except ValueError as e:
+                    return self.send_err(400, str(e))
+                return self.send_json(timeline(extra=extra, args=args))
             if path == "/api/recent":
                 return self.send_json(added_today())
             if path == "/api/albums":
-                from . import best_album, face_quality, faces, occasion_score, people_albums
+                from . import best_album, face_quality, faces, occasion_score, people_albums, places
                 best = best_album.albums(db())                  # automatic albums (Best of, Dashain) first
                 return self.send_json({"albums": best + people_albums.albums(db(), [a["cover"] for a in best])
                                        + occasion_score.albums(db())
+                                       + places.albums(db())
                                        + albums.list_albums(db())["albums"],
                                        # faces found but never scored: the page says why there's no Best of
                                        "quality_missing": faces.has_models() and face_quality.missing()})
@@ -1325,6 +1338,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json(people_albums.album(db(), parts[2]))
                 except LookupError as e:
                     return self.send_err(404, str(e))
+            if parts[:2] == ["api", "albums"] and len(parts) == 3 and parts[2].startswith("place-"):
+                from . import places
+                try:
+                    meta, extra, args = places.album(db(), parts[2])
+                except LookupError as e:
+                    return self.send_err(404, str(e))
+                return self.send_json({"album": meta, **timeline(extra=extra, args=args)})
             if parts[:2] == ["api", "albums"] and len(parts) == 3 and parts[2].startswith("occ-"):
                 from . import occasion_score
                 try:
@@ -1748,6 +1768,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(albums.rename_album(db(), body.get("id"), body.get("name")))
             elif path == "/api/albums/add":
                 self.send_json(albums.add_items(db(), body.get("id"), body.get("ids")))
+            elif path == "/api/albums/remove" and str(body.get("id", "")).startswith("place-"):
+                self.send_err(400, "a place album follows where photos were taken: nothing to remove")
             elif path == "/api/albums/remove" and str(body.get("id", "")).startswith("occ-"):
                 if getattr(self, "_phone_role", None) == phone.GUEST:   # "Not this" is a Review decision: admin only
                     return self.send_err(403, "only an admin can take folders out of Smart Albums")
@@ -1813,8 +1835,8 @@ def people_albums_id(album_id):
 
 # What each phone role may do. Anything not listed is a 403. GETs are read only.
 # People, search and face crops were added for the mobile UI's tabs.
-PHONE_GET = re.compile(r"^/(|index\.html|web/[^/.][^/]*|api/(state|timeline|recent|folders|memories|albums|people|search)"
-                       r"|api/(item|albums|people)/\d+|api/albums/(best-\d{4}|occ-[a-z_]+|family|portraits|gems|grow-\d+|pair-\d+-\d+)|face/\d+\.webp|(thumb|prev)/[0-9a-f]{64}(\.webp)?|original/\d+|video/\d+\.mp4|share/\d+\.jpg)$")
+PHONE_GET = re.compile(r"^/(|index\.html|web/[^/.][^/]*|api/(state|timeline|places|places/items|recent|folders|memories|albums|people|search)"
+                       r"|api/(item|albums|people)/\d+|api/albums/(best-\d{4}|occ-[a-z_]+|place-[a-z0-9-]+|family|portraits|gems|grow-\d+|pair-\d+-\d+)|face/\d+\.webp|(thumb|prev)/[0-9a-f]{64}(\.webp)?|original/\d+|video/\d+\.mp4|share/\d+\.jpg)$")
 PHONE_GET_ADMIN = re.compile(r"^/api/(trash|hidden|unreadable|organised|organised/(items|empty|undated|similar|dupes|approvals|tags))$")
 # Database only (ratings, rotation overrides, virtual albums): no file changes.
 # /api/albums/restore: a Guest may Undo their own remove from Best of and the people albums; putting back an

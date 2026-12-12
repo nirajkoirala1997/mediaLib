@@ -44,8 +44,8 @@ const SMART_TYPES = {
               match: a => a.occasion === "outing", generator: null },
   life:     { label: "Celebration", group: "moments", icon: "cake",     accent: "#c084fc", cover: "stack",
               match: a => a.occasion === "life", generator: null },
+  place:    { label: "Place",       group: "places",  icon: "pin",      accent: "#2dd4bf", cover: "stack",  generator: null },
   // Not made by the server yet: listed so a generator only has to return cards with `smart: "<type>"`.
-  place:    { label: "Place",       group: "places",  icon: "pin",      accent: "#2dd4bf", cover: "stack",  generator: "geo clusters (media.lat/lon)" },
   onthisday:{ label: "On this day", group: "moments", icon: "clock",    accent: "#a78bfa", cover: "stack",  generator: "memories.py" },
   season:   { label: "Season",      group: "moments", icon: "leaf",     accent: "#4ade80", cover: "stack",  generator: "taken_ms by month" },
   night:    { label: "Night shots", group: "moments", icon: "moon",     accent: "#818cf8", cover: "stack",  generator: "EXIF time" },

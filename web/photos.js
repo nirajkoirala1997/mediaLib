@@ -58,12 +58,14 @@ function route() {
   if (h === "favourites") return { view: "favourites" };
   if (h === "unreadable") return { view: "unreadable" };
   if (h === "library") return { view: "library" };                     // the phone's Library hub (mobile.js)
+  const pl = typeof plRoute === "function" && plRoute(h);              // #places… (places.js)
+  if (pl) return pl;
   if (h === "memories") return { view: "memories", eventId: null, folder: "MEM" };
   if (h.startsWith("memories/")) return { view: "memories", eventId: Number(h.slice(9)) || null, folder: h };
   if (h === "albums") return { view: "albums", albumId: null, folder: "ALB" };
-  if (h.startsWith("albums/")) {                // a number, or "occ-dashain" / "best-2025" (an automatic album)
+  if (h.startsWith("albums/")) {                // a number, or "occ-dashain" / "best-2025" / "place-india-sikkim-gangtok" (an automatic album)
     const a = h.slice(7);
-    return { view: "albums", albumId: /^(occ-[a-z_]+|best-\d{4}|family|portraits|gems|grow-\d+|pair-\d+-\d+)$/.test(a) ? a : Number(a) || null, folder: h };
+    return { view: "albums", albumId: /^(occ-[a-z_]+|place-[a-z0-9-]+|best-\d{4}|family|portraits|gems|grow-\d+|pair-\d+-\d+)$/.test(a) ? a : Number(a) || null, folder: h };
   }
   if (h === "people") return { view: "people", personId: null, folder: "PPL" };
   if (h.startsWith("people/")) return { view: "people", personId: Number(h.slice(7)) || null, folder: h };
@@ -103,6 +105,7 @@ const imgQuery = i => {
 const thumbURL = i => `/thumb/${S.D.h[i]}.webp${imgQuery(i)}`;
 const prevURL = i => `/prev/${S.D.h[i]}.webp${imgQuery(i)}`;
 const fetchData = async r => {
+  if (r.view === "places") return plFetch(r);
   const u = dataURL(r);
   if (!u) return NO_ITEMS();
   const res = await fetch(u);
@@ -117,6 +120,7 @@ const fetchData = async r => {
 
 function countLabel(r, D) {
   if (r.view === "library") return "";
+  if (r.view === "places") return plCount(r, D);
   if (r.view === "vaults") return `${fmtN(D.targets?.length || 0)} backup${(D.targets?.length || 0) === 1 ? "" : "s"}`;
   if (r.view === "trash") {
     const bytes = (D.batches || []).reduce((a, b) => a + b.bytes, 0);
@@ -246,10 +250,11 @@ async function load() {
     if (!LB.el.hidden) closeLB(true);
     if (key !== curKey) { SEL.clear(); FSEL.clear(); selChanged(); }   // selection belongs to one view
     for (const a of document.querySelectorAll("#views a")) a.classList.toggle("on", a.dataset.view === r.view);
-    $("#fold").hidden = r.view !== "folders" && r.view !== "organised" && r.view !== "memories" && r.view !== "albums" && r.view !== "people" && r.view !== "vaults";
+    $("#fold").hidden = r.view !== "folders" && r.view !== "organised" && r.view !== "memories" && r.view !== "albums" && r.view !== "people" && r.view !== "vaults" && r.view !== "places";
     $("#fold .cards").classList.toggle("vlt-cards", r.view === "vaults");
-    $("#filters").hidden = r.view === "vaults" || r.view === "trash" || r.view === "organised" || r.view === "memories" || r.view === "library" || (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId);
-    sDates.hidden = r.view === "vaults" || r.view === "trash" || r.view === "organised" || r.view === "memories" || r.view === "library" || (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId);   // date filter doesn't apply there
+    const plRoot = r.view === "places" && !r.country && !r.area;       // Places: map and cards only
+    $("#filters").hidden = plRoot || r.view === "vaults" || r.view === "trash" || r.view === "organised" || r.view === "memories" || r.view === "library" || (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId);
+    sDates.hidden = plRoot || r.view === "vaults" || r.view === "trash" || r.view === "organised" || r.view === "memories" || r.view === "library" || (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId);   // date filter doesn't apply there
     if (sDates.hidden) closeDates();
     syncDates();
     if (fClear) fClear.hidden = !hasFilter();
@@ -259,6 +264,7 @@ async function load() {
     if (r.view === "memories") drawMemories(r, D);
     if (r.view === "albums") drawAlbums(r, D);
     if (r.view === "people") drawPeople(r, D);
+    if (r.view === "places") plDrawPage(r, D);
     if (r.view === "vaults" && typeof drawVaults === "function") drawVaults(r, D);   // not loaded on the phone
     S.view = r.view;
     S.rawD = D;
@@ -273,6 +279,7 @@ async function load() {
     document.body.classList.toggle("in-org", r.view === "organised");
     document.body.classList.toggle("in-memories", r.view === "memories");
     document.body.classList.toggle("in-albums", r.view === "albums");
+    document.body.classList.toggle("in-places", r.view === "places");
     document.body.classList.toggle("in-album", r.view === "albums" && !!r.albumId);
     document.body.classList.toggle("in-undated", r.view === "organised" && r.mode === "undated");
     document.body.classList.toggle("in-dupes", r.view === "organised" && (r.mode === "dupes" || r.mode === "similar"));
@@ -282,6 +289,7 @@ async function load() {
     $("#empty").hidden = S.n > 0 || r.view === "vaults" || r.view === "folders" || r.view === "organised" || r.view === "library"
       || (r.view === "memories" && ((D.on_this_day?.length || 0) + (D.events?.length || 0) > 0))
       || (r.view === "albums" && !r.albumId && (D.albums?.length || 0) > 0)
+      || (plRoot && (D.places?.count || 0) > 0)
       || (r.view === "people" && !r.personId && ((D.people?.length || 0) + (D.groups?.length || 0)) > 0);
     storiesSync(true);                                   // today's stories above the grid (stories.js), before layout
     if (typeof recentSync === "function") recentSync(true);   // and "Added today" (recent.js)
@@ -424,7 +432,7 @@ function goHash(hash) {
 }
 
 /* On the phone, the Library hub (#library) is the level above Favourites, Memories, Albums, People, Review and Trash. */
-const HUB_KIDS = new Set(["favourites", "memories", "albums", "people", "organised", "trash", "hidden", "unreadable"]);
+const HUB_KIDS = new Set(["favourites", "memories", "albums", "people", "organised", "trash", "hidden", "unreadable", "places"]);
 function goUp() {
   if (goUpView()) return true;
   if (!document.body.classList.contains("mobile") || !HUB_KIDS.has(S.view)) return false;
@@ -436,6 +444,7 @@ function goUpView() {
   if (S.view === "memories") { if (!route().eventId) return false; location.hash = "#memories"; return true; }
   if (S.view === "albums") { if (!route().albumId) return false; location.hash = "#albums"; return true; }
   if (S.view === "people") { if (!route().personId) return false; location.hash = "#people"; return true; }
+  if (S.view === "places") return plUp();
   if (S.view === "search") { searchBox.value = ""; location.hash = searchFrom || "#"; return true; }
   if (S.view !== "folders" || !curFolder || curFolder === ROOT_DIR) return false;
   location.hash = folderHref(curFolder.slice(0, curFolder.lastIndexOf("/")));
@@ -529,6 +538,7 @@ function emptyState(r, D) {
       : ["album", "No albums yet", "Choose + New album, or select photos and choose Add to album…"])
     : r.view === "people" ? (r.personId ? ["people", "No photos of this person yet", ""]
       : ["people", "No people yet", D?.face_models ? PEOPLE_WAIT : PEOPLE_NO_MODELS])
+    : r.view === "places" ? plEmpty(r, D)
     : r.view === "search" ? ["search", D?.error || "Nothing matched", D?.error ? ""
       : D?.clip === false ? SEARCH_NO_CLIP + " Try a name, words written in a photo, or file:IMG_01."
       : "Try other words, or clear the date and type filters."]
@@ -1813,7 +1823,7 @@ async function pollStatus() {
     }
     if (rs.running) {
       pill.hidden = false;
-      const label = { derive: "Previews", search_index: "Search index", face_index: "Face index", face_quality: "Face quality", ocr_index: "Text in photos" }[rs.phase];
+      const label = { derive: "Previews", place_index: "Place names", search_index: "Search index", face_index: "Face index", face_quality: "Face quality", ocr_index: "Text in photos" }[rs.phase];
       pill.textContent = label && rs.phase_total ? `Rescan · ${label} ${fmtN(rs.phase_done || 0)} / ${fmtN(rs.phase_total)}`
         : rs.phase === "derive" && s.ready < s.media ? `Rescan · Previews ${fmtN(s.ready)} / ${fmtN(s.media)}`
         : label ? `Rescan · ${label}…` : rs.phase === "index" ? "Rescan · Indexing…" : "Rescanning…";
