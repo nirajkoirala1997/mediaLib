@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS person (
   id          INTEGER PRIMARY KEY,
   name        TEXT NOT NULL
   -- auto INTEGER NOT NULL DEFAULT 0: added by db.connect(); 1 = "Unnamed N", a group of faces saved once, to name
+  -- hidden INTEGER NOT NULL DEFAULT 0: added by db.connect(); 1 = kept off People, people albums and stories (P2.4)
 );
 
 CREATE TABLE IF NOT EXISTS media (

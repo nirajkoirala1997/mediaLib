@@ -127,6 +127,20 @@ class People(unittest.TestCase):
         with self.assertRaises(P.PeopleError):
             P.merge(self.db, 1, 1)
 
+    def test_hide_and_unhide(self):
+        r = P.hide(self.db, 1)
+        self.assertEqual((r["hidden"], r["name"]), (True, "A"))
+        L = P.list_people(self.db, vec_dir=self.vd)
+        self.assertEqual([(p["name"], p["hidden"]) for p in L["people"]], [("A", 1)])   # still listed, flagged
+        self.assertEqual(P.get_person(self.db, 1, vec_dir=self.vd)["person"]["hidden"], 1)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM face WHERE person_id = 1").fetchone()[0], 6)  # faces stay
+        from photolib import people_albums
+        self.assertEqual(people_albums._named(self.db), {})
+        P.hide(self.db, 1, False)
+        self.assertEqual(people_albums._named(self.db), {1: "A"})
+        with self.assertRaises(LookupError):
+            P.hide(self.db, 99)
+
     def test_bad_input(self):
         for bad in ([], None, ["x"], [0]):
             with self.assertRaises(P.PeopleError):

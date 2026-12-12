@@ -74,9 +74,10 @@ function drawPeople(r, D) {
     el("small", "ppl-sub", D.faces ? `${fmtN(D.faces)} faces in ${fmtN(D.scanned)} scanned photos · ${fmtN(D.named)} named`
       : ""));                       // none yet: the empty state below explains why
 
-  const out = [];
+  const out = [], shown = PPL_LIST.filter(p => !p.hidden), hidden = PPL_LIST.filter(p => p.hidden);
   let unnamedHead = false;
-  for (const p of PPL_LIST) {
+  if (shown.length > 6) crumbs.append(pplSearch(cards));
+  for (const p of shown) {
     if (p.auto && !unnamedHead) {
       unnamedHead = true;
       out.push(pplHead(`Who is this? ${fmtN(PPL_LIST.filter(q => q.auto).length)} groups of faces, saved once: open one and Rename it`));
@@ -87,7 +88,20 @@ function drawPeople(r, D) {
     const meta = [`${fmtN(p.photos)} photo${p.photos === 1 ? "" : "s"}`,
       p.suggested ? `${fmtN(p.suggested)} to check` : ""].filter(Boolean).join(" · ");
     c.append(cv, el("b", null, p.name), el("small", null, meta));
+    c.dataset.name = p.name.toLowerCase();
     out.push(c);
+  }
+  if (hidden.length) {                    // folded away at the end; each one's own page has Unhide
+    const d = el("details", "ppl-hidden"), list = el("div", "ppl-hidden-list");
+    d.append(el("summary", null, `Hidden people (${fmtN(hidden.length)})`), list);
+    for (const p of hidden) {
+      const c = el("a", "fcard ppl-card"), cv = el("div", "cv");
+      c.href = pplHref(p.id);
+      if (p.cover) cv.append(pplFaceImg(p.cover));
+      c.append(cv, el("b", null, p.name), el("small", null, `${fmtN(p.photos)} photo${p.photos === 1 ? "" : "s"}`));
+      list.append(c);
+    }
+    out.push(d);
   }
   if (D.loose > 0 || (D.never_grouped && D.faces)) {
     const g = el("button", "mx-btn small", D.never_grouped ? "Group unnamed faces…" : `Group ${fmtN(D.loose)} new faces…`);
@@ -129,21 +143,15 @@ function drawPerson(p, crumbs, cards) {
     run: async name => { await post("/api/people/rename", { id: p.id, name }); toast(`Renamed to “${name}”`); load(); },
   });
   const mrg = el("button", "mx-btn small crumb-act", "Merge into…");
-  mrg.onclick = () => askText({
-    title: `Merge ${p.name} into…`, label: "The person to keep (name)", value: "", ok: "Merge",
-    run: async name => {
-      const people = (await (await fetch("/api/people")).json()).people || [];
-      const into = people.find(q => q.name.toLowerCase() === name.trim().toLowerCase() && q.id !== p.id);
-      if (!into) throw new Error(`no other person called “${name}”`);
-      const res = await post("/api/people/merge", { from: p.id, into: into.id });
-      toast(`Merged ${fmtN(res.moved)} faces into ${res.name}`);
-      location.hash = pplHref(into.id);
-    },
-  });
+  mrg.onclick = () => pplPickMerge(p);
+  const hid = el("button", "mx-btn small crumb-act", p.hidden ? "Unhide" : "Hide");
+  hid.title = p.hidden ? "Show this person on People, in people albums and stories again"
+    : "Keep this person off People, people albums and stories. Their photos and names stay as they are.";
+  hid.onclick = () => pplSetHidden(p, !p.hidden);
   const find = el("button", "mx-btn small crumb-act", "Search…");
   find.title = `Search ${p.name}'s photos, e.g. “${p.name.split(" ")[0]} beach”`;
   find.onclick = () => { searchBox.value = `${p.name.split(" ")[0]} `; searchBox.focus(); };
-  crumbs.append(home, el("i", null, "›"), el("span", null, p.name), find, ren, mrg);
+  crumbs.append(home, el("i", null, "›"), el("span", null, p.name + (p.hidden ? " (hidden)" : "")), find, ren, mrg, hid);
   if (!p.suggested?.length) return;
 
   // Suggestions: click a face to mark "not them", then Confirm names the rest and hides the marked ones.
@@ -171,4 +179,80 @@ function drawPerson(p, crumbs, cards) {
   cards.replaceChildren(
     pplHead(`Is this ${p.name}?${more}`, el("small", "ppl-sub", "Click the faces that aren't, then confirm."), ok),
     strip);
+}
+
+/* ---------- People page search, hide, merge by picking (P2.4) ---------- */
+function pplSearch(cards) {
+  const q = el("input", "ppl-search");
+  q.type = "search"; q.placeholder = "Find a person"; q.autocomplete = "off"; q.spellcheck = false;
+  q.setAttribute("aria-label", "Find a person");
+  q.oninput = () => {
+    const t = q.value.trim().toLowerCase();
+    for (const c of cards.querySelectorAll(".ppl-card[data-name]")) c.hidden = !!t && !c.dataset.name.includes(t);
+    for (const h of cards.querySelectorAll(".ppl-head, .ppl-group, .ppl-hidden")) h.hidden = !!t;
+  };
+  return q;
+}
+
+async function pplSetHidden(p, hidden) {
+  try {
+    await post("/api/people/hide", { id: p.id, hidden });
+    toast(hidden ? `Hid ${p.name}` : `${p.name} is back on People`, "Undo", async () => {
+      await post("/api/people/hide", { id: p.id, hidden: !hidden });
+      load();
+    });
+    if (hidden) location.hash = "#people"; else load();
+  } catch (e) {
+    toast(`Couldn't ${hidden ? "hide" : "unhide"}: ${e.message}`);
+  }
+}
+
+// Merge: pick the person to keep from a list of faces (named first), instead of typing the exact name.
+async function pplPickMerge(p) {
+  let people;
+  try { people = ((await (await fetch("/api/people")).json()).people || []).filter(q => q.id !== p.id); }
+  catch (e) { return toast(`Couldn't load people: ${e.message}`); }
+  if (!people.length) return toast("There is no one else to merge into");
+  const scrim = el("div", "fb-scrim"), dlg = el("div", "fb-dialog pc ppl-pick");
+  dlg.setAttribute("role", "dialog"); dlg.setAttribute("aria-modal", "true");
+  const head = el("div", "fb-head"), q = el("input", "ppl-search"), list = el("div", "ppl-pick-list");
+  head.append(el("h2", null, `Merge ${p.name} into…`));
+  q.type = "search"; q.placeholder = "Find a person"; q.autocomplete = "off"; q.spellcheck = false;
+  const close = () => { scrim.remove(); document.removeEventListener("keydown", key, true); };
+  const key = e => { if (e.key === "Escape") { e.stopImmediatePropagation(); close(); } };
+  const draw = () => {
+    const t = q.value.trim().toLowerCase();
+    list.replaceChildren(...people.filter(x => !t || x.name.toLowerCase().includes(t)).slice(0, 200).map(x => {
+      const b = el("button", "ppl-pick-row");
+      b.type = "button";
+      const cv = el("span", "ppl-pick-face");
+      if (x.cover) cv.append(pplFaceImg(x.cover));
+      b.append(cv, el("b", null, x.name), el("small", null, `${fmtN(x.photos)} photo${x.photos === 1 ? "" : "s"}${x.hidden ? " · hidden" : ""}`));
+      b.onclick = async () => {
+        const ok = await ask(`Merge ${p.name} into ${x.name}?`,
+          `All of ${esc(p.name)}'s faces become ${esc(x.name)}'s, and “${esc(p.name)}” goes away. Photos are not touched.`, "Merge");
+        if (!ok) return;
+        close();
+        try {
+          const res = await post("/api/people/merge", { from: p.id, into: x.id });
+          toast(`Merged ${fmtN(res.moved)} faces into ${res.name}`);
+          location.hash = pplHref(x.id);
+        } catch (e) { toast(`Couldn't merge: ${e.message}`); }
+      };
+      return b;
+    }));
+  };
+  q.oninput = draw;
+  const foot = el("div", "fb-foot"), cancel = el("button", "mx-btn", "Cancel");
+  cancel.onclick = close;
+  foot.append(el("span", "spacer"), cancel);
+  const body = el("div", "ex-body");
+  body.append(q, list);
+  dlg.append(head, body, foot);
+  scrim.append(dlg);
+  scrim.onclick = e => { if (e.target === scrim) close(); };
+  document.addEventListener("keydown", key, true);
+  document.body.append(scrim);
+  draw();
+  q.focus();
 }

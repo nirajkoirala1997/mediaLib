@@ -1475,6 +1475,7 @@ async function loadInfo(i) {
     dl.append(d);
   }
   lbInfo.replaceChildren(...[lbFaceSection(i), dl].filter(Boolean));
+  lbFaceBoxes();
 }
 
 /* ---------- "Who is this?": the faces found on this photo, in the Info panel. Mac and Admin phones name them,
@@ -1491,6 +1492,9 @@ function lbFaceSection(i) {
     const chip = el(canNameFaces() ? "button" : "div", `lb-face${f.name && !f.auto ? "" : " ask"}`);
     if (canNameFaces()) { chip.type = "button"; chip.setAttribute("aria-haspopup", "menu"); chip.title = f.name && !f.auto ? `${f.name}: change or hide` : "Name this face"; }
     const img = el("img"); img.alt = ""; img.loading = "lazy"; img.decoding = "async"; img.src = `/face/${f.id}.webp`;
+    chip.dataset.face = f.id;
+    chip.onmouseenter = chip.onfocus = () => lbFaceHot(f.id, true);
+    chip.onmouseleave = chip.onblur = () => lbFaceHot(f.id, false);
     const txt = el("span", null, faceLabel(f));
     if (f.auto && f.name) txt.append(el("small", null, f.name));        // "Unnamed 3": the group it was put in
     chip.append(img, txt);
@@ -1558,7 +1562,57 @@ function toggleInfo() {
   LB.info = !LB.info;
   localStorage.info = LB.info ? "1" : "0";
   lbInfo.hidden = !LB.info;
+  lbFaceBoxes();
 }
+
+/* ---------- Face boxes over the photo while Info is open (P2.4), linked to the "Who is this?" chips both ways.
+   Boxes are stored 0..1 of the upright preview, already turned with the app's rotation (faces.rotate_boxes),
+   and the <img> is sized to the picture (object-fit: contain never letterboxes it), so a layer laid over the
+   <img> box takes %-placed boxes; it copies the img's zoom/pan transform (Mac zoom, phone pinch) as it changes. */
+const LBF = { layer: null, obs: null };
+function lbFaceBoxes() {
+  LBF.obs?.disconnect();
+  LBF.layer?.remove();
+  LBF.layer = LBF.obs = null;
+  if (!LB.info || LB.i < 0 || S.D.v[LB.i] || !LB.faces?.length) return;
+  const img = lbMedia.querySelector("img");
+  if (!img) return;
+  if (!img.complete || !img.naturalWidth) { img.addEventListener("load", lbFaceBoxes, { once: true }); return; }
+  const layer = el("div", "lb-boxes");
+  layer.setAttribute("aria-hidden", "true");                // the chips in Info are the accessible way in
+  for (const f of LB.faces) {
+    if (f.x == null) continue;
+    const b = el("div", `lb-box${f.name && !f.auto ? "" : " ask"}`);
+    b.dataset.face = f.id;
+    Object.assign(b.style, { left: `${f.x * 100}%`, top: `${f.y * 100}%`, width: `${f.w * 100}%`, height: `${f.h * 100}%` });
+    b.append(el("span", null, faceLabel(f)));
+    b.onmouseenter = () => lbFaceHot(f.id, true);
+    b.onmouseleave = () => lbFaceHot(f.id, false);
+    b.onclick = e => {
+      e.stopPropagation();                                  // not the img's click-to-zoom
+      const chip = lbInfo.querySelector(`.lb-face[data-face="${f.id}"]`);
+      chip?.scrollIntoView({ block: "nearest" });
+      if (chip?.tagName === "BUTTON") chip.click(); else chip?.focus();
+    };
+    layer.append(b);
+  }
+  const place = () => {
+    Object.assign(layer.style, { left: `${img.offsetLeft}px`, top: `${img.offsetTop}px`,
+                                 width: `${img.offsetWidth}px`, height: `${img.offsetHeight}px`, transform: img.style.transform });
+  };
+  place();
+  lbMedia.append(layer);
+  LBF.layer = layer;
+  LBF.obs = new MutationObserver(place);
+  LBF.obs.observe(img, { attributes: true, attributeFilter: ["style", "src", "class"] });
+}
+function lbFaceHot(id, on) {
+  for (const n of LB.el.querySelectorAll(`[data-face="${id}"]`)) n.classList.toggle("hot", on);
+}
+addEventListener("resize", () => { if (LBF.layer) lbFaceBoxes(); });
+// The viewer swaps placeholder → full preview, or the next photo, by replacing .media's children: redraw then.
+new MutationObserver(() => { if (LB.info && LB.faces?.length && !LBF.layer?.isConnected) lbFaceBoxes(); })
+  .observe(lbMedia, { childList: true });
 
 async function revealFolder(folder) {
   try { await post("/api/reveal", { folder }); }

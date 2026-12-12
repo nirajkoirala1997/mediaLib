@@ -118,7 +118,7 @@ def _faces(db):
         WHERE coalesce(f.source, '') <> 'rejected' AND m.content_hash IS NOT NULL GROUP BY m.content_hash""")}
     named, names = {}, {}
     for h, pid, name in db.execute("""
-        SELECT DISTINCT m.content_hash, p.id, p.name FROM face f JOIN person p ON p.id = f.person_id AND p.auto = 0
+        SELECT DISTINCT m.content_hash, p.id, p.name FROM face f JOIN person p ON p.id = f.person_id AND p.auto = 0 AND p.hidden = 0
         JOIN media m ON m.id = f.media_id WHERE m.content_hash IS NOT NULL AND coalesce(f.source, '') <> 'rejected'"""):
         named.setdefault(h, set()).add(pid)
         names[pid] = name
@@ -414,7 +414,7 @@ def _state_key(db, ix):
     # total(VISIBLE): hiding, un-hiding or trashing a photo changes the key, so a cached plan never shows it.
     m = db.execute(f"SELECT count(*), max(id), total(thumb_ok), total(taken_ms), total({VISIBLE}) FROM media").fetchone()
     f = db.execute("SELECT count(*), max(id), total(coalesce(person_id, 0)) FROM face").fetchone()
-    p = db.execute("SELECT count(*), max(id), group_concat(auto || name) FROM person").fetchone()
+    p = db.execute("SELECT count(*), max(id), group_concat(auto || hidden || name) FROM person").fetchone()
     q = db.execute("SELECT count(*), max(id), total(t0) FROM proposal").fetchone()
     path = db.execute("PRAGMA database_list").fetchone()[2]
     clip_key = (getattr(ix, "name", None), len(getattr(ix, "ids", ()) or ())) if ix is not None else None

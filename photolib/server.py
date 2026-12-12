@@ -1824,6 +1824,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(people.restore_faces(db(), body.get("undo")))
             elif path == "/api/people/rename":
                 self.send_json(people.rename(db(), body.get("id"), body.get("name")))
+            elif path == "/api/people/hide":
+                self.send_json(people.hide(db(), body.get("id"), body.get("hidden", True) is not False))
             elif path == "/api/people/merge":
                 self.send_json(people.merge(db(), body.get("from"), body.get("into")))
             elif path == "/api/people/group":
@@ -1869,7 +1871,7 @@ PHONE_POST_ADMIN = PHONE_POST_GUEST | frozenset({
     "/api/hide", "/api/unhide",
     "/api/organised/approve", "/api/organised/unapprove", "/api/organised/edit", "/api/organised/undated",
     "/api/organised/dupes/trash", "/api/organised/empty/remove", "/api/organised/empty/undo",
-    "/api/people/name", "/api/people/reject", "/api/people/restore", "/api/people/rename", "/api/people/merge", "/api/people/group"})
+    "/api/people/name", "/api/people/reject", "/api/people/restore", "/api/people/rename", "/api/people/merge", "/api/people/group", "/api/people/hide"})
 # Never from a phone, whatever the role: /api/shutdown, /api/shutdown/status, /api/client (+ /bye), /api/rescan,
 # /api/reveal, /api/export, /api/phone/*.
 PHONE_PAGE = ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"

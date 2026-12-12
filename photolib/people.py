@@ -51,7 +51,7 @@ def _person(db, pid):
         pid = int(pid)
     except (TypeError, ValueError) as e:
         raise PeopleError("bad person id") from e
-    r = db.execute("SELECT id, name FROM person WHERE id = ?", (pid,)).fetchone()
+    r = db.execute("SELECT id, name, auto, hidden FROM person WHERE id = ?", (pid,)).fetchone()
     if r is None:
         raise LookupError("person not found")
     return r
@@ -224,11 +224,11 @@ def list_people(db, vec_dir=None):
     for pid, _ in sugg.values():
         per[pid] = per.get(pid, 0) + 1
     people = []
-    for r in db.execute(f"""SELECT p.id, p.name, p.auto, count(DISTINCT m.content_hash) AS photos, count(m.id) AS faces
+    for r in db.execute(f"""SELECT p.id, p.name, p.auto, p.hidden, count(DISTINCT m.content_hash) AS photos, count(m.id) AS faces
                             FROM person p LEFT JOIN face f ON f.person_id = p.id
                             LEFT JOIN media m ON m.id = f.media_id AND {_VIS_M}
                             GROUP BY p.id ORDER BY p.auto, photos DESC, lower(p.name)"""):
-        people.append({"id": r["id"], "name": r["name"], "auto": r["auto"], "photos": r["photos"], "faces": r["faces"],
+        people.append({"id": r["id"], "name": r["name"], "auto": r["auto"], "hidden": r["hidden"], "photos": r["photos"], "faces": r["faces"],
                        "suggested": per.get(r["id"], 0), "cover": _cover(db, "person_id = ?", (r["id"],))})
     total = db.execute("""SELECT count(*), count(p.id) - total(p.auto), count(p.id)
                           FROM face f LEFT JOIN person p ON p.id = f.person_id""").fetchone()
@@ -284,7 +284,7 @@ def get_person(db, pid, vec_dir=None, max_suggest=200):
     sugg = _seen(db, sugg)
     mine = sorted(((s, f) for f, (q, s) in sugg.items() if q == p["id"]), reverse=True)
     return {
-        "person": {"id": p["id"], "name": p["name"], "n": len(rows), "cover": _cover(db, "person_id = ?", (p["id"],)),
+        "person": {"id": p["id"], "name": p["name"], "n": len(rows), "auto": p["auto"], "hidden": p["hidden"], "cover": _cover(db, "person_id = ?", (p["id"],)),
                    "suggested": [{"face": f, "score": round(s, 3)} for s, f in mine[:max_suggest]],
                    "suggested_total": len(mine)},
         "id": [r["id"] for r in rows],
@@ -352,6 +352,15 @@ def rename(db, pid, name):
     with db:
         db.execute("UPDATE person SET name = ?, auto = 0 WHERE id = ?", (clean, p["id"]))
     return {"ok": True, "id": p["id"], "name": clean}
+
+
+def hide(db, pid, hidden=True):
+    """Keep a person off the People page, people albums and stories (or bring them back). Their faces stay theirs,
+    so they don't come back as "Who is this?" and nothing about the photos changes."""
+    p = _person(db, pid)
+    with db:
+        db.execute("UPDATE person SET hidden = ? WHERE id = ?", (1 if hidden else 0, p["id"]))
+    return {"ok": True, "id": p["id"], "name": p["name"], "hidden": bool(hidden)}
 
 
 def merge(db, src, into):

@@ -262,6 +262,8 @@ def _migrate(con):
         con.execute("ALTER TABLE face ADD COLUMN score REAL")
     if "auto" not in {r[1] for r in con.execute("PRAGMA table_info(person)")}:     # "Unnamed N": a saved group
         con.execute("ALTER TABLE person ADD COLUMN auto INTEGER NOT NULL DEFAULT 0")
+    if "hidden" not in {r[1] for r in con.execute("PRAGMA table_info(person)")}:   # kept off People, its albums, stories
+        con.execute("ALTER TABLE person ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
     if "sharp" not in {r[1] for r in con.execute("PRAGMA table_info(near_dupe_hash)")}:
         con.execute("ALTER TABLE near_dupe_hash ADD COLUMN sharp REAL")
     if con.execute("SELECT 1 FROM sqlite_master WHERE name = 'ocr_text'").fetchone() is None:
