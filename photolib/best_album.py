@@ -5,13 +5,11 @@ Photo by photo, unlike the occasion albums: removing a photo takes out that phot
 rather than a few mediocre ones.
 """
 import math
-import threading
 import time
 from datetime import datetime
 
 from . import face_quality as Q
 from . import smart_meta as S
-from .db import connect
 from .organize import VISIBLE, live_paired
 
 PREFIX = "best-"
@@ -59,21 +57,6 @@ def _pick(db, sc, years, seen, y, people=None):
         return []
     return Q.best(db, n=SIZE, since_ms=_year_ms(y), until_ms=_year_ms(y + 1), per_person=math.ceil(SIZE * SHARE),
                   sc=sc, only=seen, people=people)
-
-
-def warm():
-    """Server start, in the background: work out the Best of albums once, so the scores and the face grouping are
-    cached before the Albums page is first opened. Best effort: a failure here only means the first visit is slow."""
-    def run():
-        try:
-            con = connect()
-            try:
-                albums(con)
-            finally:
-                con.close()
-        except Exception:
-            pass
-    threading.Thread(target=run, daemon=True, name="photolib-albums-warm").start()
 
 
 def albums(db):

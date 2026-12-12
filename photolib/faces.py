@@ -273,16 +273,31 @@ def suggest(db, vec_dir=None, k=5, thresh=SUGGEST, per_person=2000, vecs=None):
     pids = np.fromiter((r["person_id"] for r in named), np.int64, len(named))
     order = np.argsort(pids, kind="stable")
     people, starts = np.unique(pids[order], return_index=True)
-    for pid, idx in zip(people.tolist(), np.split(order, starts[1:])):
-        if len(idx) > per_person:
-            idx = rng.choice(idx, per_person, replace=False)
+    groups = []
+    for idx in np.split(order, starts[1:]):
+        groups.append(rng.choice(idx, per_person, replace=False) if len(idx) > per_person else idx)
+    # A person's score (mean of its k best) is never above its single best similarity. So one big product against
+    # everyone finds, per face, the people whose best clears the threshold, and only those get the exact score:
+    # the rest can't reach `thresh`, and nothing below it is returned. (Thousands of small per-person products
+    # took ~20 s on ~30k unnamed faces.)
+    cols = np.concatenate(groups)
+    bounds = np.cumsum([0] + [len(g) for g in groups])[:-1]
+    cand = [[] for _ in groups]                       # per person: the free faces that might be theirs
+    nt = np.ascontiguousarray(nv[cols].T)
+    for a in range(0, len(free), 512):
+        hi = np.maximum.reduceat(fv[a:a + 512] @ nt, bounds, axis=1)
+        for r, p in zip(*np.nonzero(hi >= thresh - 1e-4)):   # a little slack: a float mean can round past the max
+            cand[p].append(a + r)
+    for p in range(len(groups)):                      # in person order with a strict >: ties go to the first, as before
+        if not cand[p]:
+            continue
+        rows, idx = np.array(cand[p]), groups[p]
         kk = min(k, len(idx))
-        for a in range(0, len(free), 4096):
-            sim = fv[a:a + 4096] @ nv[idx].T
-            top = np.sort(np.partition(sim, -kk, axis=1)[:, -kk:], axis=1).mean(1) if kk < sim.shape[1] else sim.mean(1)
-            better = top > best[a:a + 4096]
-            best[a:a + 4096][better] = top[better]
-            who[a:a + 4096][better] = pid
+        sim = fv[rows] @ nv[idx].T
+        top = np.sort(np.partition(sim, -kk, axis=1)[:, -kk:], axis=1).mean(1) if kk < sim.shape[1] else sim.mean(1)
+        better = top > best[rows]
+        best[rows[better]] = top[better]
+        who[rows[better]] = people[p]
     return {free[i]["id"]: (int(who[i]), float(best[i])) for i in np.where(best >= thresh)[0]}
 
 
