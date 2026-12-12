@@ -41,12 +41,6 @@
 .sl img.kb { animation: smart-kb 1.8s ease-out both; }
 @keyframes smart-kb { from { transform: scale(1.12) translate(2%, 1%); opacity: .4; } 30% { opacity: 1; } to { transform: scale(1.02); } }
 
-/* the big translucent year over the cover */
-.sbig { position: absolute; left: 10px; bottom: -0.14em; z-index: 1; font-size: clamp(46px, 5vw, 72px); font-weight: 800; line-height: 1;
-  letter-spacing: -0.06em; font-variant-numeric: tabular-nums; color: transparent; pointer-events: none;
-  background: linear-gradient(180deg, #fff 0%, color-mix(in srgb, var(--acc) 85%, #fff) 100%); -webkit-background-clip: text; background-clip: text; opacity: .8; }
-.scard.hero .sbig { font-size: clamp(84px, 11vw, 168px); left: 18px; }
-
 /* ✦ Smart badge with a slow shimmer */
 .sbadge { position: absolute; right: 9px; top: 9px; z-index: 2; display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px 3px 7px;
   border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .01em; color: #fff;
@@ -77,8 +71,6 @@
   .scard.hero { grid-column: 1 / -1; grid-row: auto; }
   .sstack { margin: 6px 6px 0; }
   .scap { padding: 10px 6px 0; }
-  .scard.hero .sbig { font-size: 76px; }
-  .scard .sbig { font-size: 40px; }
   .scard.hero .scap b { font-size: 19px; }
   .smart-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .smart-chip { flex: none; }
