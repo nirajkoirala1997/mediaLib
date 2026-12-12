@@ -1,5 +1,5 @@
-/* ---------- Added today (desktop and phone) ----------
-   Photos the library first indexed since midnight, newest first, in a strip above the dated grid. The grid below
+/* ---------- Recently added (desktop and phone) ----------
+   Photos the library first indexed in the last 48 hours (server.RECENT_H), newest first, in a strip above the dated grid. The grid below
    is untouched: a new photo shows in both places, here by when it arrived and below by when it was taken.
    The server's own minute check indexes files copied in by Finder; this polls once a minute to show them, and
    not at all while the tab is hidden (it catches up the moment the tab is visible again). */
@@ -56,7 +56,7 @@ function rcDraw() {
   Object.assign(RC, { cols, cell });
   const cap = cols * RC_ROWS, shown = RC.all ? n : Math.min(n, cap);
   const head = el("div", "rc-head");
-  head.append(el("h2", null, "Added today"), el("small", null, fmtN(n)));
+  head.append(el("h2", null, "Recently added"), el("small", null, "last 48 hours ·"), el("small", null, fmtN(n)));
   if (n > cap) {
     const more = el("button", "mx-btn small rc-more", RC.all ? "Show less" : `Show all ${fmtN(n)}`);
     more.type = "button";

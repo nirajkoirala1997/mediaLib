@@ -263,11 +263,14 @@ def unreadable_items():
     return out
 
 
+RECENT_H = 48
+
+
 def added_today():
-    """Photos the library first saw since local midnight, newest first: the "Added today" strip.
+    """Photos the library first saw in the last RECENT_H hours, newest first: the "Recently added" strip.
     Same columns as /api/timeline, plus `day` (the client clears the strip when it changes) and `stamp`
     (unchanged = nothing new, so the minute poll needn't redraw)."""
-    start = datetime.datetime.combine(datetime.date.today(), datetime.time()).timestamp() * 1000
+    start = (time.time() - RECENT_H * 3600) * 1000
     out = timeline(extra=" AND added_ms >= ?", args=(int(start),), order="added_ms DESC, rel_path DESC")
     top = db().execute("SELECT max(added_ms) FROM media WHERE added_ms >= ?", (int(start),)).fetchone()[0]
     return {**out, "day": datetime.date.today().isoformat(), "stamp": f"{len(out['id'])}:{top or 0}"}
