@@ -264,6 +264,13 @@ def _migrate(con):
         con.execute("ALTER TABLE person ADD COLUMN auto INTEGER NOT NULL DEFAULT 0")
     if "hidden" not in {r[1] for r in con.execute("PRAGMA table_info(person)")}:   # kept off People, its albums, stories
         con.execute("ALTER TABLE person ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+    ccols = {r[1] for r in con.execute("PRAGMA table_info(collection)")}
+    if "cover_hash" not in ccols:     # P3.2: the album's chosen cover (NULL: the newest photo, as before)
+        con.execute("ALTER TABLE collection ADD COLUMN cover_hash TEXT")
+    if "sort" not in ccols:           # P3.2: 'oldest' | 'custom' (NULL: newest first)
+        con.execute("ALTER TABLE collection ADD COLUMN sort TEXT")
+    if "position" not in {r[1] for r in con.execute("PRAGMA table_info(collection_media)")}:
+        con.execute("ALTER TABLE collection_media ADD COLUMN position INTEGER")   # custom order
     if "sharp" not in {r[1] for r in con.execute("PRAGMA table_info(near_dupe_hash)")}:
         con.execute("ALTER TABLE near_dupe_hash ADD COLUMN sharp REAL")
     if con.execute("SELECT 1 FROM sqlite_master WHERE name = 'ocr_text'").fetchone() is None:

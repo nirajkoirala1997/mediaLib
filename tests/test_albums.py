@@ -117,6 +117,46 @@ class AlbumsTests(unittest.TestCase):
         with self.assertRaises(LookupError):
             albums.delete_album(self.con, 99)
 
+    def test_cover_and_order(self):
+        """P3.2: a chosen cover (falls back when it leaves the album), newest / oldest / custom order."""
+        with self.con:
+            self.con.execute("INSERT INTO media(id, rel_path, content_hash, kind, format, taken_ms, thumb_ok) "
+                             "VALUES (6, 'Photos/Travel/Goa/IMG_6.jpg', ?, 'image', 'jpeg', 1700000000000, 1)", ("6" * 64,))
+        a = albums.create_album(self.con, "Trip", [1, 2, 6])["id"]
+        order = lambda: [int(h[0]) for h in albums.get_album(self.con, a)["h"]]   # by content: a copy is the same tile
+        self.assertEqual(order(), [2, 1, 6])                                       # newest first
+        g = albums.get_album(self.con, a)["album"]
+        self.assertEqual((g["sort"], g["cover"], g["cover_set"]), ("newest", "2" * 64, False))
+
+        r = albums.set_cover(self.con, a, 6)
+        self.assertEqual((r["cover"], r["cover_set"]), ("6" * 64, True))
+        self.assertEqual({x["id"]: x["cover"] for x in albums.list_albums(self.con)["albums"]}[a], "6" * 64)
+        with self.assertRaises(albums.AlbumError):
+            albums.set_cover(self.con, a, 5)                                       # not in the album
+        albums.remove_items(self.con, a, [6])                                      # the cover leaves: default again
+        self.assertEqual({x["id"]: x["cover"] for x in albums.list_albums(self.con)["albums"]}[a], "2" * 64)
+        self.assertFalse(albums.get_album(self.con, a)["album"]["cover_set"])
+        albums.add_items(self.con, a, [6])                                         # and back: the choice still holds
+        self.assertTrue(albums.get_album(self.con, a)["album"]["cover_set"])
+        self.assertFalse(albums.set_cover(self.con, a, None)["cover_set"])
+
+        albums.set_sort(self.con, a, "oldest")
+        self.assertEqual(order(), [6, 1, 2])
+        albums.set_sort(self.con, a, "custom")                                     # keeps what was on screen
+        self.assertEqual(order(), [6, 1, 2])
+        albums.reorder(self.con, a, [2, 6, 1])
+        self.assertEqual(order(), [2, 6, 1])
+        albums.add_items(self.con, a, [4])                                         # a copy of 2: same tile, same place
+        self.assertEqual(order(), [2, 6, 1])
+        albums.set_sort(self.con, a, "newest")
+        self.assertEqual(order(), [2, 1, 6])
+        albums.set_sort(self.con, a, "custom")                                     # the custom order is remembered
+        self.assertEqual(order(), [2, 6, 1])
+        with self.assertRaises(albums.AlbumError):
+            albums.set_sort(self.con, a, "random")
+        with self.assertRaises(albums.AlbumError):
+            albums.reorder(self.con, a, [5])
+
     def test_validation_errors(self):
         with self.assertRaises(albums.AlbumError):
             albums.create_album(self.con, "   ")

@@ -101,6 +101,7 @@ $("#selbar").addEventListener("click", e => {
   else if (act === "all") selectAll();
   else if (act === "albumadd") openAlbPicker([...SEL]);
   else if (act === "albumrem") albRemoveSelected([...SEL]);
+  else if (act === "albstart" || act === "albend") albMoveSelected([...SEL], act === "albstart");
   else if (act === "export") openExporter([...SEL]);
   else if (act === "selfav") openMenu(e.target.closest("[data-act]"), [
     { label: "Favourite", icon: "heart", run: () => rateSelected({ favourite: true }) },

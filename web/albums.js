@@ -68,11 +68,23 @@ function drawAlbums(r, D) {
           "remove them: the whole folder leaves this album and isn't suggested for it again."));
       return;
     }
+    const sort = el("select", "mx-sel crumb-act alb-sort");       // P3.2: the album's order, kept per album
+    sort.setAttribute("aria-label", "Album order");
+    sort.title = "Order of this album";
+    for (const [v, label] of [["newest", "Newest first"], ["oldest", "Oldest first"], ["custom", "Custom order"]])
+      sort.append(Object.assign(el("option"), { value: v, textContent: label }));
+    sort.value = a.sort || "newest";
+    sort.onchange = () => albSetSort(a, sort.value);
     const ren = el("button", "mx-btn small crumb-act", "Rename");
     ren.onclick = () => albRenamePrompt(a);
     const del = el("button", "mx-btn small crumb-act", "Delete album");
     del.onclick = () => albDeleteConfirm(a);
-    crumbs.append(home, el("i", null, "›"), el("span", null, a.name), ren, del);
+    crumbs.append(home, el("i", null, "›"), el("span", null, a.name), sort, ren, del);
+    if (a.sort === "custom") {
+      info.hidden = false;
+      info.replaceChildren(el("p", "pi-lead", "Custom order: select photos and choose Move to start or Move to end. " +
+        "Photos added later go after the ones you've placed."));
+    }
     return;
   }
 
@@ -173,6 +185,48 @@ async function albAddToExisting(albumId, albumName, ids) {
   } catch (e) {
     toast(`Couldn't add to album: ${e.message}`);
   }
+}
+
+/* ---------- cover and order of your own albums (P3.2) ---------- */
+const albOwn = () => S.view === "albums" && typeof route().albumId === "number" && S.D?.album;
+
+function albCoverPaint(i) {
+  const b = document.querySelector(".lightbox [data-act=albumcover]");
+  if (!b || !albOwn()) return;
+  const on = S.D.album.cover_set && S.D.h[i] === S.D.album.cover;
+  b.classList.toggle("on", !!on);
+  b.textContent = on ? "Cover ✓" : "Cover";
+  b.title = on ? "This is the album's cover. Click to go back to the newest photo" : "Use this photo as the album's cover";
+}
+
+async function albSetCover(i) {
+  if (!albOwn() || i < 0) return;
+  const a = S.D.album, on = a.cover_set && S.D.h[i] === a.cover;
+  try {
+    const r = await post("/api/albums/cover", { id: a.id, media: on ? null : S.D.id[i] });
+    Object.assign(a, { cover: r.cover, cover_set: r.cover_set });
+    ALB_LIST = null;
+    albCoverPaint(i);
+    toast(r.cover_set ? `Cover of “${a.name}” set` : `“${a.name}” uses its newest photo as the cover again`);
+  } catch (e) { toast(`Couldn't set the cover: ${e.message}`); }
+}
+
+async function albSetSort(a, sort) {
+  try {
+    await post("/api/albums/sort", { id: a.id, sort });
+    load();
+  } catch (e) { toast(`Couldn't change the order: ${e.message}`); }
+}
+
+async function albMoveSelected(ids, toStart) {
+  if (!albOwn() || !ids.length) return;
+  const picked = new Set(ids), rest = S.D.id.filter(id => !picked.has(id)), mine = S.D.id.filter(id => picked.has(id));
+  try {
+    await post("/api/albums/order", { id: S.D.album.id, ids: toStart ? [...mine, ...rest] : [...rest, ...mine] });
+    clearSel();
+    load();
+    toast(`Moved ${fmtN(mine.length)} to the ${toStart ? "start" : "end"}`);
+  } catch (e) { toast(`Couldn't reorder: ${e.message}`); }
 }
 
 async function albRemoveSelected(ids) {

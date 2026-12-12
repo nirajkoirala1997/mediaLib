@@ -105,9 +105,9 @@ class PeopleAlbums(unittest.TestCase):
         self.photo(int(time.time() * 1000) - 86_400_000, [None], w=0.3)   # too recent
         with self.db:
             self.db.execute("INSERT INTO collection(id, name, kind) VALUES (1, 'Mine', 'album')")
-            self.db.execute("INSERT INTO collection_media VALUES (1, ?)", (old[0],))
+            self.db.execute("INSERT INTO collection_media(collection_id, media_id) VALUES (1, ?)", (old[0],))
             self.db.execute("INSERT INTO collection(id, name, kind) VALUES (2, 'Photos/2020', 'folder')")
-            self.db.executemany("INSERT INTO collection_media VALUES (2, ?)", [(m,) for m in old])   # not an album
+            self.db.executemany("INSERT INTO collection_media(collection_id, media_id) VALUES (2, ?)", [(m,) for m in old])   # not an album
         self.assertEqual(sorted(P.album(self.db, "gems")["id"]), old[1:])
 
     def test_remove_is_per_album_and_undo_brings_it_back(self):

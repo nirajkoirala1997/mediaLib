@@ -2075,6 +2075,12 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("bad export mode")
             elif path == "/api/albums/create":
                 self.send_json(albums.create_album(db(), body.get("name"), body.get("ids")))
+            elif path == "/api/albums/cover":
+                self.send_json(albums.set_cover(db(), body.get("id"), body.get("media")))
+            elif path == "/api/albums/sort":
+                self.send_json(albums.set_sort(db(), body.get("id"), body.get("sort")))
+            elif path == "/api/albums/order":
+                self.send_json(albums.reorder(db(), body.get("id"), body.get("ids")))
             elif path == "/api/albums/rename":
                 self.send_json(albums.rename_album(db(), body.get("id"), body.get("name")))
             elif path == "/api/albums/add":
