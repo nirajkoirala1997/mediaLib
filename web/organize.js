@@ -522,13 +522,13 @@ async function restoreIds(ids) {
 
 /* Empty trash, the only permanent delete. Only here in the Trash view: the person types the item
    count, and the server checks it again before anything is deleted. */
-async function emptyTrash(batches) {
+async function emptyTrash(batches, title) {
   if (S.view !== "trash" || readOnly() || !batches.length) return;
   let pv;
   try { pv = await post("/api/trash/empty", { batches, preview: true }); }
   catch (e) { return toast(`Couldn't empty: ${e.message}`); }
   const n = pv.files, what = `${fmtN(n)} item${n === 1 ? "" : "s"} (${fmtBytes(pv.bytes)})`;
-  const go = ask(batches.length > 1 ? "Empty the Trash?" : "Delete this batch for good?",
+  const go = ask(title || (batches.length > 1 ? "Empty the Trash?" : "Delete this batch for good?"),
     `${what} will be deleted from this drive for good. This can't be undone.` +
     (pv.companions ? ` Their ${fmtN(pv.companions)} sidecar file${pv.companions > 1 ? "s go" : " goes"} too.` : "") +
     `<br><br>Type <b>${n}</b> to confirm.` +
@@ -551,6 +551,10 @@ async function emptyTrash(batches) {
   } catch (e) { await reloadView(); toast(`Couldn't empty: ${e.message}`); }
 }
 $("#empty-trash")?.addEventListener("click", () => emptyTrash([...new Set((S.D?.batches || []).map(b => b.batch))]));
+$("#empty-old")?.addEventListener("click", () => {            // P3.5: the same typed-count confirm, only old batches
+  const old = trashOldBatches();
+  if (old.length) emptyTrash(old, `Delete what's older than ${TRASH_OLD_DAYS} days?`);
+});
 
 /* ---------- folder picker ---------- */
 const RECENT_KEY = "moveRecent";

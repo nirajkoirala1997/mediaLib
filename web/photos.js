@@ -878,6 +878,11 @@ function buildSections() {
   S.secs = secs;
 }
 
+const TRASH_OLD_DAYS = 30;              // P3.5: "Empty older than 30 days"
+const trashAgeDays = at => Math.floor((Date.now() / 1000 - at) / 86400);
+const trashAgeLabel = d => d < 1 ? "today" : d === 1 ? "yesterday" : `${fmtN(d)} days ago`;
+const trashOldBatches = () => (S.D?.batches || []).filter(B => trashAgeDays(B.at) >= TRASH_OLD_DAYS).map(B => B.batch);
+
 function buildTrashSections() {
   // One section per delete, newest first: "Deleted Mon 1 Dec, 15:40" · count · size · where from.
   const { b, batches } = S.D, secs = [];
@@ -887,12 +892,19 @@ function buildTrashSections() {
     empty.disabled = !S.n;
     empty.title = S.n ? "Delete everything in the Trash for good" : "The Trash is empty";
   }
+  const old = $("#empty-old");
+  if (old) {
+    const n = trashOldBatches().length;
+    old.disabled = !n;
+    old.title = n ? `Delete the ${fmtN(n)} batch${n === 1 ? "" : "es"} put in the Trash more than ${TRASH_OLD_DAYS} days ago, for good`
+      : `Nothing in the Trash is older than ${TRASH_OLD_DAYS} days`;
+  }
   for (let i = 0; i < S.n; i++) {
     const last = secs[secs.length - 1];
     if (last && last.key === b[i]) { last.end = i + 1; continue; }
     const B = batches[b[i]], at = new Date(B.at * 1000);
     secs.push({ key: b[i], start: i, end: i + 1, year: at.getFullYear(), batch: B.batch,
-                label: `Deleted ${DELETED.format(at)}`,
+                label: `Deleted ${DELETED.format(at)} · ${trashAgeLabel(trashAgeDays(B.at))}`,
                 info: [`${fmtN(B.files)} item${B.files > 1 ? "s" : ""}`, fmtBytes(B.bytes), `from ${B.from.join(", ")}`].join(" · ") });
   }
   S.secs = secs;
@@ -2347,6 +2359,7 @@ async function pollStatus() {
       pill.hidden = s.ready >= s.media;
       pill.textContent = `Previews ${fmtN(s.ready)} / ${fmtN(s.media)}`;
     }
+    if (typeof vltDue === "function") vltDue(s.backup_due);   // P3.5 (vaults.js: desktop only): a dot on Vaults & Mirrors when a backup is overdue
     const bad = $("#unreadable");                 // P1.3: files that could not be read (not on Guest phones)
     if (bad) {
       bad.hidden = !s.errors || s.role === "guest";
