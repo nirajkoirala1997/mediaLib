@@ -1047,6 +1047,9 @@ body.desk .sb-views a { flex: none; }   /* rows keep their height; the list scro
 .mx-menu.on { opacity: 1; transform: none; }
 body.desk .mx-menu { transition: none; }   /* photos.js popIn/popOut animate it from its button */
 .th-pop { animation: none; }               /* likewise (photos.js themeMenu) */
+/* Dialogs on the desktop: photos.js dlgIn/dlgOut grow them from their button and shrink them on close. */
+@media (prefers-reduced-motion: no-preference) { body.desk .fb-scrim, body.desk .fb-dialog { animation: none; } }
+.fb-ghost { pointer-events: none; }
 .mx-menu h3 { margin: 6px 10px 6px; font-size: 12px; font-weight: 600; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mx-menu-list { overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
 .mx-menu-list button { display: flex; width: 100%; align-items: center; gap: 11px; min-height: 40px; padding: 4px 10px; box-sizing: border-box;

@@ -353,6 +353,72 @@ function popOut(pop) {
                      { duration: 200, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" }).finished.catch(() => {});
 }
 
+/* ---------- dialogs grow out of the button that opened them, and shrink back when they close ----------
+   One watcher for every dialog (.fb-scrim > .fb-dialog, and the shortcuts .kb-sheet > .kb-card), however it opens or closes: shown (hidden removed) or
+   added to <body>, and hidden or removed. Closing has already happened when we hear of it, so the exit plays on a
+   copy: inert, aria-hidden, no ids or names (it can't take a radio's checked state or an id's place), gone at the
+   end. Desktop only (the phone's dialogs are bottom sheets with their own slide); none under reduced motion. */
+const DLG_BOX = ".fb-dialog, .kb-card";      // the card inside a .fb-scrim / the shortcuts .kb-sheet
+let dlgTrigger = null, dlgTriggerAt = 0;
+const dlgNote = e => { const t = e.target.closest?.("button, a, [role='button'], [role='menuitem']"); if (t) { dlgTrigger = t; dlgTriggerAt = performance.now(); } };
+document.addEventListener("pointerdown", dlgNote, true);
+document.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") dlgNote(e); }, true);
+function dlgOrigin(box) {
+  const t = performance.now() - dlgTriggerAt < 1500 && dlgTrigger?.isConnected ? dlgTrigger.getBoundingClientRect() : null;
+  if (!t || !t.width) return null;
+  return { x: t.left + t.width / 2, y: t.top + t.height / 2 };
+}
+function dlgIn(scrim) {
+  const box = scrim.querySelector(DLG_BOX);
+  if (!box) return;
+  const o = dlgOrigin(box), r = box.getBoundingClientRect();
+  scrim.dlgFrom = o;
+  box.style.transformOrigin = o ? `${Math.round(o.x - r.left)}px ${Math.round(o.y - r.top)}px` : "50% 50%";
+  scrim.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: "ease-out" });
+  box.animate([{ opacity: 0, transform: "scale(0.82)" }, { opacity: 1, transform: "none" }], { duration: 520, easing: POP_IN });
+}
+function dlgOut(scrim) {
+  const box = scrim.querySelector(DLG_BOX);
+  if (!box) return;
+  const ghost = scrim.cloneNode(true);
+  ghost.hidden = false;
+  ghost.classList.add("fb-ghost");
+  ghost.inert = true;
+  ghost.setAttribute("aria-hidden", "true");
+  for (const n of [ghost, ...ghost.querySelectorAll("[id], [name]")]) { n.removeAttribute("id"); n.removeAttribute("name"); }
+  const src = scrim.querySelectorAll("canvas"), dst = ghost.querySelectorAll("canvas");   // a canvas copies blank
+  dst.forEach((c, i) => { try { c.getContext("2d")?.drawImage(src[i], 0, 0); } catch { /* sized 0 */ } });
+  document.body.append(ghost);
+  const gbox = ghost.querySelector(DLG_BOX), r = gbox.getBoundingClientRect(), o = scrim.dlgFrom;
+  gbox.style.transformOrigin = o ? `${Math.round(o.x - r.left)}px ${Math.round(o.y - r.top)}px` : "50% 50%";
+  const done = Promise.allSettled([
+    ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 280, easing: "ease-in", fill: "forwards" }).finished,
+    gbox.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(0.9)" }], { duration: 260, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" }).finished,
+  ]);
+  done.then(() => ghost.remove());
+  setTimeout(() => ghost.remove(), 800);
+}
+if (document.body.classList.contains("desk")) {
+  const isDlg = n => n?.nodeType === 1 && (n.classList.contains("fb-scrim") || n.classList.contains("kb-sheet")) && !n.classList.contains("fb-ghost");
+  // Two watchers: dialogs built on the fly are children of <body> (no subtree: the grid's tiles never wake it);
+  // the ones in the page are shown and hidden by their `hidden` attribute.
+  new MutationObserver(recs => {
+    if (reduceMotion.matches) return;
+    for (const m of recs) {
+      for (const n of m.addedNodes) if (isDlg(n) && !n.hidden) dlgIn(n);
+      for (const n of m.removedNodes) if (isDlg(n) && !n.hidden) dlgOut(n);
+    }
+  }).observe(document.body, { childList: true });
+  new MutationObserver(recs => {
+    if (reduceMotion.matches) return;
+    for (const m of recs) {
+      if (!isDlg(m.target)) continue;
+      if (m.oldValue === null && m.target.hidden) dlgOut(m.target);          // was shown, now hidden
+      else if (m.oldValue !== null && !m.target.hidden) dlgIn(m.target);    // was hidden, now shown
+    }
+  }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["hidden"], attributeOldValue: true });
+}
+
 /* ---------- magnetic main buttons: on a mouse or trackpad, they lean a few pixels toward the pointer ---------- */
 const MAGNET_SEL = ".mx-btn.primary, #upload";
 if (matchMedia("(pointer: fine)").matches) {
