@@ -39,7 +39,10 @@ function recentSync(fromLoad) {
   const before = space.offsetTop, top0 = scroller.scrollTop;
   if (want) rcDraw(); else { rcHome.replaceChildren(); RC.cols = 0; }
   rcHome.hidden = !want;
-  if (fromLoad) return;                                  // photos.js lays out and restores scroll itself
+  if (fromLoad) {                                       // photos.js lays out and restores scroll itself
+    if (want) recentFetch();                             // after Hide / Delete / Move the strip drops them now
+    return;
+  }
   const delta = space.offsetTop - before;
   if (delta && top0 > 0) scroller.scrollTop = top0 + delta;
   if (delta && S.D) { render(); drawMarks(); }
@@ -81,7 +84,10 @@ function rcDraw() {
     t.classList.toggle("err", D.ok[k] === 2);
     t.classList.toggle("vid", !!D.v[k]);
     if (D.ok[k] === 1) img.src = `/thumb/${D.h[k]}.webp${D.ro?.[k] ? `?r=${D.ro[k]}` : ""}`;
-    t.append(img, el("span", "dur", D.v[k] ? dur(D.d[k]) : ""));
+    const chk = el("span", "chk");                      // a span: a button can't sit inside the tile's button
+    chk.setAttribute("aria-hidden", "true");
+    t.classList.toggle("sel", SEL.has(D.id[k]));
+    t.append(img, el("span", "dur", D.v[k] ? dur(D.d[k]) : ""), chk);
     if (!first && !RC.seen.has(D.id[k])) t.classList.add("rc-new");
     grid.append(t);
   }
@@ -89,11 +95,29 @@ function rcDraw() {
   rcHome.replaceChildren(head, grid);
 }
 
-// Opens in the usual viewer, at that photo's place in the dated grid (so next/previous walk the library).
+/* Selecting works as in the grid: the checkmark, Shift / ⌘ / Ctrl, or any click once something is selected adds to
+   the same selection (SEL), so the selection bar's Hide, Delete, Move… act on strip photos too. Shift selects a run
+   of the strip itself. Otherwise a click opens the usual viewer at that photo's place in the dated grid. */
+let rcAnchor = null;
+function recentToggle(id, range) {
+  if (FSEL.size) FSEL.clear();
+  const ids = RC.data?.id || [], a = ids.indexOf(rcAnchor), b = ids.indexOf(id);
+  if (range && a >= 0 && b >= 0) for (let j = Math.min(a, b); j <= Math.max(a, b); j++) SEL.add(ids[j]);
+  else if (SEL.has(id)) SEL.delete(id);
+  else SEL.add(id);
+  rcAnchor = id;
+  selChanged();
+}
+
+function recentSelSync() {                              // organize.js selChanged() calls this
+  for (const t of rcHome?.querySelectorAll(".rc-tile") || []) t.classList.toggle("sel", SEL.has(+t.dataset.id));
+}
+
 rcHome?.addEventListener("click", async e => {
   const t = e.target.closest(".rc-tile");
   if (!t) return;
   const id = +t.dataset.id;
+  if (e.target.closest(".chk") || SEL.size || e.shiftKey || e.metaKey || e.ctrlKey) return recentToggle(id, e.shiftKey);
   let i = S.D?.id.indexOf(id) ?? -1;
   if (i < 0) { await refreshReady(); i = S.D?.id.indexOf(id) ?? -1; }   // arrived since the grid was fetched
   if (i >= 0) openLB(i);

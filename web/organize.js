@@ -47,6 +47,7 @@ function selChanged() {
   $("#selbar").hidden = SEL.size === 0 && FSEL.size === 0;
   $("#selbar .n").textContent = FSEL.size ? `${fmtN(FSEL.size)} folder${FSEL.size > 1 ? "s" : ""} selected` : `${fmtN(SEL.size)} selected`;
   for (const c of document.querySelectorAll("#fold .fcard")) c.classList.toggle("sel", FSEL.has(c.dataset.path));
+  if (typeof recentSelSync === "function") recentSelSync();   // the Recently added strip (recent.js)
   if (!S.D) return;
   for (const t of space.querySelectorAll(".tile")) t.classList.toggle("sel", SEL.has(S.D.id[+t.dataset.i]));
   for (const h of space.querySelectorAll(".head")) {
@@ -254,6 +255,7 @@ async function reloadView() {
     || (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId) || r.view === "memories";
   buildSections();
   relayout();
+  if (typeof recentFetch === "function" && r.view === "photos") recentFetch();   // Hide / Delete / Move: the strip too
 }
 
 /* Runs the moment a move / trash request resolves, while its show is still closing: the grid reflows behind

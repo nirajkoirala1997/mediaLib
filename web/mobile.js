@@ -650,7 +650,8 @@ scroller.addEventListener("touchstart", e => {
   const p = e.touches[0];
   mHold = { x: p.clientX, y: p.clientY, timer: setTimeout(() => {
     mHeld = true;
-    if (t) toggleSelect(+t.dataset.i); else toggleFolder(c.dataset.path);
+    if (t?.classList.contains("rc-tile")) recentToggle(+t.dataset.id);   // the Recently added strip
+    else if (t) toggleSelect(+t.dataset.i); else toggleFolder(c.dataset.path);
     navigator.vibrate?.(12);
   }, 450) };
 }, { passive: true });
