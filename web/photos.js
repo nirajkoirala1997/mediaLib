@@ -39,7 +39,7 @@ if (topHeader) new ResizeObserver(() => {
 // so they are known before the first route().
 const ROOT_DIR = document.querySelector('meta[name="photolib-lib"]')?.content || "Photos";
 const INBOX_DIR = document.querySelector('meta[name="photolib-inbox"]')?.content || "Inbox";
-let FOLDERS = null, loadSeq = 0;
+let FOLDERS = null, loadSeq = 0, navWaitT = 0;
 // Folder covers rotate: each time a card is drawn it takes a random cover from the pool the server sends (the
 // folder's best moments: smiles, faces, favourites; see covers.py), never the one it showed last time. Drawn
 // covers are not swapped on refresh, so nothing flickers while you look.
@@ -53,8 +53,8 @@ function pickCover(key, pool, fallback) {
   return h;
 }
 
-function route() {
-  const h = decodeURIComponent(location.hash.slice(1));
+function route(hash = location.hash) {           // a link's hash too: the hover prefetch routes before navigating
+  const h = decodeURIComponent(hash.slice(1));
   if (h === "favourites") return { view: "favourites" };
   if (h === "unreadable") return { view: "unreadable" };
   if (h === "library") return { view: "library" };                     // the phone's Library hub (mobile.js)
@@ -123,6 +123,75 @@ const fetchData = async r => {
   return (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId) || r.view === "vaults"
     ? Object.assign(NO_ITEMS(), j) : j;
 };
+
+/* ---------- view data cache: a tab switch shouldn't wait on the server ----------
+   Hovering a sidebar view starts its fetch, and a few main views are fetched quietly once the first one is on
+   screen, so a click usually finds its data ready. Entries live 30 s. Any change the page sends (a non-GET fetch,
+   from any script) empties the cache before and after it, uploads from another device do too, and reloading the
+   view already on screen always asks the server: a cached copy is only ever used when moving to another view. */
+const VC = new Map();                                  // data URL -> { at, p }
+const VC_TTL = 30000;
+const vcKey = r => (r.view === "search" || r.view === "personal" || r.view === "organised" || r.view === "places") ? null : dataURL(r);
+function vcClear() { VC.clear(); }
+function vcData(r, fresh) {
+  const k = vcKey(r);
+  if (!k) return fetchData(r);
+  const hit = VC.get(k);
+  if (!fresh && hit && performance.now() - hit.at < VC_TTL) return hit.p;
+  const p = fetchData(r);
+  const e = { at: performance.now(), p };
+  VC.set(k, e);
+  p.catch(() => { if (VC.get(k) === e) VC.delete(k); });   // a failed fetch isn't remembered
+  return p;
+}
+function vcPrefetch(hash) {
+  const r = route(hash), k = vcKey(r);
+  if (!k || (location.hash || "#") === (hash || "#")) return;
+  if (r.view === "folders" && !FOLDERS) return;           // the folder tree loads with the view itself
+  const hit = VC.get(k);
+  if (!hit || performance.now() - hit.at >= VC_TTL) vcData(r, true).catch(() => {});
+}
+{
+  const vcFetch = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    const m = String(init?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
+    if (m === "GET" || m === "HEAD") return vcFetch(input, init);
+    vcClear();                                             // a prefetch started while this runs could be stale:
+    const p = vcFetch(input, init);
+    p.finally(vcClear).catch(() => {});                    // so clear again once it's done
+    return p;
+  };
+}
+addEventListener("photolib:uploads", vcClear);
+// Hover (or keyboard focus) on a view link: fetch after a short pause, so sweeping the pointer past doesn't.
+{
+  let t = 0;
+  const arm = e => {
+    const a = e.target.closest?.("#views a[href]");
+    if (!a) return;
+    clearTimeout(t);
+    t = setTimeout(() => vcPrefetch(a.getAttribute("href")), 60);
+  };
+  document.addEventListener("pointerover", arm);
+  document.addEventListener("focusin", arm);
+  document.addEventListener("pointerout", e => { if (e.target.closest?.("#views a[href]")) clearTimeout(t); });
+}
+// Once the first view is up and the page is idle, warm the main views one at a time.
+let vcWarmed = false;
+function vcWarm() {
+  if (vcWarmed) return;
+  vcWarmed = true;
+  const idle = window.requestIdleCallback || (f => setTimeout(f, 200));
+  const todo = ["#", "#memories", "#albums", "#people", "#favourites"];
+  const next = () => {
+    const h = todo.shift();
+    if (h === undefined || document.hidden) return;
+    const r = route(h), k = vcKey(r);
+    const p = k && (location.hash || "#") !== h ? vcData(r) : null;
+    Promise.resolve(p).catch(() => {}).then(() => idle(next, { timeout: 2000 }));
+  };
+  setTimeout(() => idle(next, { timeout: 2000 }), 2500);
+}
 
 function countLabel(r, D) {
   if (r.view === "library") return "";
@@ -243,14 +312,28 @@ async function load() {
   const seq = ++loadSeq, r = route(), key = location.hash || "#";
   if (curKey !== null) scrollMem.set(curKey, scroller.scrollTop);
   let D;
-  // Fetch first, while the old view stays on screen; then swap the DOM inside one transition.
-  if (r.view === "folders" && !FOLDERS) FOLDERS = await (await fetch("/api/folders")).json();
-  if (r.view === "organised") {
-    await loadOrg(curKey === null || !String(curKey).startsWith("#organised"));   // fresh on entering the tab
-    if (orgNormalise(r)) return;                                                   // e.g. #organised-day → latest day
+  // The click answers at once: the sidebar marks the view now, and if the data takes a moment the old view dims
+  // (after 120 ms, so a cached view never flickers). The fetch runs while the old view stays on screen; then the
+  // DOM swaps inside one transition.
+  const moving = key !== curKey;
+  if (moving && curKey !== null) {
+    for (const a of document.querySelectorAll("#views a")) a.classList.toggle("on", a.dataset.view === r.view);
+    clearTimeout(navWaitT);
+    navWaitT = setTimeout(() => { if (seq === loadSeq) document.body.classList.add("nav-wait"); }, 120);
   }
-  D = await fetchData(r);
+  const settled = () => { if (seq === loadSeq) { clearTimeout(navWaitT); document.body.classList.remove("nav-wait"); } };
+  try {
+    if (r.view === "folders" && !FOLDERS) FOLDERS = await (await fetch("/api/folders")).json();
+    if (r.view === "organised") {
+      await loadOrg(curKey === null || !String(curKey).startsWith("#organised"));   // fresh on entering the tab
+      if (orgNormalise(r)) return;                                                   // e.g. #organised-day → latest day
+    }
+    D = await vcData(r, !moving);                      // reloading the view on screen always asks the server
+  } finally {
+    settled();
+  }
   if (seq !== loadSeq) return;
+  vcWarm();
   const dir = direction(r);
   const leaving = curFolder;
   const apply = () => {

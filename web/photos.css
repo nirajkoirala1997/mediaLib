@@ -17,6 +17,10 @@ button { font: inherit; cursor: pointer; }
 #scroller { position: fixed; top: var(--top); left: 0; right: 0; bottom: 0; overflow-y: auto; overscroll-behavior: contain;
   scrollbar-width: none; outline: none; }
 #scroller::-webkit-scrollbar { display: none; }
+/* A view switch still waiting on the server: the old view dims so the click visibly landed (photos.js load()). */
+#scroller { transition: opacity 180ms var(--ease-out); }
+body.nav-wait #scroller { opacity: 0.55; cursor: progress; }
+@media (prefers-reduced-motion: reduce) { #scroller { transition: none; } }
 /* No paint containment: tiles must be able to fly in from a folder card above the grid. */
 #space { position: relative; margin: 0 48px 0 16px; contain: size layout style; }
 
@@ -918,7 +922,7 @@ body.desk .selbar::-webkit-scrollbar { display: none; }
 body.desk .selbar > * { flex: none; }
 
 /* The canvas and its overlays sit beside the sidebar, centred in what is left. */
-body.desk #scroller { left: var(--side); transition: left var(--dur-4) var(--ease-slide); }
+body.desk #scroller { left: var(--side); transition: left var(--dur-4) var(--ease-slide), opacity 180ms var(--ease-out); }
 body.desk #toast { left: calc(50% + var(--side) / 2); }
 body.desk .tfx-bar, body.desk .tfx-stage { left: calc(50% + var(--side) / 2); }
 body.desk #uploader.up-pop .up-dialog { width: min(440px, calc(100vw - 24px)); }
