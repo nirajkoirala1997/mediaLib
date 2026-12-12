@@ -1,6 +1,10 @@
 """Virtual albums across folders using `collection` and `collection_media`.
 
 Albums never move, rename, or delete files on disk.
+Cover and order (P3.2): collection.cover_hash is the chosen cover (a content hash, so any copy of the photo will
+do); when NULL, or that photo has left the album or is hidden, the default cover (newest photo) is used.
+collection.sort is NULL (newest first), 'oldest' or 'custom'; custom follows collection_media.position, and
+photos added later (no position) come after the ordered ones, newest first.
 """
 from .organize import VISIBLE, live_paired
 
@@ -9,6 +13,14 @@ _VIS_M = VISIBLE.replace("rel_path", "m.rel_path")
 
 class AlbumError(ValueError):
     pass
+
+
+SORTS = {"newest": None, "oldest": "oldest", "custom": "custom"}
+_ORDER = {
+    None: "taken_ms IS NULL, taken_ms DESC, rel_path",
+    "oldest": "taken_ms IS NULL, taken_ms, rel_path",
+    "custom": "pos IS NULL, pos, taken_ms IS NULL, taken_ms DESC, rel_path",
+}
 
 
 def _clean_name(name):
@@ -50,7 +62,7 @@ def _require_album(db, album_id):
         aid = int(album_id)
     except (TypeError, ValueError) as e:
         raise AlbumError("bad album id") from e
-    row = db.execute("SELECT id, name FROM collection WHERE id = ? AND kind = 'album'", (aid,)).fetchone()
+    row = db.execute("SELECT id, name, cover_hash, sort FROM collection WHERE id = ? AND kind = 'album'", (aid,)).fetchone()
     if row is None:
         raise LookupError("album not found")
     return row
@@ -67,7 +79,7 @@ def _album_count(db, album_id):
 
 def list_albums(db):
     """Return every album with its unique live count, cover hash, and date range."""
-    cols = db.execute("SELECT id, name FROM collection WHERE kind = 'album' ORDER BY lower(name), id").fetchall()
+    cols = db.execute("SELECT id, name, cover_hash FROM collection WHERE kind = 'album' ORDER BY lower(name), id").fetchall()
     if not cols:
         return {"albums": []}
 
@@ -101,28 +113,110 @@ def list_albums(db):
             "id": c["id"],
             "name": c["name"],
             "n": len(info[c["id"]]["seen"]),
-            "cover": info[c["id"]]["cover"],
+            "cover": c["cover_hash"] if c["cover_hash"] in info[c["id"]]["seen"] else info[c["id"]]["cover"],
             "t0": info[c["id"]]["t0"],
             "t1": info[c["id"]]["t1"],
         } for c in cols],
     }
 
 
-def get_album(db, album_id):
-    """Columnar live photos in one album (newest first, deduped, paired .mov hidden)."""
-    a = _require_album(db, album_id)
-    rows = db.execute(f"""
+def _rows(db, aid, sort):
+    """The album's tiles in its order: one per content hash, paired Live Photo videos left out."""
+    return db.execute(f"""
         SELECT id, content_hash, taken_ms, kind, duration_s, thumb_ok, error,
                paired, favourite, rating, rotation FROM (
           SELECT m.*, {live_paired('m')} AS paired,
+                 min(cm.position) OVER (PARTITION BY m.content_hash) AS pos,
                  row_number() OVER (PARTITION BY m.content_hash ORDER BY m.rel_path) AS rn
           FROM collection_media cm
           JOIN media m ON m.id = cm.media_id
           WHERE cm.collection_id = ? AND m.content_hash IS NOT NULL AND {_VIS_M}
         ) WHERE rn = 1 AND NOT (kind = 'video' AND paired)
-        ORDER BY taken_ms IS NULL, taken_ms DESC, rel_path""", (a["id"],)).fetchall()
+        ORDER BY {_ORDER.get(sort, _ORDER[None])}""", (aid,)).fetchall()
+
+
+def _default_cover(db, aid):
+    """The cover list_albums() picks when none is chosen: the newest photo with a thumbnail (videos last)."""
+    r = db.execute(f"""
+        SELECT m.content_hash FROM collection_media cm JOIN media m ON m.id = cm.media_id
+        WHERE cm.collection_id = ? AND m.content_hash IS NOT NULL AND {_VIS_M}
+          AND NOT (m.kind = 'video' AND {live_paired('m')})
+        ORDER BY m.kind = 'video', m.thumb_ok DESC, m.taken_ms IS NULL, m.taken_ms DESC, m.rel_path LIMIT 1""",
+                   (aid,)).fetchone()
+    return r[0] if r else None
+
+
+def set_cover(db, album_id, media_id):
+    """Make this photo the album's cover; media_id None goes back to the default. The photo must be in the album
+    and visible (a hidden id answers like one that isn't there)."""
+    a = _require_album(db, album_id)
+    h = None
+    if media_id is not None:
+        mid = _ints([media_id])[0]
+        r = db.execute(f"""
+            SELECT m.content_hash FROM media m
+            WHERE m.id = ? AND m.content_hash IS NOT NULL AND {_VIS_M} AND EXISTS (
+                SELECT 1 FROM collection_media cm JOIN media x ON x.id = cm.media_id
+                WHERE cm.collection_id = ? AND x.content_hash = m.content_hash)""", (mid, a["id"])).fetchone()
+        if r is None:
+            raise AlbumError("that photo isn't in this album")
+        h = r[0]
+    with db:
+        db.execute("UPDATE collection SET cover_hash = ? WHERE id = ?", (h, a["id"]))
+    return {"ok": True, "id": a["id"], "cover": h or _default_cover(db, a["id"]), "cover_set": h is not None}
+
+
+def set_sort(db, album_id, sort):
+    """newest | oldest | custom. The first switch to custom keeps the order on screen (positions filled from it);
+    later switches back to custom bring back the order you made, with photos added since after it."""
+    a = _require_album(db, album_id)
+    if sort not in SORTS:
+        raise AlbumError("sort must be newest, oldest or custom")
+    with db:
+        if sort == "custom":
+            placed = db.execute("SELECT 1 FROM collection_media WHERE collection_id = ? AND position IS NOT NULL LIMIT 1",
+                                (a["id"],)).fetchone()
+            if not placed:                    # never ordered: start from what's on screen; otherwise keep the old order
+                order = [r["content_hash"] for r in _rows(db, a["id"], "custom" if a["sort"] == "custom" else a["sort"])]
+                _place(db, a["id"], order)
+        db.execute("UPDATE collection SET sort = ? WHERE id = ?", (SORTS[sort], a["id"]))
+    return {"ok": True, "id": a["id"], "sort": sort}
+
+
+def _place(db, aid, hashes):
+    """position = index in `hashes` for every link of those content hashes in the album."""
+    db.executemany("""UPDATE collection_media SET position = ? WHERE collection_id = ? AND media_id IN (
+                          SELECT id FROM media WHERE content_hash = ?)""",
+                   [(i, aid, h) for i, h in enumerate(hashes)])
+
+
+def reorder(db, album_id, ids):
+    """Custom order (sets sort to custom): `ids` is the album's tiles in the new order. Tiles left out (hidden,
+    added meanwhile) keep their relative order after the ones given."""
+    a = _require_album(db, album_id)
+    want = _ints(ids)
+    rows = _rows(db, a["id"], a["sort"] if a["sort"] else None)
+    by_id = {r["id"]: r["content_hash"] for r in rows}
+    order = list(dict.fromkeys(by_id[i] for i in want if i in by_id))
+    if not order:
+        raise AlbumError("none of those are in this album")
+    seen = set(order)
+    order += [r["content_hash"] for r in rows if r["content_hash"] not in seen]
+    with db:
+        _place(db, a["id"], order)
+        db.execute("UPDATE collection SET sort = 'custom' WHERE id = ?", (a["id"],))
+    return {"ok": True, "id": a["id"], "sort": "custom", "n": len(order)}
+
+
+def get_album(db, album_id):
+    """Columnar live photos in one album (newest first, deduped, paired .mov hidden)."""
+    a = _require_album(db, album_id)
+    rows = _rows(db, a["id"], a["sort"])
+    hashes = {r["content_hash"] for r in rows}
+    cover = a["cover_hash"] if a["cover_hash"] in hashes else None
     return {
-        "album": {"id": a["id"], "name": a["name"], "n": len(rows)},
+        "album": {"id": a["id"], "name": a["name"], "n": len(rows), "sort": a["sort"] or "newest",
+                  "cover": cover or _default_cover(db, a["id"]), "cover_set": cover is not None},
         "id": [r["id"] for r in rows],
         "h": [r["content_hash"] for r in rows],
         "t": [r["taken_ms"] // 1000 if r["taken_ms"] is not None else None for r in rows],

@@ -578,6 +578,10 @@ async function load() {
     document.body.classList.toggle("in-albums", r.view === "albums");
     document.body.classList.toggle("in-places", r.view === "places");
     document.body.classList.toggle("in-album", r.view === "albums" && !!r.albumId);
+    // P3.2: one of your own albums (cover, order), and whether it is in custom order (Move to start / end)
+    const ownAlbum = r.view === "albums" && typeof r.albumId === "number" && !!D?.album;
+    document.body.classList.toggle("own-album", ownAlbum);
+    document.body.classList.toggle("album-custom", ownAlbum && D.album.sort === "custom");
     document.body.classList.toggle("in-undated", r.view === "organised" && r.mode === "undated");
     document.body.classList.toggle("in-dupes", r.view === "organised" && (r.mode === "dupes" || r.mode === "similar"));
     emptyState(r, D);
@@ -1773,6 +1777,7 @@ function show(i, ready, placeholder = false) {
   for (const rotBtn of LB.el.querySelectorAll("[data-act=rotate]")) rotBtn.hidden = !!v[i];   // Rotate Left and Right
   LB.faces = [];
   paintRating(!!f?.[i], r?.[i] || 0);
+  if (typeof albCoverPaint === "function") albCoverPaint(i);       // P3.2 (albums.js)
   $(".nav.prev", LB.el).disabled = i === 0;
   $(".nav.next", LB.el).disabled = i === S.n - 1;
   $(".name", LB.el).textContent = "";
@@ -2168,6 +2173,7 @@ LB.el.addEventListener("click", e => {
   else if (act === "live") toggleLive();
   else if (act === "fav") setRate({ favourite: S.D.f?.[LB.i] ? 0 : 1 });
   else if (act === "reveal") revealCurrent();
+  else if (act === "albumcover" && typeof albSetCover === "function") albSetCover(LB.i);
   else if (e.target === lbMedia && !LB.zoom) closeLB(false);  // click on the dark backdrop
 });
 

@@ -487,6 +487,7 @@ body.in-org .head.drop { outline: 2px solid var(--accent); outline-offset: -2px;
 #stopped .qs-force { margin-top: 18px; }
 #stopped.is-lost h1 { color: var(--warn, #c77700); }
 body:not(.in-album) .album-only { display: none; }
+body:not(.own-album) .own-album-only, body:not(.album-custom) .custom-only { display: none; }   /* P3.2 */
 body.in-trash #selbar [data-act=albumadd],
 body.in-org #selbar [data-act=albumadd],
 body.in-memories #selbar [data-act=albumadd],
