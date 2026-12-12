@@ -1022,3 +1022,22 @@ body.mobile .pl-tools { top: 8px; right: 8px; }
 .pl-trip-map { display: block; width: 100%; height: clamp(160px, 26vh, 260px); margin-top: 8px; border-radius: 12px;
   border: 1px solid var(--hair); }
 .pl-trip-list { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; padding-left: 18px; font-size: 12px; color: var(--ink-3); }
+
+/* ---------- Compare similar photos (P2.2, organised.js drawCompare) ---------- */
+.cmp-row { display: grid; grid-template-columns: repeat(var(--cmp-n, 2), minmax(0, 1fr)); gap: 12px; margin: 10px 0; }
+.cmp-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 8px; border-radius: 12px;
+  border: 1px solid var(--border); background: var(--raised); }
+.cmp-card.best { border-color: var(--accent); }
+.cmp-view { position: relative; aspect-ratio: 4 / 3; overflow: hidden; border-radius: 8px; background: var(--paper);
+  touch-action: none; cursor: zoom-in; user-select: none; }
+.cmp-view img { width: 100%; height: 100%; object-fit: contain; display: block; will-change: transform; }
+.cmp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
+.cmp-head b { font-size: 12.5px; color: var(--accent); }
+.cmp-facts { display: grid; grid-template-columns: max-content 1fr; gap: 3px 10px; margin: 0; font-size: 12.5px; }
+.cmp-facts dt { color: var(--faint); }
+.cmp-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.cmp-name { color: var(--ink-2); }
+@media (max-width: 700px) {                       /* phones: two across, facts under each */
+  .cmp-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cmp-head { flex-direction: column; align-items: stretch; }
+}

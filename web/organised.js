@@ -9,6 +9,7 @@
      #organised-empty             "Empty folders": dump folders that moves emptied, to remove (1.9)
      #organised-undated           "Undated": files with no date, a proposed one to accept, or set by hand (1.8)
      #organised-similar[/path]    "Similar shots": sets of near-identical photos inside one event, keep the best (1.7)
+     #organised-similar-all[/gid] the same over the whole library; one set opens the compare strip (P2.2)
    Uses globals from photos.js: S, FOLDERS, ROOT_DIR, $, el, fmtN, span, folderHref. */
 
 const ORG_ROOT = "ORG";               // pseudo folder prefix: lets the folder fan-in/out motion work here too
@@ -86,6 +87,7 @@ function orgDataURL(r) {
   if (r.mode === "dupes") return "/api/organised/dupes";
   if (r.mode === "occasions") return "/api/organised/occasions";
   if (r.mode === "undated") return "/api/organised/undated";
+  if (r.mode === "similar" && r.all) return `/api/similar${r.gid ? "?gid=" + r.gid : ""}`;
   if (r.mode === "similar") return `/api/organised/similar${r.spath ? "?under=" + encodeURIComponent(r.spath) : ""}`;
   if (r.mode === "day") return `/api/organised/items?day=${r.day}`;
   const n = ORG.nodes.get(r.opath);
@@ -133,7 +135,10 @@ function drawOrg(r, D) {
   if (r.mode === "occasions") trail.push(["Occasions", null]);
   if (r.mode === "undated") trail.push(["Undated", null]);
   if (r.mode === "empty") trail.push(["Empty folders", null]);
-  if (r.mode === "similar") {                              // the last crumb is never a link
+  if (r.mode === "similar" && r.all) {
+    trail.push(["Similar · whole library", "#organised-similar-all"]);
+    if (r.gid) trail.push(["Compare", null]);
+  } else if (r.mode === "similar") {                       // the last crumb is never a link
     trail.push(["Similar shots", "#organised-similar"]);
     if (r.spath) trail.push([r.spath, null]);
   }
@@ -152,13 +157,15 @@ function drawOrg(r, D) {
                                          ["day", "By day", null, "#organised-day"],
                                          ["undated", "Undated", ORG.nodes.get("Undated")?.n || null, "#organised-undated"],
                                          ["similar", "Similar shots", simCount(""), "#organised-similar"],
+                                         ["similarAll", "Similar · whole library", null, "#organised-similar-all"],
                                          ...(ORG.empty || r.mode === "empty" ? [["empty", "Empty folders", ORG.empty, "#organised-empty"]] : []),
                                          ["dupes", "Already in your folders", ORG.dupes.n, "#organised-dupes"],
                                          ["occasions", "Occasions", null, "#organised-occasions"]]) {
     const b = el("button", null, label);
-    b.setAttribute("aria-pressed", r.mode === mode);
+    const cur = r.all ? "similarAll" : r.mode;
+    b.setAttribute("aria-pressed", cur === mode);
     if (n != null) b.append(el("em", null, fmtN(n)));
-    b.onclick = () => { if (r.mode !== mode) location.hash = href; };
+    b.onclick = () => { if (cur !== mode || r.gid) location.hash = href; };
     chips.append(b);
   }
   const nApproved = ORG.approved, note = el("span", "org-note");
@@ -354,6 +361,13 @@ function buildOrgSections() {
                   info: S.D.why[i].includes(S.D.from[i]) ? S.D.why[i] : `${S.D.why[i]} · in ${S.D.from[i]}` });
       continue;
     }
+    if (r.mode === "similar" && r.all) {                      // whole library: a set's label opens its compare strip
+      const x = S.D.sets[P[i]], when = t[i] != null ? DAYF.format(new Date(t[i] * 1000)) : "";
+      secs.push({ key: P[i], start: i, end: i + 1, year: null, label: x.path.slice(ROOT_DIR.length + 1) || ROOT_DIR,
+                  info: r.gid ? when : [when, `${x.n} alike · compare`].filter(Boolean).join(" · "),
+                  href: r.gid ? folderHref(x.path) : `#organised-similar-all/${x.gid}` });
+      continue;
+    }
     if (r.mode === "similar") {                               // P[i] is a set index here, not a proposal id
       const x = S.D.sets[P[i]], prev = S.D.sets[P[i] - 1];
       secs.push({ key: P[i], start: i, end: i + 1, year: null, label: prev?.path === x.path ? "Another set in this event" : x.path,
@@ -397,6 +411,7 @@ function buildOrgSections() {
 /* ---------- keys: Esc goes up; ← → step through days ---------- */
 function orgUp() {
   const r = route();
+  if (r.mode === "similar" && r.all && r.gid) { location.hash = "#organised-similar-all"; return true; }   // back to the list
   if (r.mode === "similar" && r.spath) { location.hash = orgHref(r.spath); return true; }   // back to that event
   if (r.mode !== "tree") { location.hash = "#organised"; return true; }
   if (!r.opath) return false;
@@ -843,7 +858,10 @@ function simCount(path) {
 
 function drawSimilarInfo(r, D, box) {
   box.hidden = false;
-  box.replaceChildren(el("p", "pi-lead", "Photos taken moments apart that look almost the same, inside one event. " +
+  if (r.all && r.gid) return drawCompare(r, box);
+  box.replaceChildren(el("p", "pi-lead", r.all ? "Photos that look almost the same, anywhere in your library. " +
+    "In each set the sharpest one comes first; open a set to compare them side by side and keep the best. " +
+    "The rest go to the Trash, where you can restore them. Nothing is removed on its own." : "Photos taken moments apart that look almost the same, inside one event. " +
     "In each set the sharpest one comes first. Keep the best: select the others and move them to the Trash, " +
     "where you can restore them. Nothing is removed on its own."));
   if (!D.id.length) return;
@@ -866,11 +884,110 @@ async function orgSimilarTrash(ids) {
   const whole = D.sets.filter((s, k) => D.p.every((x, i) => x !== k || want.has(D.id[i]))).length;
   const n = ids.length;
   const ok = await ask(`Move ${fmtN(n)} photo${n > 1 ? "s" : ""} to Trash?`,
-    `They leave the dump${n > 1 ? "s" : ""} for the Trash, with their Live Photo and .xmp companions, and drop out of organised/.` +
+    (route().all ? `They go to the Trash with their Live Photo, RAW and .xmp companions.`
+      : `They leave the dump${n > 1 ? "s" : ""} for the Trash, with their Live Photo and .xmp companions, and drop out of organised/.`) +
     (whole ? `<p><b>${fmtN(whole)} set${whole > 1 ? "s are" : " is"} selected in full</b>: no shot of ${whole > 1 ? "those" : "that"} would stay.</p>` : "") +
     `<p>Nothing is deleted: the Trash view can restore them.</p>`, "Move to Trash");
   if (!ok) return;
   return orgTrash(ids, [], true);   // asks again only if some are in your own folders
+}
+
+/* ---------- Compare (P2.2): one similar set side by side, synced zoom, "Keep this, trash the others" ---------- */
+const CMP_MAX = 4;                                          // more than four side by side is too small to judge
+async function drawCompare(r, box) {
+  box.replaceChildren(el("p", "pi-lead", "Loading…"));
+  let C;
+  try { const res = await fetch(`/api/similar/${r.gid}`); C = res.ok ? await res.json() : null; } catch { C = null; }
+  if (route().gid !== r.gid) return;                        // moved on while loading
+  if (!C) {
+    const a = el("a", null, "Back to all similar sets");
+    a.href = "#organised-similar-all";
+    return box.replaceChildren(el("p", "pi-lead", "This set is sorted: fewer than two of its photos are left. "), a);
+  }
+  const items = C.items.slice(0, CMP_MAX), best = C.items[0];
+  const lead = el("p", "pi-lead", `${C.items.length} photos that look almost the same. Sharpest first. ` +
+    `Scroll or pinch to zoom (all of them follow), drag to look around, double-click to zoom to that spot.`);
+  if (C.items.length > CMP_MAX) lead.append(` Showing the ${CMP_MAX} sharpest of ${C.items.length}: the rest are in the grid below.`);
+  const row = el("div", "cmp-row");
+  row.style.setProperty("--cmp-n", items.length);
+  const z = { s: 1, x: .5, y: .5 }, imgs = [];
+  const apply = () => imgs.forEach(im => { im.style.transformOrigin = `${z.x * 100}% ${z.y * 100}%`; im.style.transform = `scale(${z.s})`; });
+  const zoomAt = (f, fx, fy) => {
+    const s = Math.min(8, Math.max(1, z.s * f));
+    // keep the image point under the pointer still: with scale s about origin o a point p shows at o + (p - o)·s,
+    // so the new origin o' solves o' + (p - o')·s' = f, where p is the point now under f
+    const o2 = (o, f) => { const p = o + (f - o) / z.s; return (f - s * p) / (1 - s); };
+    if (s > 1) { z.x = o2(z.x, fx); z.y = o2(z.y, fy); } else { z.x = z.y = .5; }
+    z.x = Math.min(1, Math.max(0, z.x)); z.y = Math.min(1, Math.max(0, z.y)); z.s = s; apply();
+  };
+  const rel = (e, v) => { const b = v.getBoundingClientRect(); return [(e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height]; };
+  const sharpBest = best.sharp || 0;
+  for (const it of items) {
+    const card = el("div", "cmp-card" + (it.best ? " best" : "")), view = el("div", "cmp-view"), im = new Image();
+    const i = S.D.id.indexOf(it.id);
+    im.src = i >= 0 ? prevURL(i) : `/prev/${it.h}.webp`;
+    im.alt = it.name; im.draggable = false;
+    imgs.push(im); view.append(im);
+    view.addEventListener("wheel", e => { e.preventDefault(); zoomAt(Math.exp(-e.deltaY / 300), ...rel(e, view)); }, { passive: false });
+    view.addEventListener("dblclick", e => zoomAt(z.s > 1 ? 1 / z.s : 3, ...rel(e, view)));
+    const pts = new Map();
+    let pinch = 0;
+    view.addEventListener("pointerdown", e => { view.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); });
+    view.addEventListener("pointermove", e => {
+      const p = pts.get(e.pointerId);
+      if (!p) return;
+      if (pts.size === 2) {                                   // pinch
+        pts.set(e.pointerId, [e.clientX, e.clientY]);
+        const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        if (pinch) { const bx = view.getBoundingClientRect(); zoomAt(d / pinch, ((a[0] + b[0]) / 2 - bx.left) / bx.width, ((a[1] + b[1]) / 2 - bx.top) / bx.height); }
+        pinch = d;
+        return;
+      }
+      if (z.s > 1) {                                          // drag to look around (the origin moves against the drag)
+        const b = view.getBoundingClientRect(), k = z.s / (z.s - 1);
+        z.x = Math.min(1, Math.max(0, z.x - (e.clientX - p[0]) / b.width * k / z.s));
+        z.y = Math.min(1, Math.max(0, z.y - (e.clientY - p[1]) / b.height * k / z.s));
+        apply();
+      }
+      pts.set(e.pointerId, [e.clientX, e.clientY]);
+    });
+    const up = e => { pts.delete(e.pointerId); pinch = 0; };
+    view.addEventListener("pointerup", up); view.addEventListener("pointercancel", up);
+    const dl = el("dl", "cmp-facts");
+    const fact = (k, v, hint) => { if (v == null || v === "") return; const dt = el("dt", null, k), dd = el("dd", null, v); if (hint) dd.title = hint; dl.append(dt, dd); };
+    fact("Size", it.w && it.hgt ? `${it.w} × ${it.hgt} · ${(it.w * it.hgt / 1e6).toFixed(1)} MP` : "");
+    fact("File", [it.size != null ? fmtBytes(it.size) : "", (it.format || "").toUpperCase(), it.live ? "Live" : ""].filter(Boolean).join(" · "));
+    fact("Sharpness", it.sharp ? (it.best ? "Sharpest" : `${Math.round(100 * it.sharp / (sharpBest || it.sharp))}% of the sharpest`) : "Not measured",
+         "Edge detail in the preview; higher is sharper");
+    fact("Faces", it.face != null ? `${Math.round(it.face * 100)} / 100` : "", "Eyes open, faces sharp and facing the camera, smiles");
+    fact("Taken", it.t != null ? `${DAYF.format(new Date(it.t * 1000))} ${HM.format(new Date(it.t * 1000))}` : "");
+    const fa = el("a", null, it.folder.slice(ROOT_DIR.length + 1) || ROOT_DIR);
+    fa.href = folderHref(it.folder);
+    const fdd = el("dd"); fdd.append(fa, el("span", "cmp-name", ` · ${it.name}`));
+    dl.append(el("dt", null, "Folder"), fdd);
+    const keep = el("button", "mx-btn small" + (it.best ? " primary" : ""), "Keep this, trash the others");
+    keep.onclick = () => cmpKeep(it, C.items);
+    const head = el("div", "cmp-head");
+    head.append(el("b", null, it.best ? "Sharpest" : it.fav ? "★ Favourite" : ""), keep);
+    card.append(view, head, dl);
+    row.append(card);
+  }
+  const reset = el("button", "mx-btn small", "Reset zoom");
+  reset.onclick = () => { z.s = 1; z.x = z.y = .5; apply(); };
+  const act = el("div", "actions");
+  act.append(reset);
+  box.replaceChildren(lead, row, act);
+}
+
+async function cmpKeep(it, all) {
+  const others = all.filter(o => o.id !== it.id), n = others.length;
+  const favs = others.filter(o => o.fav || o.rating).length;
+  const ok = await ask(`Keep “${it.name}” and move ${n} to Trash?`,
+    `The other ${n > 1 ? `${fmtN(n)} photos go` : "photo goes"} to the Trash with ${n > 1 ? "their" : "its"} Live Photo, RAW and .xmp companions.` +
+    (favs ? `<p><b>${fmtN(favs)} of them ${favs > 1 ? "are" : "is"} a favourite or rated.</b></p>` : "") +
+    `<p>Nothing is deleted: the Trash view can restore them.</p>`, "Move to Trash");
+  if (!ok) return;
+  return orgTrash(others.map(o => o.id), [], true);         // asks again only if some are in your own folders
 }
 
 /* Delete from any organised view: to the Trash (journaled, restorable), and out of organised/ with it. */
