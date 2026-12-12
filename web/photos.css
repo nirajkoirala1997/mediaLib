@@ -101,6 +101,16 @@ html[data-nav="swap"][data-navdir="up"]::view-transition-new(root) { animation: 
 @keyframes vt-from-below { from { transform: translateY(24px); } }
 @keyframes vt-from-above { from { transform: translateY(-24px); } }
 
+/* Theme change: the new page grows out of the clicked swatch in a circle (photos.js themeReveal) over a still old one. */
+html[data-nav="theme"]::view-transition-old(root), html[data-nav="theme"]::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+
+/* Magnetic main buttons (photos.js): the lean follows the pointer quickly and springs back on leaving. */
+.mx-btn.primary, #upload { transition: background-color var(--dur-1) ease, color var(--dur-1) ease, border-color var(--dur-1) ease,
+  opacity var(--dur-1) ease, translate 420ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+.mx-btn.primary.magnet-on, #upload.magnet-on { transition-property: background-color, color, border-color, opacity, translate; transition-duration: var(--dur-1), var(--dur-1), var(--dur-1), var(--dur-1), 90ms; }
+@media (prefers-reduced-motion: reduce) { .mx-btn.primary, #upload { translate: none !important; } }
+#count, .mx-pill { font-variant-numeric: tabular-nums; }
+
 /* Photo open/close: thumbnail <-> full image morph. Square tile vs real aspect ratio,
    so both snapshots fill the moving box with cover instead of stretching. */
 html[data-nav="lb"]::view-transition-old(root),
@@ -1035,6 +1045,8 @@ body.desk .sb-views a { flex: none; }   /* rows keep their height; the list scro
   box-sizing: border-box; padding: 6px; border-radius: 14px; border: 1px solid var(--border); background: var(--raised); color: var(--ink);
   box-shadow: var(--shadow-lift); opacity: 0; transform: translateY(-4px) scale(.98); transition: opacity var(--dur-1) ease, transform var(--dur-1) var(--ease); }
 .mx-menu.on { opacity: 1; transform: none; }
+body.desk .mx-menu { transition: none; }   /* photos.js popIn/popOut animate it from its button */
+.th-pop { animation: none; }               /* likewise (photos.js themeMenu) */
 .mx-menu h3 { margin: 6px 10px 6px; font-size: 12px; font-weight: 600; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mx-menu-list { overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
 .mx-menu-list button { display: flex; width: 100%; align-items: center; gap: 11px; min-height: 40px; padding: 4px 10px; box-sizing: border-box;

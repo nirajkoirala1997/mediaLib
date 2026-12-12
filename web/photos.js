@@ -331,6 +331,48 @@ function viewEnter() {
   }
 }
 
+/* ---------- popovers grow out of their button, and shrink back into it before they go ----------
+   transform-origin is the button's centre as seen from the popover, so the menu seems to come from what was
+   clicked; a small overshoot on the way in. popOut resolves once it has played, and the caller removes it then. */
+const POP_IN = "cubic-bezier(0.34, 1.56, 0.64, 1)";
+function popOrigin(pop, btn) {
+  if (!btn?.getBoundingClientRect) return;
+  const b = btn.getBoundingClientRect(), p = pop.getBoundingClientRect();
+  pop.style.transformOrigin = `${Math.round(b.left + b.width / 2 - p.left)}px ${Math.round(b.top + b.height / 2 - p.top)}px`;
+}
+function popIn(pop, btn) {
+  popOrigin(pop, btn);
+  if (reduceMotion.matches) return;
+  pop.animate([{ opacity: 0, transform: "scale(0.86)" }, { opacity: 1, transform: "none" }], { duration: 420, easing: POP_IN });
+}
+function popOut(pop) {
+  pop.classList.add("closing");
+  pop.style.pointerEvents = "none";
+  if (reduceMotion.matches || !pop.isConnected) return Promise.resolve();
+  return pop.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(0.92)" }],
+                     { duration: 200, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" }).finished.catch(() => {});
+}
+
+/* ---------- magnetic main buttons: on a mouse or trackpad, they lean a few pixels toward the pointer ---------- */
+const MAGNET_SEL = ".mx-btn.primary, #upload";
+if (matchMedia("(pointer: fine)").matches) {
+  let mag = null;
+  const release = () => { if (mag) { mag.classList.remove("magnet-on"); mag.style.translate = ""; mag = null; } };
+  document.addEventListener("pointermove", e => {
+    const b = e.target.closest?.(MAGNET_SEL);
+    if (b !== mag) release();
+    if (!b || b.disabled || reduceMotion.matches) return;
+    mag = b;
+    const r = b.getBoundingClientRect();
+    const dx = Math.max(-6, Math.min(6, (e.clientX - (r.left + r.width / 2)) * 0.22));
+    const dy = Math.max(-4, Math.min(4, (e.clientY - (r.top + r.height / 2)) * 0.3));
+    b.classList.add("magnet-on");
+    b.style.translate = `${dx.toFixed(1)}px ${dy.toFixed(1)}px`;
+  }, { passive: true });
+  document.addEventListener("pointerleave", release);
+  addEventListener("blur", release);
+}
+
 /* ---------- data ---------- */
 const scrollMem = new Map();          // route -> scrollTop, so "back" lands where you were
 let curKey = null, curFolder = null;
@@ -1126,15 +1168,32 @@ function applyTheme(t, pick) {
 }
 // The sun/moon button: the other mode of this family; from a theme with no pair, the Oasis mode that flips the
 // current light/dark.
-function themeFlip() {
+function themeFlip(e) {
   const cur = document.documentElement.dataset.theme;
   const day = getComputedStyle(document.documentElement).colorScheme.includes("light");
-  applyTheme(THEME_PAIR[cur] || (day ? "oasis-dusk" : "oasis-day"), true);
+  themeReveal(THEME_PAIR[cur] || (day ? "oasis-dusk" : "oasis-day"), e?.currentTarget);
+}
+// A picked theme spreads out from what was clicked: the new page is revealed through a growing circle
+// (a View Transition: the old page is a still underneath). Resolves when it's done.
+function themeReveal(t, from) {
+  if (!document.startViewTransition || reduceMotion.matches || document.hidden || !from?.getBoundingClientRect) {
+    applyTheme(t, true);
+    return Promise.resolve();
+  }
+  const r = from.getBoundingClientRect(), x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
+  const R = Math.ceil(Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)));
+  const root = document.documentElement;
+  root.dataset.nav = "theme";
+  const vt = document.startViewTransition(() => applyTheme(t, true));
+  vt.ready.then(() => root.animate({ clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${R}px at ${x}px ${y}px)`] },
+                                   { duration: 720, easing: "cubic-bezier(0.65, 0, 0.35, 1)", pseudoElement: "::view-transition-new(root)" }))
+    .catch(() => {});
+  return vt.finished.catch(() => {}).finally(() => { if (root.dataset.nav === "theme") delete root.dataset.nav; });
 }
 matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => { if (!localStorage.theme) applyTheme(themeAuto()); });
 function themeMenu(btn) {
-  const old = $(".th-pop");
-  if (old) { old.remove(); btn.setAttribute("aria-expanded", "false"); return; }
+  const old = $(".th-pop:not(.closing)");
+  if (old) { popOut(old).then(() => old.remove()); btn.setAttribute("aria-expanded", "false"); return; }
   const pop = el("div", "th-pop");
   pop.setAttribute("role", "menu");
   pop.setAttribute("aria-label", "Theme");
@@ -1166,8 +1225,9 @@ function themeMenu(btn) {
     pop.style.transformOrigin = onLeft ? "top left" : "top right";
   }
   btn.setAttribute("aria-expanded", "true");
+  popIn(pop, btn);
   pop.querySelector('[aria-checked="true"]')?.focus({ preventScroll: true });
-  const close = () => { pop.remove(); btn.setAttribute("aria-expanded", "false"); removeEventListener("pointerdown", away, true); removeEventListener("keydown", key, true); };
+  const close = () => { popOut(pop).then(() => pop.remove()); btn.setAttribute("aria-expanded", "false"); removeEventListener("pointerdown", away, true); removeEventListener("keydown", key, true); };
   const away = e => { if (!pop.contains(e.target) && !btn.contains(e.target)) close(); };
   const key = e => {
     if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); close(); btn.focus(); }
@@ -1180,9 +1240,8 @@ function themeMenu(btn) {
   pop.addEventListener("click", e => {
     const b = e.target.closest("[data-theme]");
     if (!b) return;
-    applyTheme(b.dataset.theme, true);
     for (const x of pop.querySelectorAll("[data-theme]")) x.setAttribute("aria-checked", String(x === b));
-    setTimeout(close, 140);
+    themeReveal(b.dataset.theme, b.querySelector(".th-sw") || b).finally(() => setTimeout(close, 120));
   });
   addEventListener("pointerdown", away, true);
   addEventListener("keydown", key, true);
@@ -1245,7 +1304,8 @@ function openMenu(btn, items, opt = {}) {
       pop.style.maxHeight = `${Math.max(160, r.top - 16)}px`;
     }
   }
-  requestAnimationFrame(() => pop.classList.add("on"));
+  if (sheet) requestAnimationFrame(() => pop.classList.add("on"));
+  else { pop.classList.add("on"); popIn(pop, btn); }      // grows out of the button that opened it
   btn?.setAttribute("aria-expanded", "true");
   if (q) {
     q.addEventListener("input", () => {
@@ -1272,7 +1332,8 @@ function openMenu(btn, items, opt = {}) {
     }
   };
   function close() {
-    pop.remove(); scrim?.remove();
+    if (sheet) pop.remove(); else popOut(pop).then(() => pop.remove());   // shrinks back first
+    scrim?.remove();
     btn?.setAttribute("aria-expanded", "false");
     removeEventListener("pointerdown", away, true);
     removeEventListener("keydown", key, true);
