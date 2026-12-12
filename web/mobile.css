@@ -221,10 +221,11 @@ body.mobile .lightbox .mx-btn:focus:not(:focus-visible) { outline: none; }
 body.mobile .st-home { margin: 0 var(--edge); padding: 12px 0 0; }
 body.mobile .rc-home { margin: 0 2px; padding: 12px 0 14px; }        /* the grid's edges: tiles line up below */
 body.mobile .rc-head { padding: 0 calc(var(--edge) - 2px); }
-body.mobile .st-card.compact { --w: 108px; border-radius: 12px; }
-body.mobile .st-card.compact .st-cap { left: 8px; right: 8px; }
-body.mobile .st-card.compact .st-cap b { font-size: 12.5px; }
-body.mobile .st-card.large { --w: 124px; }
+body.mobile .st-card.compact { --w: 136px; border-radius: 14px; }
+body.mobile .st-card.compact .st-cap { left: 10px; right: 10px; bottom: 9px; }
+body.mobile .st-card.compact .st-cap b { font-size: 14px; }
+body.mobile .st-card.large { --w: 156px; }
+body.mobile .st-card.large .st-cap b { font-size: 15px; }
 body.mobile .st-mem { margin-bottom: 20px; }
 body.mobile .st-still { animation-name: st-drift; }                   /* push-in: fine on a phone */
 body.mobile .st-mem .st-row, body.mobile .st-home .st-row { margin: -4px calc(-1 * var(--edge)) 0; padding: 4px var(--edge) 6px; scroll-padding: 0 var(--edge); }
@@ -279,7 +280,7 @@ body.guest .admin-only { display: none !important; }
 .hub-create b, .hub-hint b { font-size: 14.5px; font-weight: 600; }
 .hub-skel { flex: none; width: 132px; aspect-ratio: 4 / 5; border-radius: 14px; background: var(--hover); }
 .hub-people .hub-skel { width: 98px; aspect-ratio: 98 / 128; }
-.hub-row .st-card.hub { --w: 112px; }
+.hub-row .st-card.hub { --w: 136px; }
 .hub-mem .hub-row { padding-top: 6px; }
 .head .hpurge { display: none; }   /* Empty trash is desktop-only */
 
