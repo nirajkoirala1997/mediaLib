@@ -52,6 +52,8 @@ function stCard(story, k, size) {
   b.setAttribute("aria-label", `${story.title}. ${story.subtitle || ""}. ${story.n} photos`);
   const img = el("img");
   img.alt = ""; img.loading = "lazy"; img.decoding = "async"; img.src = stThumb(story.cover);
+  img.srcset = `${stThumb(story.cover)} 320w, /prev/${story.cover}.webp 1600w`;  /* sharp on Retina at the big card sizes */
+  img.sizes = "300px";
   const ticks = el("span", "st-ticks");
   for (let j = 0; j < Math.min(story.n, 14); j++) ticks.append(el("i"));
   const cap = el("span", "st-cap");
