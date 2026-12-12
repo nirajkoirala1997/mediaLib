@@ -1095,6 +1095,15 @@ class Handler(BaseHTTPRequestHandler):
         ids = _int_ids(body, with_id=path in ("/api/rate", "/api/rotate", "/api/reveal"))
         if any(organize.is_locked(db(), i) for i in ids) and not self._personal_ok():
             return True
+        faces = body.get("faces") if path.startswith("/api/people/") else None
+        if isinstance(faces, list) and not self._personal_ok():     # a Personal photo's face, named or rejected
+            fids = [f for f in faces if isinstance(f, int) and not isinstance(f, bool)]
+            for i in range(0, len(fids), 500):
+                chunk = fids[i:i + 500]
+                if db().execute(f"SELECT 1 FROM face f JOIN media m ON m.id = f.media_id WHERE f.id IN "
+                                f"({','.join('?' * len(chunk))}) AND {organize.sql(organize.LOCKED, 'm')} LIMIT 1",
+                                chunk).fetchone():
+                    return True
         if path in ("/api/undo", "/api/restore", "/api/trash/empty") and not self._personal_ok():
             bs = body.get("batches") if path == "/api/trash/empty" else [body.get("batch")]
             bs = [b for b in bs if isinstance(b, str)] if isinstance(bs, list) else []

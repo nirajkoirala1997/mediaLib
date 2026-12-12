@@ -216,6 +216,17 @@ class LockedMac(Base):
         finally:
             db.close()
 
+    def test_face_edits_answer_not_found(self):
+        for path, body in (("/api/people/name", {"faces": [S["face"]], "name": "Probe"}),
+                           ("/api/people/reject", {"faces": [S["face"]]})):
+            self.assertEqual(call(MAIN_PORT, "POST", path, body)[0], 404, path)
+        db = P.db.connect()
+        try:
+            r = db.execute("SELECT source FROM face WHERE id=?", (S["face"],)).fetchone()
+            self.assertEqual(r[0], "user")                         # untouched
+        finally:
+            db.close()
+
     def test_album_add_drops_locked_ids(self):
         st, _, b = call(MAIN_PORT, "POST", "/api/albums/create", {"name": "Probe", "ids": [S["id"], S["open"]]})
         self.assertEqual(st, 200, b)

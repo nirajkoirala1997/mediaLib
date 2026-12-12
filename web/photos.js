@@ -260,8 +260,9 @@ async function load() {
     $("#fold").hidden = r.view !== "folders" && r.view !== "organised" && r.view !== "memories" && r.view !== "albums" && r.view !== "people" && r.view !== "vaults" && r.view !== "places";
     $("#fold .cards").classList.toggle("vlt-cards", r.view === "vaults");
     const plRoot = r.view === "places" && !r.country && !r.area;       // Places: map and cards only
-    $("#filters").hidden = plRoot || r.view === "vaults" || r.view === "trash" || r.view === "organised" || r.view === "memories" || r.view === "library" || (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId);
-    sDates.hidden = plRoot || r.view === "vaults" || r.view === "trash" || r.view === "organised" || r.view === "memories" || r.view === "library" || (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId);   // date filter doesn't apply there
+    const perLocked = r.view === "personal" && !!D.locked;              // Personal's lock screen: nothing to filter
+    $("#filters").hidden = plRoot || perLocked || r.view === "vaults" || r.view === "trash" || r.view === "organised" || r.view === "memories" || r.view === "library" || (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId);
+    sDates.hidden = plRoot || perLocked || r.view === "vaults" || r.view === "trash" || r.view === "organised" || r.view === "memories" || r.view === "library" || (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId);   // date filter doesn't apply there
     if (sDates.hidden) closeDates();
     syncDates();
     if (fClear) fClear.hidden = !hasFilter();
