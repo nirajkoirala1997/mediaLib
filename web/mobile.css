@@ -138,7 +138,7 @@ body.mobile [data-act=reveal], body.mobile [data-act=export], body.mobile [data-
 /* Guest: no file changes, no review. Favourite, stars, rotate and albums stay. */
 body.guest .crumb-act, body.guest .org-only, body.guest .dupes-only, body.guest .undated-only,
 body.guest [data-act=move], body.guest [data-act=delete], body.guest [data-act=restore], body.guest [data-act=split],
-body.guest [data-act=hide], body.guest [data-act=unhide],
+body.guest [data-act=hide], body.guest [data-act=unhide], body.guest [data-act=topersonal], body.guest [data-act=tohidden],
 body.guest .up-dest, body.guest .up-drop p, body.guest #uploader [data-act=folder] { display: none !important; }
 body.mobile [data-act=zoom] { display: none !important; }           /* pinch and double-tap instead */
 /* Selection (long-press a photo): the bar replaces the header; checkmarks only while selecting. */

@@ -954,7 +954,8 @@ const EX = { el: $("#exporter"), ids: [], seq: 0 };
 const EX_BIG = 2 * 1024 ** 3;                                  // past this, say so before making the ZIP
 const exBody = () => {
   const kind = $("#ex-kind")?.value || "resized";
-  return { ids: EX.ids, kind, max_px: +$("#ex-size").value || 1600, videos: !!$("#ex-videos")?.checked };
+  return { ids: EX.ids, kind, max_px: +$("#ex-size").value || 1600, videos: !!$("#ex-videos")?.checked,
+           personal: S.view === "personal" };          // the server checks Personal is unlocked
 };
 function exSync() {
   const kind = $("#ex-kind")?.value || "resized", zip = $("#ex-mode").value === "zip";

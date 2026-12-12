@@ -31,6 +31,7 @@
     <a href="#organised" data-view="organised" title="Organised"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-review"/></svg><span class="lbl">Organised</span></a>
     <a href="#vaults" data-view="vaults" title="Vaults &amp; Mirrors"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-drive"/></svg><span class="lbl">Vaults &amp; Mirrors</span></a>
     <a href="#hidden" data-view="hidden" title="Hidden"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eyeoff"/></svg><span class="lbl">Hidden</span></a>
+    <a href="#personal" data-view="personal" title="Personal (password-locked)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">Personal</span></a>
     <a href="#trash" data-view="trash" title="Trash"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg><span class="lbl">Trash</span></a>
   </nav>
   <div class="sb-foot">
@@ -114,6 +115,8 @@
   <button class="mx-btn small" data-act="export" title="Export resized JPEGs"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-download"/></svg>Export…</button>
   <button class="mx-btn small" data-act="hide" title="Hide (H): out of every view, kept in Hidden"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eyeoff"/></svg>Hide</button>
   <button class="mx-btn small primary" data-act="unhide" title="Put back where they were (H)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eye"/></svg>Un-hide</button>
+  <button class="mx-btn small" data-act="topersonal" title="Move into Personal (password-locked)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-lock"/></svg>Move to Personal…</button>
+  <button class="mx-btn small" data-act="tohidden" title="Move to Hidden: not locked, out of every view"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eyeoff"/></svg>Move to Hidden</button>
   <button class="mx-btn small" data-act="delete" title="Move to Trash (⌘⌫)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg>Delete</button>
   <button class="mx-btn small org-only" data-act="orgout" title="Not part of organised/: they stay where they are">Leave out</button>
   <button class="mx-btn small primary org-only" data-act="orgmove" title="Put them in another event (or drag onto one)">Move to event…</button>
@@ -157,6 +160,8 @@
     <button class="mx-btn small" data-act="move" title="Move to folder (M)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-move"/></svg>Move</button>
     <button class="mx-btn small icon-only" data-act="hide" title="Hide (H)" aria-label="Hide"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eyeoff"/></svg></button>
     <button class="mx-btn small" data-act="unhide" title="Put back where it was (H)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eye"/></svg>Un-hide</button>
+    <button class="mx-btn small icon-only" data-act="topersonal" title="Move to Personal" aria-label="Move to Personal"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-lock"/></svg></button>
+    <button class="mx-btn small icon-only" data-act="tohidden" title="Move to Hidden" aria-label="Move to Hidden"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eyeoff"/></svg></button>
     <button class="mx-btn small icon-only" data-act="delete" title="Move to Trash (⌘⌫)" aria-label="Delete"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg></button>
     <button class="mx-btn small" data-act="restore" title="Put back where it was"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-restore"/></svg>Restore</button>
     <button class="mx-btn small icon-only" data-act="info" title="Info (i)" aria-label="Info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg></button>
@@ -361,6 +366,7 @@
 
 <script src="/web/photos.js"></script>
 <script src="/web/organize.js"></script>
+<script src="/web/personal.js"></script>
 <script src="/web/hidden.js"></script>
 <script src="/web/organised.js"></script>
 <script src="/web/memories.js"></script>

@@ -73,6 +73,7 @@ function route() {
   if (h === "folders" || h.startsWith("folders/")) return { view: "folders", folder: h.slice(8) ? `${ROOT_DIR}/${h.slice(8)}` : ROOT_DIR };
   if (h === "trash") return { view: "trash" };
   if (h === "hidden") return { view: "hidden" };                       // hidden photos (hidden.js), Mac + Admin
+  if (h === "personal") return { view: "personal" };                   // password-locked (personal.js), Mac + Admin
   if (h === "vaults") return { view: "vaults", folder: "VLT" };        // Vaults & Mirrors (vaults.js, desktop only)
   if (h === "organised" || h.startsWith("organised/")) return { view: "organised", mode: "tree", opath: h.slice(10), folder: ORG_ROOT + (h.length > 10 ? h.slice(9) : "") };
   if (h === "organised-check") return { view: "organised", mode: "check", folder: ORG_ROOT + ":check" };
@@ -96,6 +97,7 @@ const dataURL = r => r.view === "folders" ? `/api/timeline?folder=${encodeURICom
   : r.view === "search" ? `/api/search?q=${encodeURIComponent(r.q)}${localStorage.clipModel ? "&model=" + encodeURIComponent(localStorage.clipModel) : ""}${dateQuery()}`
   : r.view === "vaults" ? "/api/vaults"
   : r.view === "hidden" ? "/api/hidden"
+  : r.view === "personal" ? "/api/personal"
   : r.view === "unreadable" ? "/api/unreadable"
   : r.view === "trash" ? "/api/trash" : r.view === "organised" ? orgDataURL(r) : r.view === "library" ? null : "/api/timeline";
 // A view with nothing to show in the grid (e.g. a year in Organised: cards only) has no URL.
@@ -112,6 +114,7 @@ const fetchData = async r => {
   const u = dataURL(r);
   if (!u) return NO_ITEMS();
   const res = await fetch(u);
+  if (r.view === "personal" && !res.ok) return Object.assign(NO_ITEMS(), { locked: true });   // personal.js asks
   if (r.view === "search" && !res.ok) {
     const msg = res.status === 503 ? (await res.json()).error : await res.text();
     return Object.assign(NO_ITEMS(), { error: msg });
@@ -133,6 +136,7 @@ function countLabel(r, D) {
   }
   if (r.view === "organised") return orgCountLabel(r, D);
   if (r.view === "hidden") return D.id.length ? `${fmtN(D.id.length)} hidden` : "Nothing hidden";
+  if (r.view === "personal") return D.locked ? "Locked" : `Unlocked · ${fmtN(D.id.length)} item${D.id.length === 1 ? "" : "s"}`;
   if (r.view === "albums") return r.albumId ? `${fmtN(D.id.length)} items`
     : `${fmtN(D.albums?.length || 0)} album${(D.albums?.length || 0) === 1 ? "" : "s"}`;
   if (r.view === "people") return r.personId ? `${fmtN(D.id.length)} photos`
@@ -279,6 +283,7 @@ async function load() {
     S.n = FD.id.length;
     document.body.classList.toggle("in-trash", r.view === "trash");
     document.body.classList.toggle("in-hidden", r.view === "hidden");
+    document.body.classList.toggle("in-personal", r.view === "personal");
     document.body.classList.toggle("in-org", r.view === "organised");
     document.body.classList.toggle("in-memories", r.view === "memories");
     document.body.classList.toggle("in-albums", r.view === "albums");
@@ -435,7 +440,7 @@ function goHash(hash) {
 }
 
 /* On the phone, the Library hub (#library) is the level above Favourites, Memories, Albums, People, Review and Trash. */
-const HUB_KIDS = new Set(["favourites", "memories", "albums", "people", "organised", "trash", "hidden", "unreadable", "places"]);
+const HUB_KIDS = new Set(["favourites", "memories", "albums", "people", "organised", "trash", "hidden", "personal", "unreadable", "places"]);
 function goUp() {
   if (goUpView()) return true;
   if (!document.body.classList.contains("mobile") || !HUB_KIDS.has(S.view)) return false;
@@ -534,6 +539,8 @@ function emptyState(r, D) {
     hasFilter() && !["trash", "search", "memories"].includes(r.view) ? ["search", "Nothing matches these filters", "Clear the filters to see everything."]
     : r.view === "trash" ? ["trash", "Trash is empty", "Deleted photos wait here until you restore them."]
     : r.view === "hidden" ? ["eyeoff", "Nothing hidden", "Select photos, or press H in the viewer, and choose Hide."]
+    : r.view === "personal" ? (D.locked ? ["lock", "Personal is locked", "Enter your password above to open it."]
+      : ["lock", "Nothing in Personal", "Select photos, choose Hide, then Personal."])
     : r.view === "favourites" ? ["heart", "No favourites yet", "Use the heart in the viewer to mark photos."]
     : r.view === "unreadable" ? ["library", "Every file can be read", "Nothing here: all files in the library opened fine."]
     : r.view === "memories" ? ["sparkle", "No memories today", "Photos taken on this day in past years show up here."]

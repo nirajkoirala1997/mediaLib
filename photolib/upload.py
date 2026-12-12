@@ -102,8 +102,9 @@ class UploadError(Exception):
         self.code = code
 
 
-# Which copy of some bytes to report: a visible one, then a hidden one, then one in the Trash.
-_RANK = (f"(CASE WHEN {organize.VISIBLE} THEN 0 WHEN {organize.HIDDEN_SQL} THEN 1 ELSE 2 END)")
+# Which copy of some bytes to report: a visible one, then a hidden one, then a Personal one, then the Trash.
+_RANK = (f"(CASE WHEN {organize.VISIBLE} THEN 0 WHEN {organize.HIDDEN_SQL} THEN 1 "
+         f"WHEN {organize.PERSONAL_SQL} THEN 2 ELSE 3 END)")
 
 def ensure_inbox():
     os.makedirs(VOLUME / INBOX, exist_ok=True)
@@ -214,6 +215,10 @@ def _receive_body(db, rfile, length, dest, name, ext, mtime_ms, taken_ms, lat, l
             if kind:
                 dup = db.execute("SELECT id, rel_path, kind FROM media WHERE content_hash = ? ORDER BY "
                                  f"{_RANK}, id LIMIT 1", (digest,)).fetchone()
+                if dup and organize.touches_personal(dup["rel_path"]):
+                    # In Personal (or trashed from it): nothing is written and nothing is said about where.
+                    return {"status": "duplicate", "id": None, "existing_path": None,
+                            "kind": dup["kind"] or kind, "sidecar": False, "in_trash": False, "trash_batch": None}
                 if dup and organize.in_hidden(dup["rel_path"]):
                     # The only copy is hidden: say it is already there, never where or which (a Guest phone
                     # uploads too). Nothing is written, so no visible copy of a hidden photo appears (D4).
@@ -541,7 +546,12 @@ def import_inbox(db, workers=4):
                       (INBOX + "/%",)).fetchall()
     new = [r for r in rows if r["id"] not in before]
     # A new copy of a photo that is hidden (and has no visible copy) is hidden too, or it would show it (D4).
+    locked = [r["id"] for r in new if r["other"] and organize.touches_personal(r["other"])]
     secret = [r["id"] for r in new if r["other"] and organize.in_hidden(r["other"])]
+    if locked:          # a new copy of a Personal photo goes to Personal, and the result never mentions it
+        organize.hide(db, locked, confirm=tuple(organize.HANDMADE), target="personal")
+        new = [r for r in new if r["id"] not in set(locked)]
+        rows = [r for r in rows if r["id"] not in set(locked)]
     if secret:
         organize.hide(db, secret, confirm=tuple(organize.HANDMADE))
         new = [r for r in new if r["id"] not in set(secret)]

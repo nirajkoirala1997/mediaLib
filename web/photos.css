@@ -305,9 +305,41 @@ body.in-trash #selbar .sel-tag, body.in-memories #selbar .sel-tag { display: non
 .head .hrestore, .head .hpurge { flex: none; margin-bottom: -4px; }
 body:not(.in-trash) .trash-only { display: none; }
 /* ---------- hidden (hidden.js) ---------- */
-body:not(.in-hidden) [data-act=unhide] { display: none; }
+body:not(.in-hidden):not(.in-personal) [data-act=unhide], body:not(.in-hidden) [data-act=topersonal],
+body:not(.in-personal) [data-act=tohidden] { display: none; }
 body.in-hidden [data-act=hide], body.in-trash [data-act=hide], body.in-org [data-act=hide], body.in-memories [data-act=hide],
-body.in-hidden [data-act=move], body.in-hidden #selbar [data-act=albumadd], body.in-hidden [data-act=export] { display: none; }
+body.in-hidden [data-act=move], body.in-hidden #selbar [data-act=albumadd], body.in-hidden [data-act=export],
+body.in-personal [data-act=hide], body.in-personal [data-act=move], body.in-personal [data-act=albumadd] { display: none; }
+/* ---------- Personal (personal.js) ---------- */
+.per-panel { display: flex; align-items: center; gap: 10px; margin: 12px 16px 4px; padding: 10px 14px;
+  border-radius: 12px; background: var(--card, rgba(127,127,127,.08)); font-size: 13px; }
+.per-panel[hidden] { display: none; }
+.per-panel .ic { width: 18px; height: 18px; flex: none; }
+.per-panel .per-sub { color: var(--faint); }
+.per-panel.locked { justify-content: center; background: none; padding: 48px 16px 8px; }
+.per-lock { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 420px; text-align: center; }
+.per-lock > .ic { width: 40px; height: 40px; opacity: .8; }
+.per-lock h2 { margin: 0; font-size: 18px; }
+.per-lock p { margin: 0; line-height: 1.5; color: var(--faint); }
+.per-form { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 6px; }
+.per-form input, .per-field input { font: inherit; padding: 8px 10px; border-radius: 8px; min-width: 0;
+  border: 1px solid var(--line, rgba(127,127,127,.35)); background: var(--bg, transparent); color: inherit; }
+.per-form input { flex: 1 1 180px; }
+.per-err { min-height: 1.2em; margin: 0; color: var(--danger, #d33); font-size: 13px; }
+body.in-personal:has(.per-panel.locked:not([hidden])) #empty { display: none; }
+.per-dialog { max-width: 460px; }
+.per-msg p { margin: 0; padding: 14px 22px 0; font-size: 13px; line-height: 1.5; color: var(--ink); }
+.per-fields { display: flex; flex-direction: column; gap: 10px; padding: 14px 22px 0; }
+.per-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.per-choices { display: flex; flex-direction: column; gap: 8px; padding: 14px 22px 0; }
+.per-choices:empty, .per-fields:empty { display: none; }
+.per-choice { display: flex; gap: 12px; align-items: flex-start; text-align: left; padding: 12px 14px; border-radius: 10px;
+  border: 1px solid var(--line, rgba(127,127,127,.35)); background: none; color: inherit; font: inherit; cursor: pointer; }
+.per-choice:hover, .per-choice:focus-visible { background: var(--hover, rgba(127,127,127,.12)); }
+.per-choice .ic { width: 22px; height: 22px; flex: none; margin-top: 1px; }
+.per-choice span { display: flex; flex-direction: column; gap: 3px; }
+.per-choice small { color: var(--faint); font-size: 12px; line-height: 1.4; }
+.per-dialog .per-err { padding: 8px 22px 0; }
 .cf-type { display: block; margin-top: 10px; width: 100%; box-sizing: border-box; font: inherit; padding: 6px 8px; }
 .cf-msg { margin: 0; padding: 18px 22px; font-size: 14px; line-height: 1.5; color: var(--ink); }
 .cf-msg b { font-weight: 700; }
@@ -421,7 +453,7 @@ body.in-trash #selbar [data-act=albumadd],
 body.in-org #selbar [data-act=albumadd],
 body.in-memories #selbar [data-act=albumadd],
 body.in-albums:not(.in-album) #selbar [data-act=albumadd],
-body.in-trash .lightbox [data-act=albumadd], body.in-hidden .lightbox [data-act=albumadd],
+body.in-trash .lightbox [data-act=albumadd], body.in-hidden .lightbox [data-act=albumadd], body.in-personal .lightbox [data-act=albumadd],
 body.in-org .lightbox [data-act=albumadd], body.in-memories .lightbox [data-act=albumadd] { display: none; }
 .mem-note { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; color: var(--faint); }
 body.in-memories #selbar [data-act=move],

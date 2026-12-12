@@ -35,10 +35,10 @@ def progress(n, total, every=200):
 
 def walk(root, only=None):
     base = VOLUME / root
-    hidden = VOLUME / organize.HIDDEN          # the one dot-folder walked: hidden files stay in the library
+    hidden = {str(VOLUME / t) for t in organize.TIERS}   # the dot-folders walked: Hidden and Personal stay in the library
     for d, dirs, files in os.walk(base):
         dirs[:] = [x for x in dirs if x not in media.SKIP_NAMES
-                   and (not x.startswith(".") or os.path.join(d, x) == str(hidden))]
+                   and (not x.startswith(".") or os.path.join(d, x) in hidden)]
         for f in files:
             if f.startswith(".") or f in media.SKIP_NAMES or f.lower().endswith(".xmp"):
                 continue

@@ -69,6 +69,8 @@
   <button class="mx-btn small" data-act="export" title="Export resized JPEGs"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-download"/></svg>Export…</button>
   <button class="mx-btn small" data-act="hide" title="Hide (H): out of every view, kept in Hidden"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eyeoff"/></svg>Hide</button>
   <button class="mx-btn small primary" data-act="unhide" title="Put back where they were (H)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eye"/></svg>Un-hide</button>
+  <button class="mx-btn small" data-act="topersonal" title="Move into Personal (password-locked)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-lock"/></svg>Move to Personal…</button>
+  <button class="mx-btn small" data-act="tohidden" title="Move to Hidden: not locked, out of every view"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eyeoff"/></svg>Move to Hidden</button>
   <button class="mx-btn small" data-act="delete" title="Move to Trash (⌘⌫)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg>Delete</button>
   <button class="mx-btn small org-only" data-act="orgout" title="Not part of organised/: they stay where they are">Leave out</button>
   <button class="mx-btn small primary org-only" data-act="orgmove" title="Put them in another event (or drag onto one)">Move to event…</button>
@@ -110,6 +112,7 @@
     <button class="m-act" data-act="fav" title="Favourite (f)" aria-label="Favourite" aria-pressed="false"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-heart"/></svg><span>Favourite</span></button>
     <button class="m-act" data-act="move" title="Move to folder (M)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-move"/></svg><span>Move</span></button>
     <button class="m-act" data-act="unhide" title="Put back where it was (H)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eye"/></svg><span>Un-hide</span></button>
+    <button class="m-act" data-act="tohidden" title="Move to Hidden"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eyeoff"/></svg><span>To Hidden</span></button>
     <button class="m-act" data-act="restore" title="Put back where it was"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-restore"/></svg><span>Restore</span></button>
     <button class="m-act" data-act="delete" title="Move to Trash (⌘⌫)" aria-label="Delete"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg><span>Delete</span></button>
     <button class="m-act" data-act="more" aria-haspopup="menu" aria-expanded="false" title="Options" aria-label="Options"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-more"/></svg><span>Options</span></button>
@@ -124,6 +127,7 @@
     <button data-act="faces" title="Who is this?"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-face"/></svg></button>
     <button data-act="info" title="Info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg></button>
     <button data-act="hide" title="Hide"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eyeoff"/></svg></button>
+    <button data-act="topersonal" title="Move to Personal"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-lock"/></svg></button>
     <button data-act="live" title="Play Live Photo" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-live"/></svg></button>
     <button class="org-only" data-act="split" title="Split here: this photo and every later one become a new event"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-scissors"/></svg></button>
     <button class="org-only" data-act="orgout" title="Leave out of organised/"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg></button>
@@ -302,6 +306,7 @@
 
 <script src="/web/photos.js"></script>
 <script src="/web/organize.js"></script>
+<script src="/web/personal.js"></script>
 <script src="/web/hidden.js"></script>
 <script src="/web/organised.js"></script>
 <script src="/web/memories.js"></script>
