@@ -92,6 +92,7 @@ function smartCard(a, hero) {
     layer.append(img);
     stack.append(layer);
   });
+  const top = stack.lastElementChild;                  // the cover layer (own name: a bare `top` is window.top)
   card.append(stack);
 
   const cap = el("div", "scap");
