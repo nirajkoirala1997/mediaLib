@@ -87,7 +87,7 @@ def _targets(v):
     for t in v:
         if not isinstance(t, dict):
             raise ConfigError("photolib config: each target must be an object")
-        extra = set(t) - {"id", "name", "kind", "path", "volume", "subpath"}
+        extra = set(t) - {"id", "name", "kind", "path", "volume", "subpath", "auto_sync"}
         if extra:
             raise ConfigError(f"photolib config: unknown target key(s) {', '.join(sorted(extra))}")
         for k in ("id", "name", "path"):
@@ -98,6 +98,8 @@ def _targets(v):
         for k in ("volume", "subpath"):
             if k in t and not isinstance(t[k], str):
                 raise ConfigError(f"photolib config: target {k} must be a string")
+        if "auto_sync" in t and not isinstance(t["auto_sync"], bool):
+            raise ConfigError("photolib config: target auto_sync must be true or false")
         if t["id"] in ids or t["name"] in names:
             raise ConfigError(f"photolib config: two targets share the id or name {t['id']!r} / {t['name']!r}")
         ids.add(t["id"])

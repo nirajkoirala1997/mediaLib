@@ -55,7 +55,7 @@
                               crashed), Photos quits (Presence; off with --no-auto-quit). Mac only, like shutdown.
   GET  /api/vaults            Vaults & Mirrors: backup targets with their status, the running job (photolib.mirror)
   GET  /api/vaults/browse     ?path=  subfolders, for picking a target folder; /api/vaults/progress  the running job
-  POST /api/vaults/add        {name, kind, path, import_legacy_watermark?} · /edit {id, name?, path?} · /remove {id}
+  POST /api/vaults/add        {name, kind, path, import_legacy_watermark?} · /edit {id, name?, path?, auto_sync?} · /remove {id}
   POST /api/vaults/sync       {id, dry_run}  Preview or Sync now in the background (409 if busy / not attached)
   POST /api/vaults/cancel     stop it.  All /api/vaults* are Mac only, never from a phone.
   POST /api/move              {ids, dest}  move originals on disk (journaled, never overwrites); progress streams as
@@ -281,6 +281,35 @@ def albums_page():
                 + library_albums.albums(db())
                 + albums.list_albums(db())["albums"])
     return cached_page("albums", build)
+
+
+_backup_due = {"at": 0.0, "v": []}
+
+
+def backup_due(con):
+    """mirror.overdue() for /api/state, polled every few seconds: worked out at most once a minute (it counts
+    changes for old targets). A target that can't be read counts as not due, quietly."""
+    now = time.monotonic()
+    if now - _backup_due["at"] >= 60:
+        try:
+            v = mirror.overdue(con)
+        except Exception:
+            v = []
+        _backup_due.update(at=now, v=v)
+    return _backup_due["v"]
+
+
+BACKUP_EVERY = 30                   # seconds between looks for an auto_sync drive being attached
+
+
+def backup_watch():
+    """Server start, in the background (P3.5): every BACKUP_EVERY s, mirror.auto_tick() syncs an auto_sync target
+    once when its drive is plugged in. Nothing happens unless a target has auto_sync turned on."""
+    def run():
+        while not _stopping.wait(BACKUP_EVERY):
+            if any(t.get("auto_sync") for t in mirror.targets()):
+                mirror.auto_tick(connect)
+    threading.Thread(target=run, daemon=True, name="photolib-backup-watch").start()
 
 
 def warm_pages():
@@ -531,6 +560,7 @@ def _prune_snapshots(snap_dir: Path, pattern: re.Pattern, parse_key, keep: int):
 
 
 def vaults_listing(con):
+    _backup_due["at"] = 0.0                        # the Backups page shows fresh status: so does the sidebar dot
     return {"targets": [{**t, "status": mirror.status(t, con)} for t in mirror.targets()],
             "progress": mirror.progress_state(), "legacy_state": mirror.legacy_path().exists(),
             "lib_dir": config.LIB_DIR}
@@ -1511,6 +1541,8 @@ class Handler(BaseHTTPRequestHandler):
                     "trash": q(f"SELECT count(*) FROM media WHERE {organize.TRASHED} AND content_hash IS NOT NULL"
                                + ("" if p_ok else f" AND NOT ({organize.LOCKED})")),
                     "trash_job": trash_job_state(),
+                    # Backups not synced for a week with changes waiting (P3.5): the Mac only, phones never see targets.
+                    "backup_due": None if self._role() else backup_due(db()),
                     "move_job": move_job_state(),
                     "favourites": q(f"SELECT count(DISTINCT content_hash) FROM media WHERE favourite=1 AND content_hash IS NOT NULL AND {VISIBLE}"),
                     # The Hidden view's count (as hidden_items() lists it); a Guest phone never learns there are any.
@@ -1821,7 +1853,8 @@ class Handler(BaseHTTPRequestHandler):
                                bool(body.get("import_legacy_watermark")), con=db())
                 return self.send_json({"target": t})
             if path == "/api/vaults/edit":
-                return self.send_json({"target": mirror.edit(body.get("id"), body.get("name"), body.get("path"))})
+                return self.send_json({"target": mirror.edit(body.get("id"), body.get("name"), body.get("path"),
+                                                             body.get("auto_sync"))})
             if path == "/api/vaults/remove":
                 return self.send_json(mirror.remove(body.get("id")))
             if path == "/api/vaults/sync":
@@ -3120,6 +3153,7 @@ def main():
         people.BACKGROUND = True                           # People never waits on a recompute (served, then refreshed)
         people.warm()
         warm_pages()                                   # Albums: built once before the first visit
+        backup_watch()                                 # P3.5: auto_sync targets sync when their drive is attached
     _server = ExclusiveHTTPServer((HOST, PORT), Handler)
     _server.daemon_threads = True
     if not waiting and (PORT == 8765 or not PIDFILE.exists()):   # a side server (tests, PHOTOLIB_PORT) doesn't take it over

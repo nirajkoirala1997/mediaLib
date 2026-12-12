@@ -23,7 +23,7 @@ function drawVaults(r, D) {
   info.replaceChildren(el("p", "vlt-intro",
     "Mirror: an exact copy of the library; moves and deletions follow. " +
     "Vault: a keep-forever copy; it never deletes or overwrites, and a changed file is kept beside the old one. " +
-    "Backups only run when you press Sync now."));
+    "Backups run when you press Sync now, or by themselves when the drive is plugged in if you turn that on."));
   cards.classList.add("vlt-cards");
   vltRender();
   vltPoll(D.progress);
@@ -52,6 +52,9 @@ function vltCard(t, p) {
   if (!s.never_synced) meta.push(s.pending_changes ? `${fmtN(s.pending_changes)} change${s.pending_changes === 1 ? "" : "s"} since` : "Up to date");
   if (s.last_verified?.checked) meta.push(`checked ${s.last_verified.ok}/${s.last_verified.checked}`);
   c.append(el("div", "vlt-meta", meta.join(" · ")));
+  if (s.stale) c.append(el("div", "vlt-due", s.days_since == null ? "Never backed up yet. Plug in the drive and press Sync now."
+    : `Last backed up ${fmtN(s.days_since)} days ago, and ${fmtN(s.pending_changes)} change${s.pending_changes === 1 ? " is" : "s are"} waiting.`
+      + (s.attached ? "" : " Plug in the drive to sync.")));
   if (s.last_error) c.append(el("div", "vlt-err", `Last attempt: ${s.last_error}`));
   if (mine && (busy || p.result || p.error)) c.append(vltProgressEl(p));
   const acts = el("div", "vlt-acts");
@@ -61,6 +64,15 @@ function vltCard(t, p) {
   btn("Edit", "", () => { vltForm = { mode: "edit", target: t }; vltRender(); }, busy && mine);
   btn("Remove", "", () => vltRemove(t), busy && mine);
   c.append(acts);
+  // Opt-in (P3.5): sync once each time this drive is attached. Off unless turned on here.
+  const auto = el("label", "vlt-check vlt-auto"), box = el("input");
+  box.type = "checkbox";
+  box.checked = !!t.auto_sync;
+  box.onchange = () => vltAuto(t, box);
+  auto.append(box, el("span", null, t.kind === "mirror"
+    ? "Sync by itself when this drive is plugged in (deletions follow, as with Sync now)"
+    : "Sync by itself when this drive is plugged in"));
+  c.append(auto);
   return c;
 }
 
@@ -74,7 +86,7 @@ function vltProgressEl(p) {
     barEl.append(fill);
     const cancel = el("button", "mx-btn small", "Cancel");
     cancel.onclick = async () => { try { await post("/api/vaults/cancel", {}); } catch (e) { toast(e.message); } };
-    box.append(el("div", null, `${p.dry_run ? "Preview" : "Sync"}: ${p.step || "…"}${p.total ? ` · ${fmtN(p.done)} of ${fmtN(p.total)}` : ""}`), barEl, cancel);
+    box.append(el("div", null, `${p.dry_run ? "Preview" : p.auto ? "Automatic sync" : "Sync"}: ${p.step || "…"}${p.total ? ` · ${fmtN(p.done)} of ${fmtN(p.total)}` : ""}`), barEl, cancel);
   } else if (p.error) {
     box.append(el("div", "vlt-err", p.error === "cancelled" ? "Cancelled." : `Failed: ${p.error}`));
   } else if (p.result) {
@@ -125,6 +137,27 @@ function vltPoll(p) {
       vltPoll(q);
     } catch { vltPoll(p); }
   }, 700);
+}
+
+async function vltAuto(t, box) {
+  const on = box.checked;
+  if (on && t.kind === "mirror" && !(await ask("Sync this mirror by itself?",
+    `<p>Each time ${vltEsc(t.name)} is plugged in, it is made an exact copy of the library, without asking. ` +
+    "Files no longer in the library are deleted from it.</p>", "Turn on"))) { box.checked = false; return; }
+  try {
+    const r = await post("/api/vaults/edit", { id: t.id, auto_sync: on });
+    t.auto_sync = !!r.target?.auto_sync;
+    toast(on ? `${t.name} syncs by itself when plugged in` : `${t.name} syncs only when you press Sync now`);
+  } catch (e) { box.checked = !on; toast(e.message); }
+}
+
+function vltDue(due) {
+  const a = document.querySelector('.sb-views a[data-view="vaults"]');
+  if (!a) return;
+  const list = Array.isArray(due) ? due : [];
+  a.classList.toggle("due", list.length > 0);
+  a.title = list.length ? `Vaults & Mirrors · backup overdue: ${list.map(d => d.days == null ? `${d.name} (never synced)`
+    : `${d.name} (${d.days} days)`).join(", ")}` : "Vaults & Mirrors";
 }
 
 async function vltRemove(t) {

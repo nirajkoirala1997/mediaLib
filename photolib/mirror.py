@@ -12,7 +12,10 @@ gets <target>/<data folder name>/config.json, so it can be opened as the library
 A target folder holds `.photolib-target.json` ({id, kind}): a sync only writes where that marker matches.
 Targets live in config.json ("targets"); per-target sync state in <ROOT>/mirror_state/<id>.json. The legacy
 <ROOT>/mirror_state.json holds the lowest watermark across mirrors, which purge.py checks before emptying the Trash.
-Syncs only run when asked (Preview = dry run, Sync now), one at a time, in a background thread.
+Syncs run when asked (Preview = dry run, Sync now), one at a time, in a background thread. A target with
+"auto_sync": true (off unless turned on per target, P3.5) also syncs once each time its drive is attached:
+auto_tick(), called by the server's backup watcher; the marker check (locate) still decides where it may write.
+A target not synced for STALE_DAYS that has changes waiting is "stale": the Backups page and sidebar remind you.
 """
 import datetime
 import json
@@ -35,6 +38,7 @@ VOLUMES = None                      # tests: a folder whose subfolders stand for
 WINDOW = 2                          # seconds of mtime slack (FAT stores 2 s steps)
 VERIFY_N = 20
 SKIP_NAMES = {MARKER, ".DS_Store", "Thumbs.db", "desktop.ini"}
+STALE_DAYS = 7                      # a backup older than this, with changes waiting, gets a reminder
 
 
 class MirrorError(ValueError):
@@ -259,8 +263,15 @@ def add(name, kind, path, import_legacy_watermark=False, con=None):
     return t
 
 
-def edit(tid, name=None, path=None):
+def edit(tid, name=None, path=None, auto_sync=None):
     t = find(tid)
+    if auto_sync is not None:
+        if not isinstance(auto_sync, bool):
+            raise MirrorError("auto_sync must be true or false")
+        if auto_sync:
+            t["auto_sync"] = True
+        else:
+            t.pop("auto_sync", None)                # off is the default: no key at all
     if name is not None:
         t["name"] = _clean_name(name, tid)
     if path is not None and _real(path) != _real(t["path"]):
@@ -326,11 +337,14 @@ def status(t, con):
         new = con.execute("SELECT count(*) FROM media WHERE id > ? AND content_hash IS NOT NULL", (lmid,)).fetchone()[0]
         edited = con.execute("SELECT count(*) FROM media WHERE id <= ? AND mtime_ns > ? AND content_hash IS NOT NULL",
                              (lmid, int(((lsa or 0) + WINDOW) * 1e9))).fetchone()[0] if lsa else 0   # WINDOW: exFAT/OS rounding
+    pending = moves + new + edited
+    age = None if lsa is None else max(0, int((time.time() - lsa) // 86400))
     return {"attached": root is not None, "resolved_path": str(root) if root else None,
+            "days_since": age, "stale": bool(pending) and (age is None or age >= STALE_DAYS),
             "last_sync_at": lsa, "last_move_id": lm, "last_media_id": lmid,
             "last_verified": st.get("last_verified"), "last_error": st.get("last_error"),
             "last_result": st.get("last_result"), "never_synced": lsa is None,
-            "pending_changes": moves + new + edited,
+            "pending_changes": pending,
             "pending": {"moves": moves, "new": new, "edited": edited}}
 
 
@@ -338,7 +352,7 @@ def status(t, con):
 
 _run_lock = threading.Lock()                  # one sync at a time, however it was started
 _job_lock = threading.Lock()
-_job = {"running": False, "target_id": None, "dry_run": False, "step": None, "done": 0, "total": 0,
+_job = {"running": False, "target_id": None, "dry_run": False, "auto": False, "step": None, "done": 0, "total": 0,
         "error": None, "result": None, "started_at": None, "finished_at": None}
 _cancel = threading.Event()
 _thread = None
@@ -354,7 +368,58 @@ def _set(**kw):
         _job.update(kw)
 
 
-def start(tid, dry_run=False, connect=None):
+def overdue(con):
+    """[{id, name, days}] for stale targets (status()["stale"]). Cheap for the rest: only targets whose last sync
+    is old (or never) get their pending changes counted. days is None for one never synced."""
+    out, now = [], time.time()
+    for t in targets():
+        lsa = read_state(t["id"]).get("last_sync_at")
+        if lsa is not None and now - lsa < STALE_DAYS * 86400:
+            continue
+        s = status(t, con)
+        if s["stale"]:
+            out.append({"id": t["id"], "name": t["name"], "days": s["days_since"]})
+    return out
+
+
+_seen_attached = set()                        # auto_tick: targets already attached (synced or skipped) this time
+
+
+def auto_tick(connect):
+    """Start an automatic sync for an auto_sync target whose drive has just been attached (or was attached when
+    the server started). Once per attach: unplug and plug in again for another. A target with nothing to copy is
+    only marked as seen. Returns the target id it started, or None. While another sync runs it waits for a later
+    tick. Never raises (it runs in a background loop)."""
+    for t in targets():
+        try:
+            if locate(t) is None:
+                _seen_attached.discard(t["id"])
+                continue
+            if t["id"] in _seen_attached:
+                continue
+            if not t.get("auto_sync"):
+                _seen_attached.add(t["id"])           # turning it on later waits for the next attach
+                continue
+            if progress_state()["running"]:
+                return None
+            con = connect()
+            try:
+                s = status(t, con)
+            finally:
+                con.close()
+            _seen_attached.add(t["id"])
+            if not s["pending_changes"] and not s["never_synced"]:
+                continue
+            start(t["id"], connect=connect, auto=True)
+            return t["id"]
+        except Busy:
+            return None
+        except Exception:
+            _seen_attached.add(t["id"])               # a broken target is not retried every minute
+    return None
+
+
+def start(tid, dry_run=False, connect=None, auto=False):
     global _thread
     t = find(tid)
     if locate(t) is None:
@@ -362,7 +427,7 @@ def start(tid, dry_run=False, connect=None):
     with _job_lock:
         if _job["running"]:
             raise Busy("a backup is already running")
-        _job.update(running=True, target_id=tid, dry_run=bool(dry_run), step="starting", done=0, total=0,
+        _job.update(running=True, target_id=tid, dry_run=bool(dry_run), auto=bool(auto), step="starting", done=0, total=0,
                     error=None, result=None, started_at=time.time(), finished_at=None)
     _cancel.clear()
     connect = connect or _db.connect

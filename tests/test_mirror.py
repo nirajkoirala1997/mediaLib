@@ -431,6 +431,71 @@ class PurgeGuard(Base):
         self.assertIsInstance(st["last_media_id"], int)
 
 
+class Reminders(Base):
+    """P3.5: stale targets, opt-in auto sync once per attach."""
+    def wait(self):
+        for _ in range(300):
+            if not P.mirror.progress_state()["running"]:
+                return
+            time.sleep(0.05)
+
+    def test_stale_and_overdue(self):
+        M = P.mirror
+        t = M.add("Week", "vault", str(self.fresh("stale")))
+        s = M.status(t, self.db)
+        self.assertTrue(s["stale"])                                  # never synced, files waiting
+        self.assertIsNone(s["days_since"])
+        self.assertEqual(M.overdue(self.db), [{"id": t["id"], "name": "Week", "days": None}])
+        st = M.read_state(t["id"])
+        M.write_state(t["id"], {**st, "last_sync_at": time.time() - 2 * 86400,
+                                "last_move_id": 10 ** 9, "last_media_id": 10 ** 9})
+        self.assertFalse(M.status(t, self.db)["stale"])              # recent
+        self.assertEqual(M.overdue(self.db), [])
+        M.write_state(t["id"], {**st, "last_sync_at": time.time() - 9 * 86400, "last_move_id": 0, "last_media_id": 0})
+        s = M.status(t, self.db)
+        self.assertEqual((s["days_since"], s["stale"]), (9, True))   # a week old, with changes waiting
+        self.assertEqual(M.overdue(self.db)[0]["days"], 9)
+
+    def test_auto_sync_flag_is_off_by_default_and_saved(self):
+        M = P.mirror
+        t = M.add("Auto", "vault", str(self.fresh("flag")))
+        self.assertNotIn("auto_sync", t)
+        self.assertTrue(M.edit(t["id"], auto_sync=True)["auto_sync"])
+        self.assertTrue(json.loads((SB / "photolib/config.json").read_text())["targets"][0]["auto_sync"])
+        self.assertNotIn("auto_sync", M.edit(t["id"], auto_sync=False))
+        with self.assertRaises(M.MirrorError):
+            M.edit(t["id"], auto_sync="yes")
+        with self.assertRaises(P.config.ConfigError):
+            P.config.read_dict({**CONFIG, "targets": [{"id": "a", "name": "A", "kind": "vault", "path": "/x", "auto_sync": 1}]})
+
+    def test_auto_tick_syncs_once_per_attach(self):
+        M = P.mirror
+        M._seen_attached.clear()
+        p = self.fresh("tick")
+        off = M.add("Manual", "vault", str(self.fresh("manual")))
+        t = M.add("Plugged", "vault", str(p))
+        self.assertIsNone(M.auto_tick(P.db.connect))                 # auto_sync off everywhere: nothing runs
+        self.assertIsNone(M.read_state(t["id"]).get("last_sync_at"))
+        M.edit(t["id"], auto_sync=True)
+        self.assertIsNone(M.auto_tick(P.db.connect))                 # already attached when turned on: waits for a re-plug
+        M._seen_attached.discard(t["id"])                            # as after unplugging
+        self.assertEqual(M.auto_tick(P.db.connect), t["id"])
+        self.wait()
+        self.assertTrue(M.progress_state()["auto"])
+        self.assertIsNone(M.progress_state()["error"])
+        self.assertIsNotNone(M.read_state(t["id"]).get("last_sync_at"))
+        self.assertTrue((p / LIB).is_dir())
+        self.assertIsNone(M.auto_tick(P.db.connect))                 # still attached: not again
+        self.assertIsNone(M.read_state(off["id"]).get("last_sync_at"))
+        marker = (p / M.MARKER).read_text()
+        (p / M.MARKER).unlink()                                      # unplugged (or the marker isn't ours)
+        self.assertIsNone(M.auto_tick(P.db.connect))
+        self.assertNotIn(t["id"], M._seen_attached)
+        (p / M.MARKER).write_text(marker)                            # plugged in again, nothing new to copy
+        self.assertIsNone(M.auto_tick(P.db.connect))
+        self.assertIn(t["id"], M._seen_attached)
+
+
 class Endpoints(Base):
     def get(self, path):
         with urllib.request.urlopen(f"http://127.0.0.1:{PORT}{path}", timeout=10) as r:
