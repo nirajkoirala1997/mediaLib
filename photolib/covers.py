@@ -121,7 +121,7 @@ def reset():
 
 def _state_key(db, ck):
     f = db.execute("SELECT count(*), max(id), total(coalesce(person_id, 0)), total(length(source)) FROM face").fetchone()
-    p = db.execute("SELECT count(*), max(id), group_concat(auto || coalesce(name, '')) FROM person").fetchone()
+    p = db.execute("SELECT count(*), max(id), group_concat(auto || hidden || coalesce(name, '')) FROM person").fetchone()
     lk = db.execute("SELECT count(*), total(paper) FROM look").fetchone()
     q = db.execute("SELECT count(*), total(media_id * 7 + proposal_id), (SELECT max(id) FROM proposal) FROM proposal_item").fetchone()
     path = db.execute("PRAGMA database_list").fetchone()[2]

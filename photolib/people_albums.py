@@ -41,7 +41,7 @@ def _now():
 
 
 def _named(db):
-    return {r[0]: r[1] for r in db.execute("SELECT id, name FROM person WHERE coalesce(auto, 0) = 0")}
+    return {r[0]: r[1] for r in db.execute("SELECT id, name FROM person WHERE coalesce(auto, 0) = 0 AND hidden = 0")}
 
 
 def _base(db):
