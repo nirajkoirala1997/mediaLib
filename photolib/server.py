@@ -58,6 +58,9 @@
   POST /api/vaults/add        {name, kind, path, import_legacy_watermark?} · /edit {id, name?, path?, auto_sync?} · /remove {id}
   POST /api/vaults/sync       {id, dry_run}  Preview or Sync now in the background (409 if busy / not attached)
   POST /api/vaults/cancel     stop it.  All /api/vaults* are Mac only, never from a phone.
+  GET  /api/settings          folder roles from config.json and the library's top folders (photolib.settings)
+  POST /api/settings          {sources?, handmade?, inbox_dir?, auto_organise?}  save; /api/settings/regroup  refresh
+                              the proposals after that. Mac only, never from a phone.
   POST /api/move              {ids, dest}  move originals on disk (journaled, never overwrites); progress streams as
                               "move_job" on /api/state
   POST /api/folders/move/preview {paths, dest, new_folder?}  what moving those folders would do (nothing touched)
@@ -1519,6 +1522,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_file(path, "image/jpeg", "private, max-age=86400", download=name)
             if path == "/api/vaults":
                 return self.send_json(vaults_listing(db()))
+            if path == "/api/settings":
+                from . import settings
+                return self.send_json(settings.view())
             if path == "/api/vaults/progress":
                 return self.send_json(mirror.progress_state())
             if path == "/api/vaults/browse":
@@ -1899,6 +1905,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"ok": True})
             elif path.startswith("/api/vaults/"):
                 self._vaults(path, body)
+            elif path in ("/api/settings", "/api/settings/regroup"):
+                from . import settings
+                try:
+                    self.send_json(settings.save(body) if path == "/api/settings" else settings.regroup(db()))
+                except settings.SettingsError as e:
+                    self.send_err(400, str(e))
             elif path == "/api/move/preview":
                 self.send_json(organize.move_preview(db(), body.get("ids") or [], body.get("dest"), body.get("new_folder")))
             elif path == "/api/move":

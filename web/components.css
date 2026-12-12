@@ -232,6 +232,10 @@ button.pp-pill[aria-pressed="true"] { background: var(--chip-on-bg); border-colo
 .vlt-bar i { display: block; height: 100%; background: var(--accent); transition: width var(--dur-3) var(--ease); }
 .vlt-bar.busy i { animation: vlt-slide 1.2s ease-in-out infinite; }
 @keyframes vlt-slide { from { transform: translateX(-100%); } to { transform: translateX(1250%); } }
+.stg-rows { display: flex; flex-direction: column; gap: 6px; }
+.stg-row { display: flex; align-items: center; gap: 12px; }
+.stg-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+.stg-row select { flex: none; width: 230px; }
 .vlt-none { color: var(--ink-3); font-size: 13.5px; padding: 18px 0; }
 .vlt-form { gap: 10px; }
 .vlt-row { display: flex; align-items: center; gap: 10px; }

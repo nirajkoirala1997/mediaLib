@@ -74,7 +74,8 @@ function route(hash = location.hash) {           // a link's hash too: the hover
   if (h === "trash") return { view: "trash" };
   if (h === "hidden") return { view: "hidden" };                       // hidden photos (hidden.js), Mac + Admin
   if (h === "personal") return { view: "personal" };                   // password-locked (personal.js), Mac + Admin
-  if (h === "vaults") return { view: "vaults", folder: "VLT" };        // Vaults & Mirrors (vaults.js, desktop only)
+  if (h === "vaults") return { view: "vaults", folder: "VLT" };
+  if (h === "settings") return { view: "settings", folder: "STG" };      // Settings (settings.js, desktop only)        // Vaults & Mirrors (vaults.js, desktop only)
   if (h === "organised" || h.startsWith("organised/")) return { view: "organised", mode: "tree", opath: h.slice(10), folder: ORG_ROOT + (h.length > 10 ? h.slice(9) : "") };
   if (h === "organised-check") return { view: "organised", mode: "check", folder: ORG_ROOT + ":check" };
   if (h === "organised-empty") return { view: "organised", mode: "empty", folder: ORG_ROOT + ":empty" };
@@ -96,6 +97,7 @@ const dataURL = r => r.view === "folders" ? `/api/timeline?folder=${encodeURICom
   : r.view === "people" ? (r.personId ? `/api/people/${encodeURIComponent(r.personId)}` : "/api/people")
   : r.view === "search" ? `/api/search?q=${encodeURIComponent(r.q)}${localStorage.clipModel ? "&model=" + encodeURIComponent(localStorage.clipModel) : ""}${dateQuery()}`
   : r.view === "vaults" ? "/api/vaults"
+  : r.view === "settings" ? "/api/settings"
   : r.view === "hidden" ? "/api/hidden"
   : r.view === "personal" ? "/api/personal"
   : r.view === "unreadable" ? "/api/unreadable"
@@ -120,7 +122,7 @@ const fetchData = async r => {
     return Object.assign(NO_ITEMS(), { error: msg });
   }
   const j = await res.json();
-  return (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId) || r.view === "vaults"
+  return (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId) || r.view === "vaults" || r.view === "settings"
     ? Object.assign(NO_ITEMS(), j) : j;
 };
 
@@ -196,6 +198,7 @@ function vcWarm() {
 function countLabel(r, D) {
   if (r.view === "library") return "";
   if (r.view === "places") return plCount(r, D);
+  if (r.view === "settings") return "";
   if (r.view === "vaults") return `${fmtN(D.targets?.length || 0)} backup${(D.targets?.length || 0) === 1 ? "" : "s"}`;
   if (r.view === "trash") {
     const bytes = (D.batches || []).reduce((a, b) => a + b.bytes, 0);
@@ -545,12 +548,12 @@ async function load() {
     if (!LB.el.hidden) closeLB(true);
     if (key !== curKey) { SEL.clear(); FSEL.clear(); selChanged(); }   // selection belongs to one view
     for (const a of document.querySelectorAll("#views a")) a.classList.toggle("on", a.dataset.view === r.view);
-    $("#fold").hidden = r.view !== "folders" && r.view !== "organised" && r.view !== "memories" && r.view !== "albums" && r.view !== "people" && r.view !== "vaults" && r.view !== "places";
-    $("#fold .cards").classList.toggle("vlt-cards", r.view === "vaults");
+    $("#fold").hidden = r.view !== "folders" && r.view !== "organised" && r.view !== "memories" && r.view !== "albums" && r.view !== "people" && r.view !== "vaults" && r.view !== "settings" && r.view !== "places";
+    $("#fold .cards").classList.toggle("vlt-cards", r.view === "vaults" || r.view === "settings");
     const plRoot = r.view === "places" && !r.country && !r.area;       // Places: map and cards only
     const perLocked = r.view === "personal" && !!D.locked;              // Personal's lock screen: nothing to filter
-    $("#filters").hidden = plRoot || perLocked || r.view === "vaults" || r.view === "trash" || r.view === "organised" || r.view === "memories" || r.view === "library" || (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId);
-    sDates.hidden = plRoot || perLocked || r.view === "vaults" || r.view === "trash" || r.view === "organised" || r.view === "memories" || r.view === "library" || (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId);   // date filter doesn't apply there
+    $("#filters").hidden = plRoot || perLocked || r.view === "vaults" || r.view === "settings" || r.view === "trash" || r.view === "organised" || r.view === "memories" || r.view === "library" || (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId);
+    sDates.hidden = plRoot || perLocked || r.view === "vaults" || r.view === "settings" || r.view === "trash" || r.view === "organised" || r.view === "memories" || r.view === "library" || (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId);   // date filter doesn't apply there
     if (sDates.hidden) closeDates();
     syncDates();
     if (fClear) fClear.hidden = !hasFilter();
@@ -561,7 +564,8 @@ async function load() {
     if (r.view === "albums") drawAlbums(r, D);
     if (r.view === "people") drawPeople(r, D);
     if (r.view === "places") plDrawPage(r, D);
-    if (r.view === "vaults" && typeof drawVaults === "function") drawVaults(r, D);   // not loaded on the phone
+    if (r.view === "vaults" && typeof drawVaults === "function") drawVaults(r, D);
+    if (r.view === "settings" && typeof drawSettings === "function") drawSettings(r, D);   // not loaded on the phone
     S.view = r.view;
     S.rawD = D;
     const FD = filterData(D);
@@ -587,7 +591,7 @@ async function load() {
     emptyState(r, D);
     if (r.view === "search") syncSearch(r, D);
     else if (document.activeElement !== searchBox) searchBox.value = "";
-    $("#empty").hidden = S.n > 0 || r.view === "vaults" || r.view === "folders" || r.view === "organised" || r.view === "library"
+    $("#empty").hidden = S.n > 0 || r.view === "vaults" || r.view === "settings" || r.view === "folders" || r.view === "organised" || r.view === "library"
       || (r.view === "memories" && ((D.on_this_day?.length || 0) + (D.events?.length || 0) > 0))
       || (r.view === "albums" && !r.albumId && (D.albums?.length || 0) > 0)
       || (plRoot && (D.places?.count || 0) > 0)
