@@ -1555,7 +1555,7 @@ scrub.addEventListener("pointerleave", () => { $(".tip", scrub).hidden = true; }
 /* ---------- lightbox (keys/flow adapted from claude-photo-sorter app.js, MIT) ---------- */
 const LB = { el: $(".lightbox"), i: -1, info: localStorage.info === "1", pairId: null, livePlaying: false,
              zoom: false, panX: 0, panY: 0, slideTimer: 0 };
-const lbMedia = $(".media", LB.el), lbInfo = $(".info", LB.el);
+const lbMedia = $(".media", LB.el), lbInfo = $(".info", LB.el), lbStrip = $(".lb-strip", LB.el);
 
 const tileImg = i => space.querySelector(`.tile[data-i="${i}"] img`);
 const HERO = "photo";
@@ -1636,6 +1636,7 @@ function clearLBVideo() {
 function makeLBVideo(mediaId, { poster = null, live = false, guard }) {
   const vid = el("video");
   vid.controls = vid.autoplay = vid.playsInline = true;
+  vid.addEventListener("focus", () => vid.blur());   // the viewer's keys (Space, m, ← →) drive it, never twice
   if (poster) vid.poster = poster;
   let note = null;
   const setNote = text => {
@@ -1695,8 +1696,43 @@ function closeLB(quiet) {
 }
 
 // The photo gets the height the button bar leaves (the bar can wrap on a narrow window or with Info open).
-new ResizeObserver(([e]) => LB.el.style.setProperty("--lbbar", `${Math.ceil(e.target.getBoundingClientRect().height)}px`))
-  .observe($(".bar", LB.el));
+// The filmstrip above the bar counts too (0 when hidden, as on the phone).
+const lbBar = $(".bar", LB.el);
+const lbChrome = new ResizeObserver(() => LB.el.style.setProperty("--lbbar",
+  `${Math.ceil(lbBar.getBoundingClientRect().height + lbStrip.getBoundingClientRect().height)}px`));
+lbChrome.observe(lbBar);
+lbChrome.observe(lbStrip);
+
+/* ---------- filmstrip (P3.8): thumbnails around the current photo, click one to go there; desktop only ---------- */
+const STRIP_SIDE = 15;                  // photos each side of the current one
+function paintStrip(i) {
+  lbStrip.hidden = S.n < 2 || document.body.classList.contains("mobile");
+  if (lbStrip.hidden) return lbStrip.replaceChildren();
+  const { v, ok } = S.D, cells = [];
+  for (let j = Math.max(0, i - STRIP_SIDE), end = Math.min(S.n, i + STRIP_SIDE + 1); j < end; j++) {
+    const c = el("button", `lb-cell${j === i ? " on" : ""}${v[j] ? " vid" : ""}`);
+    c.type = "button";
+    c.tabIndex = -1;                    // the arrow keys already step; Tab stays on the bar's buttons
+    c.dataset.strip = j;
+    c.setAttribute("aria-label", `${v[j] ? "Video" : "Photo"} ${fmtN(j + 1)} of ${fmtN(S.n)}`);
+    if (j === i) c.setAttribute("aria-current", "true");
+    if (ok[j] === 1) {
+      const im = new Image();
+      im.alt = ""; im.decoding = "async"; im.src = thumbURL(j);
+      c.append(im);
+    }
+    cells.push(c);
+  }
+  lbStrip.replaceChildren(...cells);
+  const cur = lbStrip.querySelector(".on");
+  if (cur) lbStrip.scrollLeft = cur.offsetLeft + cur.offsetWidth / 2 - lbStrip.clientWidth / 2;
+}
+
+// Video keys (P3.8): skip within the playing video; clamp to its length when it is known.
+function seekLBVideo(vid, d) {
+  const end = Number.isFinite(vid.duration) ? vid.duration : Infinity;
+  vid.currentTime = Math.max(0, Math.min(end, vid.currentTime + d));
+}
 
 function paintRating(fav, rating) {
   const fb = $("[data-act=fav]", LB.el);
@@ -1777,6 +1813,7 @@ function show(i, ready, placeholder = false) {
     lbMedia.replaceChildren(el("p", "lb-note", "This file couldn't be read."));
   }
 
+  paintStrip(i);
   prefetchAround(i);
   loadInfo(i);
 }
@@ -2100,6 +2137,8 @@ async function rotateCurrent(delta = 90) {      // 90 = Rotate Right (clockwise)
 }
 
 LB.el.addEventListener("click", e => {
+  const cell = e.target.closest("[data-strip]");
+  if (cell) return show(+cell.dataset.strip);
   const star = e.target.closest("[data-star]")?.dataset.star;
   if (star) {
     const cur = S.D.r?.[LB.i] || 0;
@@ -2200,6 +2239,19 @@ function syncSearch(r, D) {
 document.addEventListener("keydown", e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (!LB.el.hidden) {
+    if (e.target.closest?.(LB_TYPING)) return;   // typing in a dialog over the viewer (Move to…, album name) is just typing
+    const vid = lbMedia.querySelector("video");
+    if (e.key === " ") {                // Space plays or pauses a video, and never scrolls the grid behind or presses a button
+      e.preventDefault();
+      if (vid) vid.paused ? vid.play().catch(() => {}) : vid.pause();
+      return;
+    }
+    if (vid && e.key === "m") { vid.muted = !vid.muted; e.preventDefault(); return; }   // ⇧M still moves (organize.js)
+    if (vid && S.D.v[LB.i] && !e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      seekLBVideo(vid, e.key === "ArrowLeft" ? -5 : 5);                                   // ⇧← ⇧→ step instead
+      e.preventDefault();
+      return;
+    }
     if (e.key === "ArrowLeft") { show(LB.i - 1); e.preventDefault(); }
     else if (e.key === "ArrowRight") { show(LB.i + 1); e.preventDefault(); }
     else if (e.key === "Escape") closeLB(false);
@@ -2219,6 +2271,12 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape" || e.key === "Backspace") { if (goUp()) e.preventDefault(); }
   else if (e.key === "+" || e.key === "=") setZoom(S.zoom + 1);
   else if (e.key === "-") setZoom(S.zoom - 1);
+});
+
+// Space activates a focused button on keyup: in the viewer it belongs to the video (above), never to the bar.
+const LB_TYPING = "input, textarea, select, [contenteditable]";
+document.addEventListener("keyup", e => {
+  if (e.key === " " && !LB.el.hidden && !e.target.closest?.(`${LB_TYPING}, .mx-menu`)) e.preventDefault();
 });
 
 /* ---------- the computer Photos runs on (GET /api/state "platform"): wording, shortcuts, reveal buttons ----------

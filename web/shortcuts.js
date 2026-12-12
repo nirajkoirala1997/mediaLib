@@ -28,6 +28,13 @@ const SHORTCUTS = [
     ["M", "Move to…"],
     ["TRASH", "Move to Trash"],
   ]],
+  ["Videos in the viewer", [
+    ["Space", "Play / pause"],
+    ["M", "Mute"],
+    ["← →", "Back / forward 5 s"],
+    ["⇧← ⇧→", "Previous / next"],
+    ["⇧M", "Move to…"],
+  ]],
   ["Stories", [
     ["Space", "Pause / play"],
     ["← →", "Previous / next"],

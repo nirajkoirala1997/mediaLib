@@ -933,6 +933,7 @@ document.addEventListener("keydown", e => {
     e.preventDefault(); e.stopImmediatePropagation(); undoMove(); return;
   }
   if (!LB.el.hidden) {                                   // in the viewer: M moves this photo
+    if (e.key === "m" && lbMedia.querySelector("video")) return;   // in a video, m mutes (photos.js); ⇧M moves
     if (e.key.toLowerCase() === "m" && !mod && !readOnly()) { e.preventDefault(); e.stopImmediatePropagation(); openPicker([S.D.id[LB.i]]); }
     return;
   }
