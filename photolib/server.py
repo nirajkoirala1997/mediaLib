@@ -219,6 +219,83 @@ def close_db():
         con.close()
 
 
+_PAGES, _PAGES_LOCK, _PAGES_BUILDING = {}, threading.Lock(), {}
+
+
+def _pages_pins():
+    return people._cache.get("val"), covers._CLIP.get("latest", (0, None))[1]
+
+
+def _pages_key(con, pins):
+    """What /api/albums and /api/people depend on, without building them: every commit (from any thread or
+    process) changes library.db or its -wal file, the face and image vectors are files too, "Recently added" and
+    the like move with the day, and two results are refreshed in memory in the background (People suggestions,
+    CLIP cover scores) — those by identity. None: not cacheable (an in-memory database)."""
+    path = con.execute("PRAGMA database_list").fetchone()[2]
+    if not path:
+        return None
+    files = [Path(path), Path(path + "-wal")]
+    for root in dict.fromkeys((Path(path).parent / "vectors", ROOT / "vectors")):
+        files += sorted(root.glob("*/*.npy"))
+    stats = []
+    for f in files:
+        try:
+            st = f.stat()
+            stats.append((str(f), st.st_mtime_ns, st.st_size))
+        except OSError:
+            stats.append((str(f), None))
+    return tuple(stats), time.strftime("%Y-%m-%d %z"), tuple(map(id, pins))
+
+
+def cached_page(name, build):
+    """build(), reused while _pages_key() holds: the Albums page took 1–3 s on every visit (13 s cold) and
+    People 0.3 s, though nothing had changed in between. The objects behind the identities are kept with the
+    entry, so an id can't be reused by a new object while it is cached. Callers must not change what it returns."""
+    if _pages_key(db(), ()) is None:
+        return build()
+    with _PAGES_LOCK:
+        building = _PAGES_BUILDING.setdefault(name, threading.Lock())
+    with building:                     # one build at a time: a second visit (or the startup warm-up) waits for it
+        pins = _pages_pins()
+        key = _pages_key(db(), pins)
+        with _PAGES_LOCK:
+            hit = _PAGES.get(name)
+        if hit is not None and hit[0] == key:
+            return hit[1]
+        val = build()
+        with _PAGES_LOCK:
+            _PAGES[name] = (key, val, pins)
+        return val
+
+
+def albums_page():
+    """Every album card for /api/albums: the automatic ones (Best of, people, occasions, places, library), then
+    the user's own. Cached by cached_page()."""
+    from . import best_album, library_albums, occasion_score, people_albums, places
+
+    def build():
+        best = best_album.albums(db())                  # automatic albums (Best of, Dashain) first
+        return (best + people_albums.albums(db(), [a["cover"] for a in best])
+                + occasion_score.albums(db())
+                + places.albums(db())
+                + library_albums.albums(db())
+                + albums.list_albums(db())["albums"])
+    return cached_page("albums", build)
+
+
+def warm_pages():
+    """Server start, in the background: build the Albums page once (scores, face grouping and all), so its first
+    visit is served from the cache. Best effort: a failure only means that visit is slow."""
+    def run():
+        try:
+            albums_page()
+        except Exception:
+            pass
+        finally:
+            close_db()
+    threading.Thread(target=run, daemon=True, name="photolib-pages-warm").start()
+
+
 def timeline(fav_only=False, extra="", args=(), order="taken_ms IS NULL, taken_ms DESC, rel_path DESC"):
     # One tile per unique content: many files exist at two or more paths. The
     # representative is the alphabetically first path ("Photos from 2019" beats "...2026").
@@ -1470,13 +1547,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/recent":
                 return self.send_json(added_today())
             if path == "/api/albums":
-                from . import best_album, face_quality, faces, library_albums, occasion_score, people_albums, places
-                best = best_album.albums(db())                  # automatic albums (Best of, Dashain) first
-                return self.send_json({"albums": best + people_albums.albums(db(), [a["cover"] for a in best])
-                                       + occasion_score.albums(db())
-                                       + places.albums(db())
-                                       + library_albums.albums(db())
-                                       + albums.list_albums(db())["albums"],
+                from . import face_quality, faces
+                return self.send_json({"albums": albums_page(),
                                        # faces found but never scored: the page says why there's no Best of
                                        "quality_missing": faces.has_models() and face_quality.missing()})
             if parts[:2] == ["api", "albums"] and len(parts) == 3 and parts[2].startswith("best-"):
@@ -1518,7 +1590,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_err(404, str(e))
             if path == "/api/people":
                 from . import faces                             # the empty state says why there are none yet
-                return self.send_json({**people.list_people(db()), "face_models": faces.has_models()})
+                return self.send_json({**cached_page("people", lambda: people.list_people(db())),
+                                       "face_models": faces.has_models()})
             if parts[:2] == ["api", "people"] and len(parts) == 3 and parts[2].isdigit():
                 try:
                     return self.send_json(people.get_person(db(), int(parts[2])))
@@ -3046,8 +3119,7 @@ def main():
                 IMPORTER.add(mid)
         people.BACKGROUND = True                           # People never waits on a recompute (served, then refreshed)
         people.warm()
-        from . import best_album
-        best_album.warm()                              # Albums: scores and face grouping cached before the first visit
+        warm_pages()                                   # Albums: built once before the first visit
     _server = ExclusiveHTTPServer((HOST, PORT), Handler)
     _server.daemon_threads = True
     if not waiting and (PORT == 8765 or not PIDFILE.exists()):   # a side server (tests, PHOTOLIB_PORT) doesn't take it over

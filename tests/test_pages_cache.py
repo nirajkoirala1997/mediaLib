@@ -1,0 +1,64 @@
+"""server.cached_page: /api/albums and /api/people are reused until the library changes."""
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from photolib import people, server
+
+
+class PagesCacheTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        con = sqlite3.connect(str(Path(self.tmp.name) / "library.db"), check_same_thread=False)
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("CREATE TABLE t (x)")
+        con.commit()
+        self.con = con
+        self.addCleanup(con.close)
+        server._local.con = con
+        self.addCleanup(server._local.__dict__.pop, "con", None)
+        server._PAGES.clear()
+        self.addCleanup(server._PAGES.clear)
+        self.builds = 0
+
+    def build(self):
+        self.builds += 1
+        return [{"n": self.con.execute("SELECT count(*) FROM t").fetchone()[0]}]
+
+    def test_reused_until_a_write(self):
+        self.assertEqual(server.cached_page("albums", self.build), [{"n": 0}])
+        self.assertEqual(server.cached_page("albums", self.build), [{"n": 0}])
+        self.assertEqual(self.builds, 1)
+        self.con.execute("INSERT INTO t VALUES (1)")
+        self.con.commit()
+        self.assertEqual(server.cached_page("albums", self.build), [{"n": 1}])
+        self.assertEqual(self.builds, 2)
+
+    def test_pages_are_separate(self):
+        server.cached_page("albums", self.build)
+        server.cached_page("people", self.build)
+        self.assertEqual(self.builds, 2)
+
+    def test_background_refresh_counts(self):
+        """People suggestions are swapped in memory, with no write: the page must be built again."""
+        old = people._cache.get("val")
+        self.addCleanup(people._cache.__setitem__, "val", old)
+        server.cached_page("people", self.build)
+        people._cache["val"] = ({}, [])
+        server.cached_page("people", self.build)
+        self.assertEqual(self.builds, 2)
+
+    def test_in_memory_database_never_cached(self):
+        mem = sqlite3.connect(":memory:")
+        self.addCleanup(mem.close)
+        server._local.con = mem
+        bump = lambda: setattr(self, "builds", self.builds + 1)
+        server.cached_page("albums", bump)
+        server.cached_page("albums", bump)
+        self.assertEqual(self.builds, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
