@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#121215">
 <title>Photos</title>
-<script>document.documentElement.dataset.theme = /^(dark|oled|light|warm|slate)$/.test(localStorage.theme) ? localStorage.theme : "dark";</script>
+<script src="/web/themeboot.js"></script>
 <link rel="stylesheet" href="/web/tokens.css">
 <link rel="stylesheet" href="/web/components.css">
 <link rel="stylesheet" href="/web/photos.css">
@@ -86,6 +86,7 @@
     <button class="mx-icon" id="upload" aria-label="Upload photos" title="Upload photos and videos into the library"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-upload"/></svg></button>
     <button class="mx-icon" id="zout" aria-label="Smaller thumbnails" title="Smaller (−)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-minus"/></svg></button>
     <button class="mx-icon" id="zin" aria-label="Larger thumbnails" title="Larger (+)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plus"/></svg></button>
+    <button class="mx-icon" id="daynight" type="button" aria-label="Switch to daylight" title="Daylight"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sun"/></svg></button>
   </div>
 </header>
 <!-- Quit: photos.js fills this in live from GET /api/shutdown/status, and says "safe to close" only when the

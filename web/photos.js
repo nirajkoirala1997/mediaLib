@@ -29,7 +29,7 @@ const FSEL = new Set();                // selected folder paths (Folders view on
 const LEAVING = new Map();
 const topHeader = $("header.topbar");
 if (topHeader) new ResizeObserver(() => {
-  const h = Math.round(topHeader.getBoundingClientRect().height);
+  const h = Math.round(topHeader.getBoundingClientRect().bottom);   // bottom, not height: a glass theme floats the bar
   if (h > 0) document.documentElement.style.setProperty("--top", `${h}px`);
 }).observe(topHeader);
 
@@ -997,19 +997,38 @@ const deskPresence = (() => {
   return { close() { closed = true; es?.close(); } };
 })();
 $("#zout").onclick = () => setZoom(S.zoom - 1);
-/* Themes: a menu under the theme button (tokens.css holds the colours). */
+/* Themes: a menu under the theme button (tokens.css holds the colours, themeboot.js the keys and day/dusk pairs). */
 const THEMES = [
   // key, name, line, canvas, accent (the swatch)
+  ["oasis-dusk", "Oasis Dusk", "Warm glass, lime accent", "#24231b", "#d4f34a"],
+  ["oasis-day", "Oasis Daylight", "Cream glass, ink buttons", "#efebe1", "#1d1c17"],
   ["dark", "Midnight", "Neutral charcoal", "#121215", "#2c66d6"], ["oled", "Obsidian", "True black for OLED", "#000", "#f4f4f6"],
   ["light", "Daylight", "Gallery white", "#fff", "#1a5fd0"], ["warm", "Warm Paper", "Soft archival stone", "#efe9de", "#4a5d24"],
   ["slate", "Nordic Slate", "Cool blue-grey", "#141a22", "#8ccbe0"],
 ];
-function applyTheme(t) {
-  if (!THEMES.some(([k]) => k === t)) t = "dark";
-  document.documentElement.dataset.theme = localStorage.theme = t;
+// `pick`: the user chose it (menu or sun/moon), so it is saved; otherwise (no choice yet) the Oasis family
+// follows the system's light/dark setting, live.
+function applyTheme(t, pick) {
+  t = themeSet(t);
+  if (pick) localStorage.theme = t;
   const m = document.querySelector('meta[name="theme-color"]');
   if (m) m.content = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
+  const dn = document.getElementById("daynight");        // desktop top bar only (not $(): the phone has none)
+  if (dn) {
+    const day = getComputedStyle(document.documentElement).colorScheme.includes("light");
+    dn.innerHTML = icon(day ? "moon" : "sun");
+    dn.setAttribute("aria-label", day ? "Switch to dusk" : "Switch to daylight");
+    dn.title = day ? "Dusk" : "Daylight";
+  }
 }
+// The sun/moon button: the other mode of this family; from a theme with no pair, the Oasis mode that flips the
+// current light/dark.
+function themeFlip() {
+  const cur = document.documentElement.dataset.theme;
+  const day = getComputedStyle(document.documentElement).colorScheme.includes("light");
+  applyTheme(THEME_PAIR[cur] || (day ? "oasis-dusk" : "oasis-day"), true);
+}
+matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => { if (!localStorage.theme) applyTheme(themeAuto()); });
 function themeMenu(btn) {
   const old = $(".th-pop");
   if (old) { old.remove(); btn.setAttribute("aria-expanded", "false"); return; }
@@ -1017,7 +1036,7 @@ function themeMenu(btn) {
   pop.setAttribute("role", "menu");
   pop.setAttribute("aria-label", "Theme");
   pop.append(el("h3", null, "Theme"));
-  const cur = document.documentElement.dataset.theme || "dark";
+  const cur = document.documentElement.dataset.theme;
   for (const [k, name, sub, bg, fg] of THEMES) {
     const b = el("button");
     b.type = "button";
@@ -1058,14 +1077,16 @@ function themeMenu(btn) {
   pop.addEventListener("click", e => {
     const b = e.target.closest("[data-theme]");
     if (!b) return;
-    applyTheme(b.dataset.theme);
+    applyTheme(b.dataset.theme, true);
     for (const x of pop.querySelectorAll("[data-theme]")) x.setAttribute("aria-checked", String(x === b));
     setTimeout(close, 140);
   });
   addEventListener("pointerdown", away, true);
   addEventListener("keydown", key, true);
 }
-applyTheme(localStorage.theme || "dark");
+applyTheme(localStorage.theme);
+const dayNight = document.getElementById("daynight");
+if (dayNight) dayNight.onclick = themeFlip;
 
 /* ---------- Options menu (•••): a popover by its button on the desktop, a bottom sheet on the phone ----------
    items: {label, icon?, img?, sub?, danger?, on?, run} | {sep: true} | {node} (own content, e.g. the star row) | null.
@@ -1174,6 +1195,30 @@ function sidebarSet(open) {
   sbToggle.setAttribute("aria-expanded", String(open));
   sbToggle.setAttribute("aria-label", open ? "Collapse sidebar" : "Expand sidebar");
   sbToggle.title = open ? "Collapse sidebar" : "Expand sidebar";
+}
+// Collapsed rail: hovering or focusing a view shows its name beside the icon. The name moves from title to data-tip,
+// so the browser's own slower tooltip doesn't show as well (the link's label still names it for screen readers).
+if (sbToggle) {
+  const railViews = document.getElementById("views");
+  let tip = null;
+  const hideTip = () => { tip?.remove(); tip = null; };
+  for (const a of document.querySelectorAll("#views a[title]")) { a.dataset.tip = a.title; a.removeAttribute("title"); }
+  const showTip = e => {
+    const a = e.target.closest?.("#views a[data-tip]");
+    if (!a || document.body.classList.contains("side-open")) return hideTip();
+    const r = a.getBoundingClientRect(), side = document.getElementById("sidebar").getBoundingClientRect();
+    tip ??= document.body.appendChild(el("div", "rail-tip"));
+    tip.setAttribute("aria-hidden", "true");
+    tip.textContent = a.dataset.tip;
+    tip.style.left = `${Math.round(side.right + 8)}px`;
+    tip.style.top = `${Math.round(r.top + r.height / 2)}px`;
+  };
+  railViews.addEventListener("pointerover", showTip);
+  railViews.addEventListener("focusin", showTip);
+  railViews.addEventListener("pointerleave", hideTip);
+  railViews.addEventListener("focusout", hideTip);
+  railViews.addEventListener("scroll", hideTip, { passive: true });
+  railViews.addEventListener("click", hideTip);
 }
 if (sbToggle) {
   sidebarSet(localStorage.sidebar ? localStorage.sidebar === "open" : innerWidth >= 1200);
