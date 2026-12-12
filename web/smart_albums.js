@@ -171,6 +171,7 @@ function smartSection(list) {
       chips.append(b);
     }
     head.append(chips);
+    if (typeof liquidPill === "function") liquidPill(chips, '[aria-pressed="true"]');   // photos.js
   }
   sec.append(head, grid);
   draw("all");

@@ -87,8 +87,19 @@ html[data-nav="swap"] #scrub { view-transition-name: scrub; }
 ::view-transition-group(topbar), ::view-transition-group(scrub) { animation: none; }
 ::view-transition-old(topbar), ::view-transition-old(scrub) { animation: none; opacity: 0; }
 ::view-transition-new(topbar), ::view-transition-new(scrub) { animation: none; }
-html[data-nav="swap"]::view-transition-old(root),
-html[data-nav="swap"]::view-transition-new(root) { animation-duration: var(--dur-nav); }
+/* A sidebar tab switch: the sidebar holds still (its pill does the moving), the old page fades back a touch and the
+   new one comes in from the direction of travel with a long, soft stop (photos.js load sets data-navdir). */
+html[data-nav="swap"] body.desk .sidebar { view-transition-name: sidebar; }
+::view-transition-group(sidebar) { animation: none; }
+::view-transition-old(sidebar) { animation: none; opacity: 0; }
+::view-transition-new(sidebar) { animation: none; }
+html[data-nav="swap"]::view-transition-old(root) { animation: vt-out 260ms ease-out both; }
+html[data-nav="swap"]::view-transition-new(root) { animation: vt-fade 400ms ease-out both, vt-from-below 850ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+html[data-nav="swap"][data-navdir="up"]::view-transition-new(root) { animation: vt-fade 400ms ease-out both, vt-from-above 850ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+@keyframes vt-out { to { opacity: 0; transform: scale(0.992); } }
+@keyframes vt-fade { from { opacity: 0; } }
+@keyframes vt-from-below { from { transform: translateY(24px); } }
+@keyframes vt-from-above { from { transform: translateY(-24px); } }
 
 /* Photo open/close: thumbnail <-> full image morph. Square tile vs real aspect ratio,
    so both snapshots fill the moving box with cover instead of stretching. */
@@ -858,6 +869,18 @@ body.desk .mfx-bar, body.desk .mfx-stage { left: calc(50% + var(--side) / 2); }
   .mfx-tick { transition: none; }
 }
 
+/* ---------- liquid pill (photos.js liquidPill): one indicator under a group's items, clipped to the active one ---------- */
+.lq { position: relative; isolation: isolate; }
+.lq-pill { position: absolute; top: 0; left: 0; z-index: -1; display: block; pointer-events: none; background: var(--lq-bg, var(--accent-tint));
+  will-change: clip-path; }
+/* The pill paints the active item's fill, so the item itself goes clear (each group's own rule would otherwise win). */
+.lq :is(a.on, [aria-pressed="true"]), .lq :is(a.on, [aria-pressed="true"]):hover { background: transparent !important; box-shadow: none !important; }
+#views.lq { --lq-bg: var(--pill-bg, var(--accent-tint)); }
+.smart-chips.lq { --lq-bg: var(--chip-on-bg); }
+.smart-chips.lq .smart-chip[aria-pressed="true"] { border-color: transparent; }
+.mx-seg.lq { --lq-bg: color-mix(in srgb, var(--ink) 12%, var(--surface)); }
+:root[data-surface="glass"] #views.lq .lq-pill { box-shadow: none; }
+
 /* ---------- desktop shell: left sidebar + one-row top bar. Every rule is under body.desk (index.html only);
    mobile.html shares this file and must not see any of it. The top bar never wraps: the search takes the
    slack, and the older media-query wrapping above is switched off here. ---------- */
@@ -865,7 +888,7 @@ body.desk { --side: var(--rail); }
 body.desk.side-open { --side: var(--rail-open); }
 body.desk .sidebar { position: fixed; top: 0; bottom: 0; left: 0; z-index: var(--z-nav); width: var(--side); box-sizing: border-box;
   display: flex; flex-direction: column; gap: 14px; padding: 12px 10px 12px; overflow: hidden;
-  background: var(--paper); border-right: 1px solid var(--hair); transition: width var(--dur-4) var(--ease-slide); }
+  background: var(--paper); border-right: 1px solid var(--hair); }
 
 /* Header: the mark and the name, with the collapse toggle beside them. Collapsed, the toggle is alone. */
 body.desk .sb-head { display: flex; align-items: center; justify-content: space-between; height: 36px; padding: 0 2px 0 6px; flex: none; }
@@ -905,7 +928,7 @@ body.desk:not(.side-open) .sb-lib #rescan .ic { margin: 0; }
 
 /* Top bar: a single row, pinned right of the sidebar. */
 body.desk header.topbar { left: var(--side); right: 0; height: var(--top-h, 56px); min-height: 0; padding: 0 16px 0 14px; gap: 14px;
-  flex-wrap: nowrap; align-items: center; transition: left var(--dur-4) var(--ease-slide); }
+  flex-wrap: nowrap; align-items: center; }
 body.desk header.topbar::after { display: none; }
 body.desk .tb-left, body.desk .tb-right { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; }
 body.desk .tb-right { gap: 6px; margin-left: auto; }   /* pinned to the right edge whatever the search's max-width leaves */
@@ -917,12 +940,12 @@ body.desk #smodel { max-width: 130px; min-width: 0; }
 body.desk #sdates { flex: none; }
 
 /* Selection bar: covers the top bar, never the sidebar. A narrow window scrolls it sideways instead of wrapping. */
-body.desk .selbar { left: var(--side); flex-wrap: nowrap; padding: 0 16px 0 14px; overflow-x: auto; scrollbar-width: none; transition: left var(--dur-4) var(--ease-slide); }
+body.desk .selbar { left: var(--side); flex-wrap: nowrap; padding: 0 16px 0 14px; overflow-x: auto; scrollbar-width: none; }
 body.desk .selbar::-webkit-scrollbar { display: none; }
 body.desk .selbar > * { flex: none; }
 
 /* The canvas and its overlays sit beside the sidebar, centred in what is left. */
-body.desk #scroller { left: var(--side); transition: left var(--dur-4) var(--ease-slide), opacity 180ms var(--ease-out); }
+body.desk #scroller { left: var(--side); }   /* the sidebar's open/close is played by photos.js sidebarSet */
 body.desk #toast { left: calc(50% + var(--side) / 2); }
 body.desk .tfx-bar, body.desk .tfx-stage { left: calc(50% + var(--side) / 2); }
 body.desk #uploader.up-pop .up-dialog { width: min(440px, calc(100vw - 24px)); }

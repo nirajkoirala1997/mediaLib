@@ -59,6 +59,8 @@
 
 /* caption */
 .scap { padding: 12px 10px 0; min-width: 0; }
+/* On a light canvas the type's colour alone is too faint for small caps: darkened toward ink. */
+:root:is([data-theme="oasis-day"], [data-theme="light"], [data-theme="warm"]) .skind { color: color-mix(in srgb, var(--acc) 55%, var(--ink)); }
 .skind { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--acc); }
 .skind .ic { width: 13px; height: 13px; }
 .scap b { display: block; margin-top: 3px; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

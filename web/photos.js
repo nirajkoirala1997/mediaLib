@@ -234,6 +234,103 @@ function transition(kind, fn) {
   return t;
 }
 
+/* ---------- liquid pill: one indicator that glides to a group's active item ----------
+   Used by the sidebar views, the Smart Albums chips and segmented controls. A single element under the items is
+   clipped to the active one with clip-path: inset(… round r). On a move, the edge going ahead leads (580 ms) and
+   the edge behind catches up (840 ms), so the pill stretches toward its target and settles there. It re-snaps when
+   the group resizes and once the web font has loaded; under reduced motion it jumps. */
+const LQ_LEAD = 580, LQ_TRAIL = 840;
+function lqBezier(x1, y1, x2, y2) {          // CSS cubic-bezier(x1, y1, x2, y2) as a function of time 0..1
+  const c = (a, b, t) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3;
+  return x => {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    let lo = 0, hi = 1, t = x;
+    for (let i = 0; i < 24; i++) { t = (lo + hi) / 2; if (c(x1, x2, t) < x) lo = t; else hi = t; }
+    return c(y1, y2, t);
+  };
+}
+const lqEase = lqBezier(0.22, 1, 0.36, 1);
+// The pill's box `ms` into a move from `a` to `b`: the leading edges on the short clock, the trailing on the long.
+function lqAt(a, b, ms) {
+  const lead = lqEase(ms / LQ_LEAD), trail = lqEase(ms / LQ_TRAIL);
+  const dy = (b.t + b.b) - (a.t + a.b), dx = (b.l + b.r) - (a.l + a.r);
+  const mix = (k, p) => a[k] + (b[k] - a[k]) * p;
+  return { t: mix("t", dy < 0 ? lead : trail), b: mix("b", dy > 0 ? lead : trail),
+           l: mix("l", dx < 0 ? lead : trail), r: mix("r", dx > 0 ? lead : trail) };
+}
+function liquidPill(box, activeSel) {
+  if (!box || box.lqPill) return;
+  const pill = el("i", "lq-pill");
+  pill.setAttribute("aria-hidden", "true");
+  box.prepend(pill);
+  box.lqPill = pill;
+  box.classList.add("lq");
+  let cur = null, anim = null, from = null, to = null, queued = false;
+  const place = animate => {
+    const a = box.querySelector(activeSel);
+    if (!a || !box.isConnected || !a.offsetWidth) { if (!a) { pill.style.opacity = "0"; cur = null; } return; }
+    const W = box.scrollWidth, H = box.scrollHeight;
+    const rad = parseFloat(getComputedStyle(a).borderTopLeftRadius) || 8;
+    const next = { t: a.offsetTop, l: a.offsetLeft, b: a.offsetTop + a.offsetHeight, r: a.offsetLeft + a.offsetWidth };
+    const clip = q => `inset(${q.t}px ${W - q.r}px ${H - q.b}px ${q.l}px round ${rad}px)`;
+    pill.style.width = `${W}px`;
+    pill.style.height = `${H}px`;
+    pill.style.opacity = "1";
+    // From wherever it is now: mid-move, that's the in-between box, so a quick second click bends, not jumps.
+    let start = cur;
+    if (anim && anim.playState === "running" && from && to) start = lqAt(from, to, anim.currentTime || 0);
+    anim?.cancel();
+    anim = null;
+    pill.style.clipPath = clip(next);
+    const moved = start && ["t", "l", "b", "r"].some(k => Math.abs(start[k] - next[k]) > 0.5);
+    if (animate && moved && !reduceMotion.matches) {
+      const frames = [];
+      for (let i = 0; i <= 20; i++) frames.push({ clipPath: clip(lqAt(start, next, (i / 20) * LQ_TRAIL)) });
+      anim = pill.animate(frames, { duration: LQ_TRAIL, easing: "linear" });
+      from = start;
+      to = next;
+    }
+    cur = next;
+  };
+  const soon = animate => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => { queued = false; place(animate); });
+  };
+  new MutationObserver(() => soon(true)).observe(box, { subtree: true, attributes: true, attributeFilter: ["class", "aria-pressed"] });
+  new ResizeObserver(() => soon(false)).observe(box);
+  document.fonts?.ready.then(() => soon(false));
+  soon(false);
+}
+liquidPill(document.getElementById("views"), "a.on");
+liquidPill(document.querySelector(".ph-roles"), '[aria-pressed="true"]');
+
+/* ---------- view entrance: what a tab switch brings in ----------
+   The page title wipes in from the left out of a soft blur; the cards on screen (folders, albums, people,
+   vaults) fade and rise one after another. Only what is in view, at most 16 cards, and never the photo grid:
+   compositor-only properties (opacity, transform; clip-path on the one title). */
+const VE_EASE = "cubic-bezier(0.16, 1, 0.3, 1)";
+const VE_CARDS = ".fcard, .scard, .vlt-card, .kb-card, .cmp-card";
+function viewEnter() {
+  if (reduceMotion.matches || document.hidden) return;
+  const fold = document.getElementById("fold");
+  if (!fold || fold.hidden) return;
+  const vh = innerHeight;
+  const seen = el => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < vh && r.width > 0; };
+  const title = [...fold.querySelectorAll("h1, .smart-h, .here")].find(seen);
+  title?.animate([{ clipPath: "inset(0 100% 0 0)", filter: "blur(6px)", opacity: 0.4 }, { clipPath: "inset(0 0 0 0)", filter: "blur(0)", opacity: 1 }],
+                 { duration: 900, easing: VE_EASE });
+  let i = 0;
+  for (const c of fold.querySelectorAll(VE_CARDS)) {
+    if (i >= 16) break;
+    if (!seen(c)) continue;
+    c.animate([{ opacity: 0, transform: "translateY(12px) scale(0.985)" }, { opacity: 1, transform: "none" }],
+              { duration: 760, delay: 100 + i * 55, easing: VE_EASE, fill: "backwards" });
+    i++;
+  }
+}
+
 /* ---------- data ---------- */
 const scrollMem = new Map();          // route -> scrollTop, so "back" lands where you were
 let curKey = null, curFolder = null;
@@ -392,6 +489,7 @@ async function load() {
     render();
     curKey = key;
     curFolder = r.folder ?? null;
+    if (dir === "swap") viewEnter();
   };
   const opened = pendingOpen;
   pendingOpen = null;
@@ -413,6 +511,11 @@ async function load() {
   }
   // The swap runs inside the transition's callback, which the browser calls later: wait for it, so whoever awaits
   // load() (a reload after a move or delete) sees the new grid.
+  // A tab switch slides with the sidebar: to a view lower in the list the page comes up from below, higher, down.
+  if (dir === "swap") {
+    const order = v => [...document.querySelectorAll("#views a")].findIndex(a => a.dataset.view === v);
+    document.documentElement.dataset.navdir = order(r.view) >= order(S.view) ? "down" : "up";
+  }
   if (dir) await transition(dir, apply).updateCallbackDone.catch(() => {}); else apply();
 }
 
@@ -1189,12 +1292,47 @@ $("#theme").onclick = e => themeMenu(e.currentTarget);
 /* Desktop sidebar (index.html only; the phone shell has no sidebar, so there is no button to wire).
    Open on wide windows by default; once the user has picked, that choice is kept in localStorage.sidebar. */
 const sbToggle = document.getElementById("sbtoggle");
-function sidebarSet(open) {
+// Opening or closing the sidebar never animates layout (width, left): the state flips in one step, and the
+// difference is played back with the compositor. The pane is clipped (clip-path) from its old width to its new one,
+// the canvas (grid, top bar, selection bar) slides by the same amount (transform), and the labels fade in one
+// after another. Closing plays on the wide layout first and flips at the end; opening flips first.
+const SB_EASE = "cubic-bezier(0.16, 1, 0.3, 1)", SB_DUR = 720;
+function sidebarState(open) {
   document.body.classList.toggle("side-open", open);
   if (!sbToggle) return;
   sbToggle.setAttribute("aria-expanded", String(open));
   sbToggle.setAttribute("aria-label", open ? "Collapse sidebar" : "Expand sidebar");
   sbToggle.title = open ? "Collapse sidebar" : "Expand sidebar";
+}
+function sidebarSet(open, animate) {
+  const side = document.getElementById("sidebar");
+  if (!animate || !side || reduceMotion.matches || document.body.classList.contains("side-open") === open) return sidebarState(open);
+  const canvas = [...document.querySelectorAll("#scroller, header.topbar, #selbar")];
+  const R = getComputedStyle(side).borderTopRightRadius || "0px";
+  const wide = open ? null : side.offsetWidth;
+  const opts = { duration: SB_DUR, easing: SB_EASE };
+  if (open) {
+    const w0 = side.offsetWidth;
+    sidebarState(true);
+    const d = side.offsetWidth - w0;
+    side.animate([{ clipPath: `inset(0 ${d}px 0 0 round ${R})` }, { clipPath: `inset(0 0 0 0 round ${R})` }], opts);
+    for (const c of canvas) c.animate([{ transform: `translateX(${-d}px)` }, { transform: "none" }], opts);
+    let i = 0;
+    for (const l of side.querySelectorAll(".lbl, .sb-word, .sb-lib #status")) {
+      l.animate([{ opacity: 0, transform: "translateX(-8px)" }, { opacity: 1, transform: "none" }],
+                { duration: 520, delay: 150 + Math.min(i++, 14) * 30, easing: SB_EASE, fill: "backwards" });
+    }
+    return;
+  }
+  // Closing: how narrow it will be (flip, measure, flip back: one layout), then play it on the wide layout.
+  sidebarState(false);
+  const d = wide - side.offsetWidth;
+  sidebarState(true);
+  const fwd = { ...opts, duration: 580, fill: "forwards" };
+  const anims = [side.animate([{ clipPath: `inset(0 0 0 0 round ${R})` }, { clipPath: `inset(0 ${d}px 0 0 round ${R})` }], fwd)];
+  for (const c of canvas) anims.push(c.animate([{ transform: "none" }, { transform: `translateX(${-d}px)` }], fwd));
+  for (const l of side.querySelectorAll(".lbl, .sb-word, .sb-lib #status")) anims.push(l.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, fill: "forwards" }));
+  anims[0].finished.catch(() => {}).then(() => { sidebarState(false); for (const a of anims) a.cancel(); });
 }
 // Collapsed rail: hovering or focusing a view shows its name beside the icon. The name moves from title to data-tip,
 // so the browser's own slower tooltip doesn't show as well (the link's label still names it for screen readers).
@@ -1225,7 +1363,7 @@ if (sbToggle) {
   sbToggle.onclick = () => {
     const open = !document.body.classList.contains("side-open");
     localStorage.sidebar = open ? "open" : "closed";
-    sidebarSet(open);
+    sidebarSet(open, true);
   };
 }
 $("#rescan").onclick = async () => {
