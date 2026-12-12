@@ -144,15 +144,17 @@ class Xmp(unittest.TestCase):
         self.assertEqual((b["batch"], b["files"], b["done"], b["undone"], b["failed"]), (res["batch"], 2, 0, 2, 0))
 
     def test_http_endpoints(self):
-        import json, threading, urllib.error, urllib.request
+        import json, sqlite3, threading, urllib.error, urllib.request
         from http.server import ThreadingHTTPServer
         from unittest import mock
         from photolib import server
-        local = threading.local()
+        local, opened = threading.local(), []            # every handler thread's connection, closed at the end
 
         def get_db():
             if not hasattr(local, "c"):
-                local.c = pdb.connect(self.vol / "l.db")
+                local.c = sqlite3.connect(self.vol / "l.db", timeout=60, check_same_thread=False)
+                local.c.row_factory = sqlite3.Row
+                opened.append(local.c)
             return local.c
 
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
@@ -187,8 +189,8 @@ class Xmp(unittest.TestCase):
             finally:
                 httpd.shutdown()
                 httpd.server_close()
-                if hasattr(local, "c"):
-                    local.c.close()
+                for c in opened:                         # Windows can't delete an open l.db
+                    c.close()
 
     def test_xpacket_wrapper_and_case_insensitive_name(self):
         side = self.L / "Travel/jaipur/IMG_1.xmp"
