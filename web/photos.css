@@ -269,6 +269,11 @@ body.dragging .crumbs a { outline: 1px dashed var(--chip-border); outline-offset
 .ex-body select, .ex-body input { height: var(--ctl-lg); padding: 0 10px; border-radius: 9px; border: 1px solid var(--chip-border); box-sizing: border-box;
   background: var(--paper); color: var(--ink); font: inherit; font-size: 13.5px; }
 .ex-body label { color: var(--ink-3); }
+.ex-body label.ex-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink); }
+.ex-body .ex-check input { height: auto; width: 16px; height: 16px; padding: 0; margin: 0; }
+.ex-note, .ex-est { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--ink-2); }
+.ex-note:empty, .ex-est:empty { display: none; }
+.ex-est.big { color: var(--warn, #f5a524); }
 .lightbox .nav { position: absolute; top: calc((100% - var(--lbbar, 64px) + 20px) / 2); width: 44px; height: 44px; margin-top: -22px; border-radius: 50%; padding: 0;
   border: 1px solid var(--lb-border); background: var(--lb-surface); color: var(--lb-fg); display: grid; place-items: center;
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }

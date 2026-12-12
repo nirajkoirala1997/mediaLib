@@ -949,26 +949,55 @@ $("[data-act=move]", LB.el)?.addEventListener("click", () => { if (!readOnly()) 
 $("[data-act=delete]", LB.el)?.addEventListener("click", () => { if (!readOnly() || S.view === "organised") trashIds([S.D.id[LB.i]]); });
 $("[data-act=restore]", LB.el)?.addEventListener("click", () => { if (!readOnly()) restoreIds([S.D.id[LB.i]]); });
 
-/* ---------- export resized JPEGs ---------- */
-const EX = { el: $("#exporter"), ids: [] };
+/* ---------- export: resized or full-size JPEGs, or the original files; videos optional (P2.3) ---------- */
+const EX = { el: $("#exporter"), ids: [], seq: 0 };
+const EX_BIG = 2 * 1024 ** 3;                                  // past this, say so before making the ZIP
+const exBody = () => {
+  const kind = $("#ex-kind")?.value || "resized";
+  return { ids: EX.ids, kind, max_px: +$("#ex-size").value || 1600, videos: !!$("#ex-videos")?.checked };
+};
+function exSync() {
+  const kind = $("#ex-kind")?.value || "resized", zip = $("#ex-mode").value === "zip";
+  $("#ex-size-row").hidden = kind !== "resized";
+  $("#ex-folder-row").hidden = zip;
+  const note = $("#ex-note");
+  if (note) note.textContent = kind === "original"
+    ? "Exactly as on the drive: turns you made in the app are not applied, and the files keep their location data."
+    : "Turned as you see them. Camera date and colour profile are kept; location data is removed.";
+  exEstimate();
+}
+async function exEstimate() {
+  const box = $("#ex-est");
+  if (!box) return;
+  const k = ++EX.seq;
+  box.textContent = "Working out the size…";
+  box.classList.remove("big");
+  let e;
+  try { e = await post("/api/export/estimate", exBody()); } catch { if (k === EX.seq) box.textContent = ""; return; }
+  if (k !== EX.seq) return;                                     // an option changed meanwhile
+  const parts = [`${fmtN(e.photos)} photo${e.photos === 1 ? "" : "s"}`];
+  if (e.videos) parts.push(`${fmtN(e.videos)} video${e.videos === 1 ? "" : "s"}`);
+  let t = `About ${fmtBytes(e.bytes)} · ${parts.join(", ")}`;
+  if (e.skipped) t += ` · ${fmtN(e.skipped)} left out${!$("#ex-videos")?.checked ? " (videos)" : ""}`;
+  const big = $("#ex-mode").value === "zip" && e.bytes > EX_BIG;
+  if (big) t += ". That's a big ZIP: it is made first, then downloaded; saving to a folder needs no extra space.";
+  box.textContent = t;
+  box.classList.toggle("big", big);
+}
 function openExporter(ids) {
   if (!ids.length || !EX.el) return;
   EX.ids = ids;
-  $("#ex-title").textContent = `Export ${fmtN(ids.length)} item${ids.length > 1 ? "s" : ""} as JPEGs`;
-  $("#ex-folder-row").hidden = $("#ex-mode").value !== "folder";
+  $("#ex-title").textContent = `Export ${fmtN(ids.length)} item${ids.length > 1 ? "s" : ""}`;
   EX.el.hidden = false;
+  exSync();
 }
-function closeExporter() { if (EX.el) EX.el.hidden = true; }
-$("#ex-mode")?.addEventListener("change", () => {
-  $("#ex-folder-row").hidden = $("#ex-mode").value !== "folder";
-});
+function closeExporter() { if (EX.el) { EX.el.hidden = true; EX.seq++; } }
+for (const id of ["#ex-mode", "#ex-kind", "#ex-size", "#ex-videos"]) $(id)?.addEventListener("change", exSync);
 EX.el?.addEventListener("click", async e => {
   const act = e.target.closest("[data-act]")?.dataset.act;
   if (act === "cancel" || e.target === EX.el) return closeExporter();
   if (act !== "go") return;
-  const max_px = +$("#ex-size").value || 1600;
-  const mode = $("#ex-mode").value;
-  const body = { ids: EX.ids, mode, max_px };
+  const mode = $("#ex-mode").value, body = { ...exBody(), mode };
   if (mode === "folder") body.folder = $("#ex-folder").value.trim();
   closeExporter();
   try {
@@ -979,8 +1008,14 @@ EX.el?.addEventListener("click", async e => {
       a.download = "photolib-export.zip";
       a.click();
     }
-    const skip = r.skipped?.length ? ` (${r.skipped.length} skipped)` : "";
-    toast(mode === "folder" ? `Exported ${fmtN(r.exported)} JPEGs to ${r.folder}${skip}` : `Prepared ZIP with ${fmtN(r.exported)} JPEGs${skip}`);
+    const what = body.kind === "original" ? "files" : body.videos ? "items" : "JPEGs";
+    let skip = "";
+    if (r.skipped?.length) {                                    // say what was left out and why, in short
+      const why = {};
+      (r.skipped_why || []).forEach(w => { why[w] = (why[w] || 0) + 1; });
+      skip = ` · left out ${Object.entries(why).map(([w, n]) => `${fmtN(n)} (${w === "video" ? "videos" : w})`).join(", ") || fmtN(r.skipped.length)}`;
+    }
+    toast(mode === "folder" ? `Exported ${fmtN(r.exported)} ${what} to ${r.folder}${skip}` : `Prepared ZIP with ${fmtN(r.exported)} ${what}${skip}`);
   } catch (err) {
     toast(`Couldn't export: ${err.message}`);
   }
