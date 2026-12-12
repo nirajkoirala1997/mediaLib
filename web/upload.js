@@ -428,9 +428,15 @@ function upSoon(it) {
 }
 
 /* ---------- sending ---------- */
-function upSend(it, dir, body = it.file, meta = {}) {
+function upId() {                                    // per file; crypto.randomUUID needs https, which the phone page isn't
+  const b = new Uint8Array(16);
+  crypto.getRandomValues(b);
+  return Array.from(b, x => x.toString(16).padStart(2, "0")).join("");
+}
+
+function upSend(it, dir, body = it.file, meta = {}, offset = 0) {   // resumable: bytes offset.. of body (P3.7)
   return new Promise(resolve => {
-    const q = new URLSearchParams({ dest: dir, name: it.file.name });
+    const q = new URLSearchParams({ dest: dir, name: it.file.name, upload_id: it.uid, size: String(body.size), offset: String(offset) });
     const mtime = meta.taken || it.file.lastModified;
     if (mtime) q.set("mtime", String(mtime));
     if (meta.taken) q.set("taken", String(meta.taken));
@@ -441,7 +447,7 @@ function upSend(it, dir, body = it.file, meta = {}) {
     const done = r => { UP.xhrs.delete(x); resolve(r); };
     x.open("POST", `/api/upload?${q}`);
     x.setRequestHeader("X-Photolib-Upload", "1");
-    x.upload.onprogress = e => { it.loaded = e.loaded; upSoon(it); };
+    x.upload.onprogress = e => { it.loaded = offset + e.loaded; upSoon(it); };
     x.onload = () => {
       let j;
       try { j = JSON.parse(x.responseText); } catch { j = { error: x.responseText || `HTTP ${x.status}` }; }
@@ -449,8 +455,38 @@ function upSend(it, dir, body = it.file, meta = {}) {
     };
     x.onerror = () => done({ status: 0, j: { error: "the connection to the app was lost" } });
     x.onabort = () => done({ status: 0, aborted: true, j: { error: "cancelled" } });
-    x.send(body);
+    x.send(offset ? body.slice(offset) : body);
   });
+}
+
+async function upResume(it, dir) {                   // bytes of it.uid already on the app, or null if it can't say
+  try {
+    const r = await fetch(`/api/upload/status?${new URLSearchParams({ dest: dir, upload_id: it.uid })}`,
+      { method: "POST", headers: { "X-Photolib-Upload": "1" } });
+    const j = await r.json();
+    return r.ok && typeof j.offset === "number" ? j.offset : null;
+  } catch { return null; }
+}
+
+const UP_TRIES = 8;                                  // a lost connection is retried this many times, resuming each time
+
+async function upSendResumable(it, dir, body, meta) {
+  it.uid ||= upId();
+  let offset = 0, res;
+  for (let tries = 1; ; tries++) {
+    res = await upSend(it, dir, body, meta, offset);
+    const retry = !res.aborted && !UP.cancelled && !UP.stop && tries < UP_TRIES &&
+      (res.status === 0 || (res.status === 409 && !res.j.confirm));   // lost, or the old request is still ending
+    if (!retry) return res;
+    if (typeof res.j.offset === "number") { offset = res.j.offset; continue; }   // the app said where to go on
+    it.err = "connection lost, resuming…";
+    upRow(it);
+    await new Promise(r => setTimeout(r, Math.min(1500 * tries, 10000)));
+    if (UP.cancelled || UP.stop) return { status: 0, aborted: true, j: { error: "cancelled" } };
+    const have = await upResume(it, dir);
+    if (have !== null) offset = Math.min(have, body.size - 1);   // the last byte always comes in a request
+    it.err = "";
+  }
 }
 
 function upDir(dest, sub) {                          // make dest/sub (one level at a time), once per run
@@ -512,7 +548,7 @@ async function upStart() {
         if (UP.stop) { it.state = "cancelled"; upRow(it); continue; }
       }
       it.state = "uploading"; upRow(it);
-      const { status, j, aborted } = await upSend(it, dir, body, meta);
+      const { status, j, aborted } = await upSendResumable(it, dir, body, meta);
       if (aborted || (UP.cancelled && status !== 200)) it.state = "cancelled", it.loaded = 0, it.err = "";
       else if (status === 200) it.res = j, it.state = j.status === "uploaded" ? "uploaded" : j.in_trash ? "trash" : "duplicate";
       else {

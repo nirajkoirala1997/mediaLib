@@ -44,6 +44,9 @@
   GET  /share/<id>.jpg        a full-size JPEG copy of a photo (HEIC too), turned as shown, no GPS: for phones and
                               WhatsApp. Cached in cache/share/; phones may fetch it (Guest and Admin)
   POST /api/upload            ?dest=&name=&mtime=&taken=&lat=&lon=&confirm=  raw file body + header X-Photolib-Upload: 1
+                              Resumable: add &upload_id=<hex>&size=<whole file>&offset=<bytes already there>; the body
+                              is the rest. 409 {offset} when offset is past where the .part ends (photolib.upload).
+  POST /api/upload/status     ?dest=&upload_id=  {offset}: bytes of that upload already here. Same header, no body.
   GET  /api/phone             Connect Phone status; POST /api/phone/connect, /api/phone/disconnect
                               A phone talks to a second listener (phone.Phone, PhoneHandler below), never to this one.
   POST /api/shutdown          {force?}  start Quit: stop background work, phone, backup; snapshot; exit. Answers with
@@ -135,6 +138,7 @@ MIME = {"jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif", "webp": "i
         "wmv": "video/x-ms-wmv"}
 
 _local = threading.local()
+UPLOAD_IDLE = 60                                        # seconds an upload body may go without a byte
 _xmp_lock = threading.Lock()                            # one sidecar preview / write / undo at a time
 IMPORTER = None                                         # upload.Importer, started by main()
 PHONE = None                                            # phone.Phone, made by main(); listens only after Connect
@@ -1854,18 +1858,25 @@ class Handler(BaseHTTPRequestHandler):
             taken = int(q["taken"]) if q.get("taken") else None
             lat = float(q["lat"]) if q.get("lat") else None
             lon = float(q["lon"]) if q.get("lon") else None
+            offset = int(q.get("offset") or 0)
+            size = int(q["size"]) if q.get("size") else None
         except ValueError:
             self.close_connection = True
-            return self.send_json({"error": "bad Content-Length, mtime, taken or lat/lon"}, 400)
+            return self.send_json({"error": "bad Content-Length, mtime, taken, lat/lon, offset or size"}, 400)
         if IMPORTER:
             IMPORTER.begin()                    # a body is streaming in: the finishing batch waits for it
+        self.connection.settimeout(UPLOAD_IDLE)  # a sender that vanished frees its upload id (P3.7) instead of hanging
         try:
             r = upload.receive(db(), self.rfile, length, dest=q.get("dest"), name=q.get("name"), mtime_ms=mtime,
                                taken_ms=taken, lat=lat, lon=lon, confirm=[c for c in q.get("confirm", "").split(",") if c],
-                               who={"role": self._role() or "mac", "ip": self.client_address[0]})
+                               who={"role": self._role() or "mac", "ip": self.client_address[0]},
+                               upload_id=q.get("upload_id"), offset=offset, size=size)
         except organize.NeedsConfirm as e:
             self.close_connection = True
             return self.send_json({"error": str(e), "confirm": e.folders}, 409)
+        except upload.WrongOffset as e:
+            self.close_connection = True
+            return self.send_json({"error": str(e), "offset": e.offset}, 409)
         except upload.UploadError as e:
             self.close_connection = True
             return self.send_json({"error": str(e)}, e.code)
@@ -1873,11 +1884,23 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self.send_json({"error": str(e)}, 500 if isinstance(e, OSError) else 400)
         finally:
+            self.connection.settimeout(None)
             if IMPORTER:
                 IMPORTER.end()
         if IMPORTER and r["status"] == "uploaded" and r["id"]:
             IMPORTER.add(r["id"])
         self.send_json(r)
+
+    def _upload_status(self):
+        """POST /api/upload/status?dest=&upload_id= (no body): where a broken resumable upload can go on from."""
+        self._discard_body()
+        if not self._same_site() or self.headers.get("X-Photolib-Upload") != "1":
+            return self.send_err(403, "forbidden")
+        q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+        try:
+            return self.send_json(upload.status(q.get("dest"), q.get("upload_id")))
+        except upload.UploadError as e:
+            return self.send_json({"error": str(e)}, e.code)
 
     def _vaults(self, path, body):
         try:
@@ -1904,6 +1927,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/upload":
             return self._upload()
+        if path == "/api/upload/status":
+            return self._upload_status()
         if not self._trusted():
             self._discard_body()
             return self.send_err(403, "forbidden")
@@ -2333,9 +2358,11 @@ class PhoneHandler(Handler):
         role = self._role()
         if not role:
             return self._expired()
-        if u.path == "/api/upload":
+        if u.path in ("/api/upload", "/api/upload/status"):
             dest = parse_qs(u.query).get("dest", [upload.INBOX])[0]
-            return self._upload() if role == phone.ADMIN or _in_inbox(dest) else self._deny()
+            if not (role == phone.ADMIN or _in_inbox(dest)):
+                return self._deny()
+            return self._upload() if u.path == "/api/upload" else self._upload_status()
         if u.path == "/api/mkdir" and role == phone.GUEST:
             if not (self.headers.get("Content-Type") or "").startswith("application/json"):
                 return self._deny()

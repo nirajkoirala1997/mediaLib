@@ -458,6 +458,77 @@ class Upload(unittest.TestCase):
             P.upload.receive(self.db, io.BytesIO(data[:100]), len(data), name="cut.jpg")
         self.assertFalse((SB / "Photos/Inbox/cut.jpg").exists())
 
+    def test_resumable_cut_off_keeps_the_part_and_resumes(self):
+        data, uid = jpeg_bytes(51), "ab" * 16
+        with self.assertRaises(P.upload.UploadError):
+            P.upload.receive(self.db, io.BytesIO(data[:300]), len(data), name="resume.jpg", upload_id=uid, size=len(data))
+        part = SB / "Photos/Inbox" / f".photolib-upload-{uid}.part"
+        self.assertEqual(part.read_bytes(), data[:300])
+        self.assertEqual(P.upload.status(None, uid), {"offset": 300})
+        with self.assertRaises(P.upload.WrongOffset) as cm:                     # can't start past what's there
+            P.upload.receive(self.db, io.BytesIO(data[400:]), len(data) - 400, name="resume.jpg", upload_id=uid,
+                             offset=400, size=len(data))
+        self.assertEqual((cm.exception.code, cm.exception.offset), (409, 300))
+        with self.assertRaises(P.upload.UploadError):                           # body length must match size - offset
+            P.upload.receive(self.db, io.BytesIO(data[300:]), 5, name="resume.jpg", upload_id=uid, offset=300,
+                             size=len(data))
+        r = P.upload.receive(self.db, io.BytesIO(data[200:]), len(data) - 200, name="resume.jpg", upload_id=uid,
+                             offset=200, size=len(data))                       # from earlier: the overlap is dropped
+        self.made.append(r["path"])
+        self.assertEqual((r["status"], (SB / r["path"]).read_bytes()), ("uploaded", data))
+        row = self.db.execute("SELECT content_hash FROM media WHERE id = ?", (r["id"],)).fetchone()
+        self.assertEqual(row[0], hashlib.sha256(data).hexdigest())
+        self.assertFalse(part.exists())
+        self.assertEqual(P.upload.status(None, uid), {"offset": 0})
+
+    def test_resumable_read_error_keeps_the_part(self):
+        class Drops(io.BytesIO):
+            def read(self, k=-1):
+                if self.tell() >= 100:
+                    raise TimeoutError("timed out")
+                return super().read(min(k, 100 - self.tell()))
+        data, uid = jpeg_bytes(52), "cd" * 16
+        with self.assertRaises(P.upload.UploadError):
+            P.upload.receive(self.db, Drops(data), len(data), name="drop.jpg", upload_id=uid, size=len(data))
+        self.assertEqual(P.upload.status(None, uid), {"offset": 100})
+        (SB / "Photos/Inbox" / f".photolib-upload-{uid}.part").unlink()
+
+    def test_resumable_same_name_from_two_devices_never_collides(self):
+        a, b = jpeg_bytes(53), jpeg_bytes(54)
+        with self.assertRaises(P.upload.UploadError):                           # device 1 is cut off half way
+            P.upload.receive(self.db, io.BytesIO(a[:200]), len(a), name="IMG_0001.MOV.jpg", upload_id="1" * 32, size=len(a))
+        rb = P.upload.receive(self.db, io.BytesIO(b), len(b), name="IMG_0001.MOV.jpg", upload_id="2" * 32, size=len(b))
+        ra = P.upload.receive(self.db, io.BytesIO(a[200:]), len(a) - 200, name="IMG_0001.MOV.jpg", upload_id="1" * 32,
+                              offset=200, size=len(a))
+        self.made += [ra["path"], rb["path"]]
+        self.assertEqual((rb["path"], ra["path"]), ("Photos/Inbox/IMG_0001.MOV.jpg", "Photos/Inbox/IMG_0001.MOV (1).jpg"))
+        self.assertEqual(((SB / ra["path"]).read_bytes(), (SB / rb["path"]).read_bytes()), (a, b))
+
+    def test_resumable_refusals_and_sweep(self):
+        data = jpeg_bytes(55)
+        for uid in ("short", "G" * 32, "../" + "a" * 30):
+            with self.assertRaises(P.upload.UploadError, msg=uid):
+                P.upload.receive(self.db, io.BytesIO(data), len(data), name="x.jpg", upload_id=uid, size=len(data))
+            with self.assertRaises(P.upload.UploadError, msg=uid):
+                P.upload.status(None, uid)
+        with self.assertRaises(P.upload.UploadError):                           # size is needed
+            P.upload.receive(self.db, io.BytesIO(data), len(data), name="x.jpg", upload_id="e" * 32)
+        key = ("Photos/Inbox", f"Photos/Inbox/.photolib-upload-{'f' * 32}.part")
+        P.upload._resuming.add(key)                                            # the same id is still arriving
+        try:
+            with self.assertRaises(P.upload.UploadError) as cm:
+                P.upload.receive(self.db, io.BytesIO(data), len(data), name="x.jpg", upload_id="f" * 32, size=len(data))
+            self.assertEqual(cm.exception.code, 409)
+        finally:
+            P.upload._resuming.discard(key)
+        old, new = (SB / "Photos/Inbox" / f".photolib-upload-{c * 32}.part" for c in "89")
+        old.write_bytes(b"x")
+        new.write_bytes(b"x")
+        os.utime(old, (time.time() - P.upload.PART_TTL - 60,) * 2)
+        P.upload._sweep("Photos/Inbox")
+        self.assertEqual((old.exists(), new.exists()), (False, True))
+        new.unlink()
+
     def test_not_enough_space(self):
         with mock.patch.object(P.upload.shutil, "disk_usage", return_value=shutil._ntuple_diskusage(10, 10, 3 << 30)):
             with self.assertRaises(P.upload.UploadError) as cm:
@@ -580,6 +651,19 @@ class Upload(unittest.TestCase):
                 data_line = es.readline()
             self.assertTrue(data_line.startswith(b"data: "))
             self.assertIn("IMG_8000.jpg", [e["name"] for e in json.loads(data_line[6:])["recent"]])
+            uid = "9a" * 16                                                              # resumable (P3.7)
+            res = "/api/upload?name=IMG_8001.jpg&upload_id=" + uid + f"&size={len(data)}"
+            self.assertEqual(req("/api/upload/status?upload_id=" + uid, b"")[0], 403)    # no header
+            self.assertEqual(req("/api/upload/status?upload_id=" + uid, b"", {"X-Photolib-Upload": "1"}),
+                             (200, {"offset": 0}))
+            code, body = req(res + "&offset=10", data[10:], {"X-Photolib-Upload": "1"})
+            self.assertEqual((code, json.loads(body)["offset"]), (409, 0))
+            self.assertEqual(req("/api/upload/status?upload_id=nope", b"", {"X-Photolib-Upload": "1"})[0], 400)
+            data2 = jpeg_bytes(81)
+            code, r2 = req(res.replace(f"size={len(data)}", f"size={len(data2)}") + "&offset=0", data2,
+                           {"X-Photolib-Upload": "1"})
+            self.assertEqual((code, r2["status"]), (200, "uploaded"))
+            self.made.append(r2["path"])
             req("/api/shutdown", b"{}", {"Content-Type": "application/json"})
             p.wait(10)
         finally:
