@@ -55,6 +55,9 @@ class WebGlobals(unittest.TestCase):
             self.assertIn(f'src="/web/{name}.js"', mobile, name)
             used = set(re.findall(r'\$\("#([A-Za-z][\w-]*)', (server.WEB / f"{name}.js").read_text()))
             self.assertEqual(used - ids, set(), name)
+            # the viewer's parts are found by class inside .lightbox (P3.8's .lb-strip missing froze the phone page)
+            lb = set(re.findall(r'\$\("\.([A-Za-z][\w-]*)", LB\.el\)', (server.WEB / f"{name}.js").read_text()))
+            self.assertEqual({c for c in lb if f'class="{c}"' not in mobile}, set(), name)
         for cls in ("lightbox", "topbar"):
             self.assertIn(f'class="{cls}', mobile.replace('class="topbar m-top', 'class="topbar'), cls)
 
