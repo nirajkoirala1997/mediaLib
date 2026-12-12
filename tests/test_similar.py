@@ -9,7 +9,7 @@ import unittest
 import numpy as np
 from PIL import Image
 
-from photolib import db as pdb, near_dupes as N, proposals as P, review as R
+from photolib import db as pdb, near_dupes as N, proposals as P, review as R, similar as SIM
 
 
 def groups():
@@ -74,6 +74,50 @@ class Similar(unittest.TestCase):
         sharp = Image.fromarray(rng.integers(0, 255, (64, 64), dtype=np.uint8))
         blurred = sharp.resize((8, 8)).resize((64, 64), Image.Resampling.BILINEAR)
         self.assertGreater(N.sharpness_image(sharp), N.sharpness_image(blurred) * 5)
+
+
+class LibraryWide(Similar):
+    """P2.2: the same sets over every visible photo, not just proposed ones, plus the compare data for one set."""
+
+    def setUp(self):
+        super().setUp()
+        # 10 and 11 sit in a hand-made folder (in no proposal) and are the newest: a set only the library-wide view has.
+        with self.db:
+            self.db.executemany(
+                "INSERT INTO media(id, rel_path, content_hash, taken_ms, kind, thumb_ok, width, height, size, format, favourite) "
+                "VALUES (?,?,?,?, 'image', 1, 4000, 3000, ?, 'jpeg', ?)",
+                [(10, "Photos/Travel/a.jpg", f"{10:064x}", 50_000, 2_000_000, 1),
+                 (11, "Photos/Travel/b.jpg", f"{11:064x}", 51_000, 1_000_000, 0)])
+            self.db.execute("INSERT INTO near_dupe_group(id, kind, created_at) VALUES (4, 'image', 0)")
+            for i, sh in ((10, 4.0), (11, 8.0)):
+                self.db.execute("INSERT INTO near_dupe_item(content_hash, group_id) VALUES (?, 4)", (f"{i:064x}",))
+                self.db.execute("INSERT INTO near_dupe_hash(content_hash, phash, sharp) VALUES (?, '0', ?)", (f"{i:064x}", sh))
+
+    def test_all_sets_newest_first_visible_photos_only(self):
+        D = SIM.all_sets(self.db)
+        self.assertEqual([s["gid"] for s in D["sets"]], [4, 2, 1])   # 8's set has only a video beside it
+        self.assertEqual(D["id"], [11, 10, 7, 6, 2, 3, 1])           # sharpest first; no trashed 4, no video 5
+        self.assertEqual(D["b"], [1, 0, 1, 0, 1, 0, 0])
+        self.assertEqual(D["sets"][0], {"gid": 4, "path": "Photos/Travel", "n": 2})
+        self.assertEqual(len({len(D[k]) for k in ("id", "h", "t", "v", "d", "ok", "l", "p", "b")}), 1)
+        self.assertEqual(R.similar(self.db)["id"], [2, 3, 1, 7, 6])  # the proposal-only view is unchanged
+
+    def test_one_set(self):
+        self.assertEqual(SIM.all_sets(self.db, 2)["id"], [7, 6])
+        C = SIM.one_set(self.db, 4)
+        self.assertEqual([x["id"] for x in C["items"]], [11, 10])
+        a = C["items"][0]
+        self.assertEqual((a["best"], a["folder"], a["name"], a["w"], a["hgt"], a["size"], a["sharp"], a["face"]),
+                         (1, "Photos/Travel", "b.jpg", 4000, 3000, 1_000_000, 8.0, None))
+        self.assertEqual(C["items"][1]["fav"], 1)
+        self.assertIsNone(SIM.one_set(self.db, 3))                   # one photo and a video: nothing to compare
+        self.assertIsNone(SIM.one_set(self.db, 99))
+
+    def test_phone_guest_cannot_list(self):
+        from photolib import server
+        for p in ("/api/similar", "/api/similar/4"):
+            self.assertIsNone(server.PHONE_GET.match(p))
+            self.assertIsNotNone(server.PHONE_GET_ADMIN.match(p))
 
 
 if __name__ == "__main__":

@@ -34,7 +34,7 @@ if (topHeader) new ResizeObserver(() => {
 }).observe(topHeader);
 
 /* ---------- routing: #  = all photos, #folders[/path] = folder browser, #trash,
-   #organised[/path] | #organised-check | #organised-day[/YYYY-MM-DD] | #organised-dupes | #organised-similar[/path] | #organised-undated | #organised-empty = proposed organised/ (organised.js) ---------- */
+   #organised[/path] | #organised-check | #organised-day[/YYYY-MM-DD] | #organised-dupes | #organised-similar[/path] | #organised-similar-all[/group] | #organised-undated | #organised-empty = proposed organised/ (organised.js) ---------- */
 // Library root and upload folder: the server writes them into the page (config.json "lib_dir", "inbox_dir"),
 // so they are known before the first route().
 const ROOT_DIR = document.querySelector('meta[name="photolib-lib"]')?.content || "Photos";
@@ -80,6 +80,9 @@ function route() {
   if (h === "organised-undated") return { view: "organised", mode: "undated", folder: ORG_ROOT + ":undated" };
   if (h === "organised-dupes") return { view: "organised", mode: "dupes", folder: ORG_ROOT + ":dupes" };
   if (h === "organised-occasions") return { view: "organised", mode: "occasions", folder: ORG_ROOT + ":occasions" };
+  if (h === "organised-similar-all" || h.startsWith("organised-similar-all/"))   // the whole library (P2.2)
+    return { view: "organised", mode: "similar", all: true, gid: Number(h.slice(22)) || null, spath: "",
+             folder: ORG_ROOT + ":similar-all" + (h.length > 22 ? "/" + h.slice(22) : "") };
   if (h === "organised-similar" || h.startsWith("organised-similar/"))
     return { view: "organised", mode: "similar", spath: h.slice(18), folder: ORG_ROOT + ":similar" + (h.length > 18 ? "/" + h.slice(18) : "") };
   if (h === "organised-day" || h.startsWith("organised-day/")) return { view: "organised", mode: "day", day: h.slice(14) || null, folder: ORG_ROOT + ":day" };

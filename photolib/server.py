@@ -31,6 +31,8 @@
   GET  /api/organised/undated  files without a date: proposed date and why, or none
   POST /api/organised/undated  {op: accept|set|reset, ids, day?}  then regroup, so dated files join their events
   GET  /api/organised/similar ?under=PATH   sets of similar photos inside one proposal, sharpest first
+  GET  /api/similar ?gid=N    similar photo sets across the whole library, sharpest first (similar.py)
+  GET  /api/similar/<group>   one set for the compare view: size, resolution, sharpness, face score, folder
   GET  /api/organised/dupes   dump copies already kept in a hand-made folder or organised/, columnar
   POST /api/organised/dupes/trash {ids?}   move those spare copies (all, or ids) to Trash; re-checked server side
   GET  /api/search            ?q=TEXT [&model=&k=&under=PATH&place=TEXT]   CLIP text search, best first
@@ -1404,6 +1406,15 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/organised/similar":
                 q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                 return self.send_json(review.similar(db(), under=q.get("under")))
+            if path == "/api/similar":
+                from . import similar
+                q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                g = q.get("gid", "")
+                return self.send_json(similar.all_sets(db(), int(g) if g.isdigit() else None))
+            if m := re.fullmatch(r"/api/similar/(\d+)", path):
+                from . import similar
+                d = similar.one_set(db(), int(m.group(1)))
+                return self.send_json(d) if d else self.send_err(404, "no such set")
             if path == "/api/organised/occasions":
                 from . import occasion_score
                 return self.send_json(occasion_score.listing(db()))
@@ -1837,7 +1848,7 @@ def people_albums_id(album_id):
 # People, search and face crops were added for the mobile UI's tabs.
 PHONE_GET = re.compile(r"^/(|index\.html|web/[^/.][^/]*|api/(state|timeline|places|places/items|recent|folders|memories|albums|people|search)"
                        r"|api/(item|albums|people)/\d+|api/albums/(best-\d{4}|occ-[a-z_]+|place-[a-z0-9-]+|family|portraits|gems|grow-\d+|pair-\d+-\d+)|face/\d+\.webp|(thumb|prev)/[0-9a-f]{64}(\.webp)?|original/\d+|video/\d+\.mp4|share/\d+\.jpg)$")
-PHONE_GET_ADMIN = re.compile(r"^/api/(trash|hidden|unreadable|organised|organised/(items|empty|undated|similar|dupes|approvals|tags))$")
+PHONE_GET_ADMIN = re.compile(r"^/api/(trash|hidden|unreadable|similar|similar/\d+|organised|organised/(items|empty|undated|similar|dupes|approvals|tags))$")
 # Database only (ratings, rotation overrides, virtual albums): no file changes.
 # /api/albums/restore: a Guest may Undo their own remove from Best of and the people albums; putting back an
 # occasion album's folders is refused in the handler (taking them out is admin only too).
