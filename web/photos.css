@@ -242,7 +242,7 @@ body.dragging .crumbs a { outline: 1px dashed var(--chip-border); outline-offset
   font-weight: 600; background: var(--toast-bg); color: var(--toast-fg); transform: translateY(-50%); pointer-events: none; }
 
 /* ---------- lightbox: themed (--lb-*), the photo always fits above the measured bar (--lbbar, photos.js) ---------- */
-.lightbox { position: fixed; inset: 0; z-index: var(--z-overlay); display: grid; grid-template-rows: minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr) auto;
+.lightbox { position: fixed; inset: 0; z-index: var(--z-overlay); display: grid; grid-template-rows: minmax(0, 1fr) auto auto; grid-template-columns: minmax(0, 1fr) auto;
   background: var(--lb-bg); animation: mx-fade var(--dur-1) ease; color: var(--lb-fg); }
 .lightbox[hidden] { display: none; }
 .lightbox .media { grid-column: 1; grid-row: 1; display: grid; place-items: center; min-height: 0; min-width: 0; padding: 20px 76px 0; position: relative; overflow: hidden; }
@@ -250,9 +250,22 @@ body.dragging .crumbs a { outline: 1px dashed var(--chip-border); outline-offset
 .lightbox .media.zoomed img { cursor: grab; user-select: none; max-width: none; max-height: none; }
 .lightbox .media.zoomed img.panning { cursor: grabbing; }
 .lb-note { position: absolute; bottom: 20px; margin: 0; padding: 8px 14px; border-radius: 999px; background: var(--lb-panel); color: var(--lb-fg); border: 1px solid var(--lb-border); font-size: 13px; }
-.lightbox .bar { grid-column: 1; grid-row: 2; display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; padding: 12px 20px 14px; min-width: 0;
+.lightbox .bar { grid-column: 1; grid-row: 3; display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; padding: 12px 20px 14px; min-width: 0;
   overflow-x: auto; scrollbar-width: none; }   /* one row: the name and date shrink first, the buttons never leave the screen */
 .lightbox .bar::-webkit-scrollbar { display: none; }
+/* filmstrip (P3.8): the photos around this one; centred by auto margins (a scrolled strip keeps its start reachable) */
+.lightbox .lb-strip { grid-column: 1; grid-row: 2; display: flex; gap: 4px; padding: 8px 20px 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.lightbox .lb-strip[hidden] { display: none; }
+.lightbox .lb-strip::-webkit-scrollbar { display: none; }
+.lb-cell { flex: none; position: relative; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 6px; overflow: hidden;
+  background: var(--lb-surface); opacity: 0.5; cursor: pointer; transition: opacity var(--dur-1) ease; }
+.lb-cell:first-child { margin-left: auto; }
+.lb-cell:last-child { margin-right: auto; }
+.lb-cell:hover { opacity: 0.85; }
+.lb-cell.on { opacity: 1; outline: 2px solid var(--lb-fg); outline-offset: 1px; }
+.lb-cell img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.lb-cell.vid::after { content: ""; position: absolute; right: 4px; bottom: 4px; border-style: solid; border-width: 5px 0 5px 8px;
+  border-color: transparent transparent transparent #fff; filter: drop-shadow(0 0 2px #000a); }
 .lightbox .bar b { flex: 0 1 auto; min-width: 0; max-width: 28ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13.5px; font-weight: 600; }
 .lightbox .bar small { flex: 0 4 auto; min-width: 0; color: var(--lb-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .lightbox .bar .spacer { flex: 1 1 0; min-width: 0; }
@@ -312,7 +325,7 @@ body.dragging .crumbs a { outline: 1px dashed var(--chip-border); outline-offset
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
 .lightbox .close:hover:not(:disabled) { background: var(--lb-surface-hover); color: var(--lb-fg); border-color: var(--lb-muted); }
 .lightbox:has(.info:not([hidden])) .close { right: 336px; }
-.lightbox .info { grid-column: 2; grid-row: 1 / 3; width: 320px; box-sizing: border-box; padding: 64px 22px 22px; overflow-y: auto;
+.lightbox .info { grid-column: 2; grid-row: 1 / 4; width: 320px; box-sizing: border-box; padding: 64px 22px 22px; overflow-y: auto;
   background: var(--lb-panel); color: var(--lb-fg); border-left: 1px solid var(--lb-border); font-size: 13px; line-height: 1.45; }
 .lightbox .info dl { margin: 0; display: grid; gap: 14px; }
 .lightbox .info dt { font-size: 12px; font-weight: 600; color: var(--lb-muted); margin-bottom: 3px; }

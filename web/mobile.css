@@ -107,6 +107,7 @@ body.mobile .lightbox .bar .mx-btn { height: 44px; padding: 0 16px; font-size: 1
 body.mobile .lightbox .bar .mx-btn.icon-only { width: 44px; padding: 0; }
 body.mobile .lightbox .bar .mx-btn .ic { width: 20px; height: 20px; }
 body.mobile .lightbox .nav { display: none; }
+body.mobile .lightbox .lb-strip { display: none; }   /* P3.8 filmstrip: desktop only */
 body.mobile:has(.lightbox:not([hidden])) .m-tabs { visibility: hidden; }
 body.mobile .lightbox .close { top: calc(env(safe-area-inset-top) + 8px); left: var(--edge); right: auto; width: 44px; height: 44px; }
 body.mobile .lightbox .close .ic { width: 22px; height: 22px; }
