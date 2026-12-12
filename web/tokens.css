@@ -236,6 +236,149 @@
   --swatch-2: #8ccbe0;
 }
 
+/* ---------- Oasis: a glass family, Dusk and Daylight (themeboot.js sets data-surface="glass" for both) ----------
+   Warm olive light through frosted panes, one lime accent. The photo viewer keeps neutral greys (--lb-*) so
+   colours are judged against nothing tinted. Glass tokens: --glass-bg (the pane), --glass-hi (the sheen at the
+   top-left), --glass-top (the lit top edge), --glass-rim (the inner rim), --glass-edge (the outer hairline). */
+@font-face { font-family: "Outfit"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("/web/outfit.woff2") format("woff2"); }
+:root[data-theme="oasis-dusk"] {
+  color-scheme: dark;
+  --paper: #1c1b15;
+  --surface: #ffffff0f;
+  --raised: #29281f;
+  --hover: #ffffff14;
+  --hair: #ffffff14;
+  --border: #ffffff1f;
+  --chip-border: #ffffff26;
+  --track: #ffffff12;
+  --ink: #f3f1e7;
+  --ink-2: #d9d6c7;
+  --ink-3: #b4b1a1;
+  --faint: #9d9a89;
+  --accent: #d4f34a;
+  --accent-tint: #d4f34a24;
+  --primary-bg: #d4f34a;
+  --primary-fg: #1a1a10;
+  --primary-hover: #e0f86e;
+  --sel-bg: #d4f34a;
+  --sel-fg: #1a1a10;
+  --sel-tint: #d4f34a1f;
+  --danger: #ff8170;
+  --danger-bg: #d9463a;
+  --danger-fg: #ffffff;
+  --danger-hover: #e5544a;
+  --chip-on-bg: #d4f34a;
+  --chip-on-fg: #1a1a10;
+  --toast-bg: #f3f1e7;
+  --toast-fg: #1c1b15;
+  --lb-bg: #0b0b0d;
+  --lb-surface: #ffffff14;
+  --lb-surface-hover: #ffffff24;
+  --lb-border: #ffffff26;
+  --lb-fg: #f0f0f4;
+  --lb-muted: #a6a6b0;
+  --lb-panel: #17171c;
+  --lb-on-bg: #f0f0f4;
+  --lb-on-fg: #0b0b0d;
+  --fav: #ff7a8f;
+  --star: #f6c445;
+  --scrim: #000000a6;
+  --bar-glass: color-mix(in srgb, var(--paper) 60%, transparent);
+  --shadow: 0 1px 2px #0005, 0 10px 28px -16px #000a;
+  --shadow-lift: 0 1px 2px #0006, 0 8px 20px -8px #0008, 0 30px 60px -30px #000c;
+  --swatch: #24231b;
+  --swatch-2: #d4f34a;
+  --pill-bg: #d4f34a;
+  --pill-fg: #1a1a10;
+  --tip-bg: #d4f34a;
+  --tip-fg: #1a1a10;
+  --glass-bg: #2b2920a6;
+  --glass-hi: #ffffff17;
+  --glass-top: #ffffff29;
+  --glass-rim: #ffffff0d;
+  --glass-edge: #ffffff1a;
+  --glass-shadow: 0 24px 60px -24px #000000b3, 0 2px 8px -2px #00000059;
+  --card-glass: linear-gradient(165deg, #ffffff12, #ffffff05 60%);
+  --backdrop:
+    radial-gradient(55% 50% at 16% 10%, #8f7a40 0%, transparent 70%),
+    radial-gradient(45% 50% at 88% 16%, #5f6e3a 0%, transparent 72%),
+    radial-gradient(40% 40% at 52% 46%, #4a4a2e 0%, transparent 75%),
+    radial-gradient(65% 55% at 74% 96%, #4f6038 0%, transparent 70%),
+    radial-gradient(50% 55% at 6% 88%, #7a5a30 0%, transparent 70%),
+    radial-gradient(120% 90% at 50% 50%, #2e2b1f 0%, #14130d 100%);
+  --font: "Outfit", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+}
+:root[data-theme="oasis-day"] {
+  color-scheme: light;
+  --paper: #ece7db;
+  --surface: #ffffff8c;
+  --raised: #fbfaf5;
+  --hover: #1d1c170d;
+  --hair: #1d1c1714;
+  --border: #1d1c171f;
+  --chip-border: #1d1c1729;
+  --track: #1d1c170f;
+  --ink: #1d1c17;
+  --ink-2: #3b3930;
+  --ink-3: #55524a;
+  --faint: #69665a;
+  --accent: #4a6200;
+  --accent-tint: #d4f34a66;
+  --primary-bg: #1d1c17;
+  --primary-fg: #f7f5ee;
+  --primary-hover: #35332a;
+  --sel-bg: #1d1c17;
+  --sel-fg: #f7f5ee;
+  --sel-tint: #d4f34a47;
+  --danger: #b3352a;
+  --danger-bg: #bf3a2e;
+  --danger-fg: #ffffff;
+  --danger-hover: #a82f24;
+  --chip-on-bg: #1d1c17;
+  --chip-on-fg: #f7f5ee;
+  --toast-bg: #1d1c17;
+  --toast-fg: #f7f5ee;
+  --lb-bg: #f7f7f9;
+  --lb-surface: #ffffffd9;
+  --lb-surface-hover: #ffffff;
+  --lb-border: #1b1b1f1f;
+  --lb-fg: #1b1b1f;
+  --lb-muted: #5f5f68;
+  --lb-panel: #ffffff;
+  --lb-on-bg: #1b1b1f;
+  --lb-on-fg: #ffffff;
+  --fav: #d6264c;
+  --star: #c48600;
+  --scrim: #1d1c1766;
+  --bar-glass: color-mix(in srgb, var(--paper) 60%, transparent);
+  --shadow: 0 1px 2px #1d1c170d, 0 8px 22px -12px #1d1c1729;
+  --shadow-lift: 0 2px 4px #1d1c1712, 0 14px 32px -12px #1d1c1733;
+  --swatch: #efebe1;
+  --swatch-2: #1d1c17;
+  --pill-bg: #d4f34a;
+  --pill-fg: #1d1c17;
+  --tip-bg: #1d1c17;
+  --tip-fg: #f7f5ee;
+  --glass-bg: #fffdf7a8;
+  --glass-hi: #ffffffb8;
+  --glass-top: #ffffffe6;
+  --glass-rim: #ffffff73;
+  --glass-edge: #1d1c1714;
+  --glass-shadow: 0 24px 56px -28px #4a3f2459, 0 2px 8px -3px #4a3f2426;
+  --card-glass: linear-gradient(165deg, #ffffffd1, #ffffff8c 60%);
+  --backdrop:
+    radial-gradient(55% 50% at 16% 10%, #fbf3dc 0%, transparent 70%),
+    radial-gradient(45% 50% at 88% 16%, #d3d9b0 0%, transparent 72%),
+    radial-gradient(40% 40% at 52% 46%, #f1e8d2 0%, transparent 75%),
+    radial-gradient(65% 55% at 74% 96%, #c9c49c 0%, transparent 70%),
+    radial-gradient(50% 55% at 6% 88%, #e5cfa6 0%, transparent 70%),
+    radial-gradient(120% 90% at 50% 50%, #efe9da 0%, #d6cdb8 100%);
+  --font: "Outfit", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+}
+/* The ambient light behind a glass theme: painted once, fixed, behind everything; no live blur over the page. */
+:root[data-surface="glass"] body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background: var(--backdrop); }
+
 /* Roles shared by every theme. */
 :root {
   --brand-solid: var(--primary-bg);

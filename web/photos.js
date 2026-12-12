@@ -29,7 +29,7 @@ const FSEL = new Set();                // selected folder paths (Folders view on
 const LEAVING = new Map();
 const topHeader = $("header.topbar");
 if (topHeader) new ResizeObserver(() => {
-  const h = Math.round(topHeader.getBoundingClientRect().height);
+  const h = Math.round(topHeader.getBoundingClientRect().bottom);   // bottom, not height: a glass theme floats the bar
   if (h > 0) document.documentElement.style.setProperty("--top", `${h}px`);
 }).observe(topHeader);
 
@@ -39,7 +39,7 @@ if (topHeader) new ResizeObserver(() => {
 // so they are known before the first route().
 const ROOT_DIR = document.querySelector('meta[name="photolib-lib"]')?.content || "Photos";
 const INBOX_DIR = document.querySelector('meta[name="photolib-inbox"]')?.content || "Inbox";
-let FOLDERS = null, loadSeq = 0;
+let FOLDERS = null, loadSeq = 0, navWaitT = 0;
 // Folder covers rotate: each time a card is drawn it takes a random cover from the pool the server sends (the
 // folder's best moments: smiles, faces, favourites; see covers.py), never the one it showed last time. Drawn
 // covers are not swapped on refresh, so nothing flickers while you look.
@@ -53,8 +53,8 @@ function pickCover(key, pool, fallback) {
   return h;
 }
 
-function route() {
-  const h = decodeURIComponent(location.hash.slice(1));
+function route(hash = location.hash) {           // a link's hash too: the hover prefetch routes before navigating
+  const h = decodeURIComponent(hash.slice(1));
   if (h === "favourites") return { view: "favourites" };
   if (h === "unreadable") return { view: "unreadable" };
   if (h === "library") return { view: "library" };                     // the phone's Library hub (mobile.js)
@@ -124,6 +124,75 @@ const fetchData = async r => {
     ? Object.assign(NO_ITEMS(), j) : j;
 };
 
+/* ---------- view data cache: a tab switch shouldn't wait on the server ----------
+   Hovering a sidebar view starts its fetch, and a few main views are fetched quietly once the first one is on
+   screen, so a click usually finds its data ready. Entries live 30 s. Any change the page sends (a non-GET fetch,
+   from any script) empties the cache before and after it, uploads from another device do too, and reloading the
+   view already on screen always asks the server: a cached copy is only ever used when moving to another view. */
+const VC = new Map();                                  // data URL -> { at, p }
+const VC_TTL = 30000;
+const vcKey = r => (r.view === "search" || r.view === "personal" || r.view === "organised" || r.view === "places") ? null : dataURL(r);
+function vcClear() { VC.clear(); }
+function vcData(r, fresh) {
+  const k = vcKey(r);
+  if (!k) return fetchData(r);
+  const hit = VC.get(k);
+  if (!fresh && hit && performance.now() - hit.at < VC_TTL) return hit.p;
+  const p = fetchData(r);
+  const e = { at: performance.now(), p };
+  VC.set(k, e);
+  p.catch(() => { if (VC.get(k) === e) VC.delete(k); });   // a failed fetch isn't remembered
+  return p;
+}
+function vcPrefetch(hash) {
+  const r = route(hash), k = vcKey(r);
+  if (!k || (location.hash || "#") === (hash || "#")) return;
+  if (r.view === "folders" && !FOLDERS) return;           // the folder tree loads with the view itself
+  const hit = VC.get(k);
+  if (!hit || performance.now() - hit.at >= VC_TTL) vcData(r, true).catch(() => {});
+}
+{
+  const vcFetch = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    const m = String(init?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
+    if (m === "GET" || m === "HEAD") return vcFetch(input, init);
+    vcClear();                                             // a prefetch started while this runs could be stale:
+    const p = vcFetch(input, init);
+    p.finally(vcClear).catch(() => {});                    // so clear again once it's done
+    return p;
+  };
+}
+addEventListener("photolib:uploads", vcClear);
+// Hover (or keyboard focus) on a view link: fetch after a short pause, so sweeping the pointer past doesn't.
+{
+  let t = 0;
+  const arm = e => {
+    const a = e.target.closest?.("#views a[href]");
+    if (!a) return;
+    clearTimeout(t);
+    t = setTimeout(() => vcPrefetch(a.getAttribute("href")), 60);
+  };
+  document.addEventListener("pointerover", arm);
+  document.addEventListener("focusin", arm);
+  document.addEventListener("pointerout", e => { if (e.target.closest?.("#views a[href]")) clearTimeout(t); });
+}
+// Once the first view is up and the page is idle, warm the main views one at a time.
+let vcWarmed = false;
+function vcWarm() {
+  if (vcWarmed) return;
+  vcWarmed = true;
+  const idle = window.requestIdleCallback || (f => setTimeout(f, 200));
+  const todo = ["#", "#memories", "#albums", "#people", "#favourites"];
+  const next = () => {
+    const h = todo.shift();
+    if (h === undefined || document.hidden) return;
+    const r = route(h), k = vcKey(r);
+    const p = k && (location.hash || "#") !== h ? vcData(r) : null;
+    Promise.resolve(p).catch(() => {}).then(() => idle(next, { timeout: 2000 }));
+  };
+  setTimeout(() => idle(next, { timeout: 2000 }), 2500);
+}
+
 function countLabel(r, D) {
   if (r.view === "library") return "";
   if (r.view === "places") return plCount(r, D);
@@ -163,6 +232,211 @@ function transition(kind, fn) {
   const t = document.startViewTransition(fn);
   t.finished.finally(() => { if (document.documentElement.dataset.nav === kind) delete document.documentElement.dataset.nav; });
   return t;
+}
+
+/* ---------- liquid pill: one indicator that glides to a group's active item ----------
+   Used by the sidebar views, the Smart Albums chips and segmented controls. A single element under the items is
+   clipped to the active one with clip-path: inset(… round r). On a move, the edge going ahead leads (580 ms) and
+   the edge behind catches up (840 ms), so the pill stretches toward its target and settles there. It re-snaps when
+   the group resizes and once the web font has loaded; under reduced motion it jumps. */
+const LQ_LEAD = 580, LQ_TRAIL = 840;
+function lqBezier(x1, y1, x2, y2) {          // CSS cubic-bezier(x1, y1, x2, y2) as a function of time 0..1
+  const c = (a, b, t) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3;
+  return x => {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    let lo = 0, hi = 1, t = x;
+    for (let i = 0; i < 24; i++) { t = (lo + hi) / 2; if (c(x1, x2, t) < x) lo = t; else hi = t; }
+    return c(y1, y2, t);
+  };
+}
+const lqEase = lqBezier(0.22, 1, 0.36, 1);
+// The pill's box `ms` into a move from `a` to `b`: the leading edges on the short clock, the trailing on the long.
+function lqAt(a, b, ms) {
+  const lead = lqEase(ms / LQ_LEAD), trail = lqEase(ms / LQ_TRAIL);
+  const dy = (b.t + b.b) - (a.t + a.b), dx = (b.l + b.r) - (a.l + a.r);
+  const mix = (k, p) => a[k] + (b[k] - a[k]) * p;
+  return { t: mix("t", dy < 0 ? lead : trail), b: mix("b", dy > 0 ? lead : trail),
+           l: mix("l", dx < 0 ? lead : trail), r: mix("r", dx > 0 ? lead : trail) };
+}
+function liquidPill(box, activeSel) {
+  if (!box || box.lqPill) return;
+  const pill = el("i", "lq-pill");
+  pill.setAttribute("aria-hidden", "true");
+  box.prepend(pill);
+  box.lqPill = pill;
+  box.classList.add("lq");
+  let cur = null, anim = null, from = null, to = null, queued = false;
+  const place = animate => {
+    const a = box.querySelector(activeSel);
+    if (!a || !box.isConnected || !a.offsetWidth) { if (!a) { pill.style.opacity = "0"; cur = null; } return; }
+    const W = box.scrollWidth, H = box.scrollHeight;
+    const rad = parseFloat(getComputedStyle(a).borderTopLeftRadius) || 8;
+    const next = { t: a.offsetTop, l: a.offsetLeft, b: a.offsetTop + a.offsetHeight, r: a.offsetLeft + a.offsetWidth };
+    const clip = q => `inset(${q.t}px ${W - q.r}px ${H - q.b}px ${q.l}px round ${rad}px)`;
+    pill.style.width = `${W}px`;
+    pill.style.height = `${H}px`;
+    pill.style.opacity = "1";
+    // From wherever it is now: mid-move, that's the in-between box, so a quick second click bends, not jumps.
+    let start = cur;
+    if (anim && anim.playState === "running" && from && to) start = lqAt(from, to, anim.currentTime || 0);
+    anim?.cancel();
+    anim = null;
+    pill.style.clipPath = clip(next);
+    const moved = start && ["t", "l", "b", "r"].some(k => Math.abs(start[k] - next[k]) > 0.5);
+    if (animate && moved && !reduceMotion.matches) {
+      const frames = [];
+      for (let i = 0; i <= 20; i++) frames.push({ clipPath: clip(lqAt(start, next, (i / 20) * LQ_TRAIL)) });
+      anim = pill.animate(frames, { duration: LQ_TRAIL, easing: "linear" });
+      from = start;
+      to = next;
+    }
+    cur = next;
+  };
+  const soon = animate => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => { queued = false; place(animate); });
+  };
+  new MutationObserver(() => soon(true)).observe(box, { subtree: true, attributes: true, attributeFilter: ["class", "aria-pressed"] });
+  new ResizeObserver(() => soon(false)).observe(box);
+  document.fonts?.ready.then(() => soon(false));
+  soon(false);
+}
+liquidPill(document.getElementById("views"), "a.on");
+liquidPill(document.querySelector(".ph-roles"), '[aria-pressed="true"]');
+
+/* ---------- view entrance: what a tab switch brings in ----------
+   The page title wipes in from the left out of a soft blur; the cards on screen (folders, albums, people,
+   vaults) fade and rise one after another. Only what is in view, at most 16 cards, and never the photo grid:
+   compositor-only properties (opacity, transform; clip-path on the one title). */
+const VE_EASE = "cubic-bezier(0.16, 1, 0.3, 1)";
+const VE_CARDS = ".fcard, .scard, .vlt-card, .kb-card, .cmp-card";
+function viewEnter() {
+  if (reduceMotion.matches || document.hidden) return;
+  const fold = document.getElementById("fold");
+  if (!fold || fold.hidden) return;
+  const vh = innerHeight;
+  const seen = el => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < vh && r.width > 0; };
+  const title = [...fold.querySelectorAll("h1, .smart-h, .here")].find(seen);
+  title?.animate([{ clipPath: "inset(0 100% 0 0)", filter: "blur(6px)", opacity: 0.4 }, { clipPath: "inset(0 0 0 0)", filter: "blur(0)", opacity: 1 }],
+                 { duration: 900, easing: VE_EASE });
+  let i = 0;
+  for (const c of fold.querySelectorAll(VE_CARDS)) {
+    if (i >= 16) break;
+    if (!seen(c)) continue;
+    c.animate([{ opacity: 0, transform: "translateY(12px) scale(0.985)" }, { opacity: 1, transform: "none" }],
+              { duration: 760, delay: 100 + i * 55, easing: VE_EASE, fill: "backwards" });
+    i++;
+  }
+}
+
+/* ---------- popovers grow out of their button, and shrink back into it before they go ----------
+   transform-origin is the button's centre as seen from the popover, so the menu seems to come from what was
+   clicked; a small overshoot on the way in. popOut resolves once it has played, and the caller removes it then. */
+const POP_IN = "cubic-bezier(0.34, 1.56, 0.64, 1)";
+function popOrigin(pop, btn) {
+  if (!btn?.getBoundingClientRect) return;
+  const b = btn.getBoundingClientRect(), p = pop.getBoundingClientRect();
+  pop.style.transformOrigin = `${Math.round(b.left + b.width / 2 - p.left)}px ${Math.round(b.top + b.height / 2 - p.top)}px`;
+}
+function popIn(pop, btn) {
+  popOrigin(pop, btn);
+  if (reduceMotion.matches) return;
+  pop.animate([{ opacity: 0, transform: "scale(0.86)" }, { opacity: 1, transform: "none" }], { duration: 420, easing: POP_IN });
+}
+function popOut(pop) {
+  pop.classList.add("closing");
+  pop.style.pointerEvents = "none";
+  if (reduceMotion.matches || !pop.isConnected) return Promise.resolve();
+  return pop.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(0.92)" }],
+                     { duration: 200, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" }).finished.catch(() => {});
+}
+
+/* ---------- dialogs grow out of the button that opened them, and shrink back when they close ----------
+   One watcher for every dialog (.fb-scrim > .fb-dialog, and the shortcuts .kb-sheet > .kb-card), however it opens or closes: shown (hidden removed) or
+   added to <body>, and hidden or removed. Closing has already happened when we hear of it, so the exit plays on a
+   copy: inert, aria-hidden, no ids or names (it can't take a radio's checked state or an id's place), gone at the
+   end. Desktop only (the phone's dialogs are bottom sheets with their own slide); none under reduced motion. */
+const DLG_BOX = ".fb-dialog, .kb-card";      // the card inside a .fb-scrim / the shortcuts .kb-sheet
+let dlgTrigger = null, dlgTriggerAt = 0;
+const dlgNote = e => { const t = e.target.closest?.("button, a, [role='button'], [role='menuitem']"); if (t) { dlgTrigger = t; dlgTriggerAt = performance.now(); } };
+document.addEventListener("pointerdown", dlgNote, true);
+document.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") dlgNote(e); }, true);
+function dlgOrigin(box) {
+  const t = performance.now() - dlgTriggerAt < 1500 && dlgTrigger?.isConnected ? dlgTrigger.getBoundingClientRect() : null;
+  if (!t || !t.width) return null;
+  return { x: t.left + t.width / 2, y: t.top + t.height / 2 };
+}
+function dlgIn(scrim) {
+  const box = scrim.querySelector(DLG_BOX);
+  if (!box) return;
+  const o = dlgOrigin(box), r = box.getBoundingClientRect();
+  scrim.dlgFrom = o;
+  box.style.transformOrigin = o ? `${Math.round(o.x - r.left)}px ${Math.round(o.y - r.top)}px` : "50% 50%";
+  scrim.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: "ease-out" });
+  box.animate([{ opacity: 0, transform: "scale(0.82)" }, { opacity: 1, transform: "none" }], { duration: 520, easing: POP_IN });
+}
+function dlgOut(scrim) {
+  const box = scrim.querySelector(DLG_BOX);
+  if (!box) return;
+  const ghost = scrim.cloneNode(true);
+  ghost.hidden = false;
+  ghost.classList.add("fb-ghost");
+  ghost.inert = true;
+  ghost.setAttribute("aria-hidden", "true");
+  for (const n of [ghost, ...ghost.querySelectorAll("[id], [name]")]) { n.removeAttribute("id"); n.removeAttribute("name"); }
+  const src = scrim.querySelectorAll("canvas"), dst = ghost.querySelectorAll("canvas");   // a canvas copies blank
+  dst.forEach((c, i) => { try { c.getContext("2d")?.drawImage(src[i], 0, 0); } catch { /* sized 0 */ } });
+  document.body.append(ghost);
+  const gbox = ghost.querySelector(DLG_BOX), r = gbox.getBoundingClientRect(), o = scrim.dlgFrom;
+  gbox.style.transformOrigin = o ? `${Math.round(o.x - r.left)}px ${Math.round(o.y - r.top)}px` : "50% 50%";
+  const done = Promise.allSettled([
+    ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 280, easing: "ease-in", fill: "forwards" }).finished,
+    gbox.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(0.9)" }], { duration: 260, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" }).finished,
+  ]);
+  done.then(() => ghost.remove());
+  setTimeout(() => ghost.remove(), 800);
+}
+if (document.body.classList.contains("desk")) {
+  const isDlg = n => n?.nodeType === 1 && (n.classList.contains("fb-scrim") || n.classList.contains("kb-sheet")) && !n.classList.contains("fb-ghost");
+  // Two watchers: dialogs built on the fly are children of <body> (no subtree: the grid's tiles never wake it);
+  // the ones in the page are shown and hidden by their `hidden` attribute.
+  new MutationObserver(recs => {
+    if (reduceMotion.matches) return;
+    for (const m of recs) {
+      for (const n of m.addedNodes) if (isDlg(n) && !n.hidden) dlgIn(n);
+      for (const n of m.removedNodes) if (isDlg(n) && !n.hidden) dlgOut(n);
+    }
+  }).observe(document.body, { childList: true });
+  new MutationObserver(recs => {
+    if (reduceMotion.matches) return;
+    for (const m of recs) {
+      if (!isDlg(m.target)) continue;
+      if (m.oldValue === null && m.target.hidden) dlgOut(m.target);          // was shown, now hidden
+      else if (m.oldValue !== null && !m.target.hidden) dlgIn(m.target);    // was hidden, now shown
+    }
+  }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["hidden"], attributeOldValue: true });
+}
+
+/* ---------- magnetic main buttons: on a mouse or trackpad, they lean a few pixels toward the pointer ---------- */
+const MAGNET_SEL = ".mx-btn.primary, #upload";
+if (matchMedia("(pointer: fine)").matches) {
+  let mag = null;
+  const release = () => { if (mag) { mag.classList.remove("magnet-on"); mag.style.translate = ""; mag = null; } };
+  document.addEventListener("pointermove", e => {
+    const b = e.target.closest?.(MAGNET_SEL);
+    if (b !== mag) release();
+    if (!b || b.disabled || reduceMotion.matches) return;
+    mag = b;
+    const r = b.getBoundingClientRect();
+    const dx = Math.max(-6, Math.min(6, (e.clientX - (r.left + r.width / 2)) * 0.22));
+    const dy = Math.max(-4, Math.min(4, (e.clientY - (r.top + r.height / 2)) * 0.3));
+    b.classList.add("magnet-on");
+    b.style.translate = `${dx.toFixed(1)}px ${dy.toFixed(1)}px`;
+  }, { passive: true });
+  document.addEventListener("pointerleave", release);
+  addEventListener("blur", release);
 }
 
 /* ---------- data ---------- */
@@ -243,14 +517,28 @@ async function load() {
   const seq = ++loadSeq, r = route(), key = location.hash || "#";
   if (curKey !== null) scrollMem.set(curKey, scroller.scrollTop);
   let D;
-  // Fetch first, while the old view stays on screen; then swap the DOM inside one transition.
-  if (r.view === "folders" && !FOLDERS) FOLDERS = await (await fetch("/api/folders")).json();
-  if (r.view === "organised") {
-    await loadOrg(curKey === null || !String(curKey).startsWith("#organised"));   // fresh on entering the tab
-    if (orgNormalise(r)) return;                                                   // e.g. #organised-day → latest day
+  // The click answers at once: the sidebar marks the view now, and if the data takes a moment the old view dims
+  // (after 120 ms, so a cached view never flickers). The fetch runs while the old view stays on screen; then the
+  // DOM swaps inside one transition.
+  const moving = key !== curKey;
+  if (moving && curKey !== null) {
+    for (const a of document.querySelectorAll("#views a")) a.classList.toggle("on", a.dataset.view === r.view);
+    clearTimeout(navWaitT);
+    navWaitT = setTimeout(() => { if (seq === loadSeq) document.body.classList.add("nav-wait"); }, 120);
   }
-  D = await fetchData(r);
+  const settled = () => { if (seq === loadSeq) { clearTimeout(navWaitT); document.body.classList.remove("nav-wait"); } };
+  try {
+    if (r.view === "folders" && !FOLDERS) FOLDERS = await (await fetch("/api/folders")).json();
+    if (r.view === "organised") {
+      await loadOrg(curKey === null || !String(curKey).startsWith("#organised"));   // fresh on entering the tab
+      if (orgNormalise(r)) return;                                                   // e.g. #organised-day → latest day
+    }
+    D = await vcData(r, !moving);                      // reloading the view on screen always asks the server
+  } finally {
+    settled();
+  }
   if (seq !== loadSeq) return;
+  vcWarm();
   const dir = direction(r);
   const leaving = curFolder;
   const apply = () => {
@@ -309,6 +597,7 @@ async function load() {
     render();
     curKey = key;
     curFolder = r.folder ?? null;
+    if (dir === "swap") viewEnter();
   };
   const opened = pendingOpen;
   pendingOpen = null;
@@ -330,6 +619,11 @@ async function load() {
   }
   // The swap runs inside the transition's callback, which the browser calls later: wait for it, so whoever awaits
   // load() (a reload after a move or delete) sees the new grid.
+  // A tab switch slides with the sidebar: to a view lower in the list the page comes up from below, higher, down.
+  if (dir === "swap") {
+    const order = v => [...document.querySelectorAll("#views a")].findIndex(a => a.dataset.view === v);
+    document.documentElement.dataset.navdir = order(r.view) >= order(S.view) ? "down" : "up";
+  }
   if (dir) await transition(dir, apply).updateCallbackDone.catch(() => {}); else apply();
 }
 
@@ -914,27 +1208,63 @@ const deskPresence = (() => {
   return { close() { closed = true; es?.close(); } };
 })();
 $("#zout").onclick = () => setZoom(S.zoom - 1);
-/* Themes: a menu under the theme button (tokens.css holds the colours). */
+/* Themes: a menu under the theme button (tokens.css holds the colours, themeboot.js the keys and day/dusk pairs). */
 const THEMES = [
   // key, name, line, canvas, accent (the swatch)
+  ["oasis-dusk", "Oasis Dusk", "Warm glass, lime accent", "#24231b", "#d4f34a"],
+  ["oasis-day", "Oasis Daylight", "Cream glass, ink buttons", "#efebe1", "#1d1c17"],
   ["dark", "Midnight", "Neutral charcoal", "#121215", "#2c66d6"], ["oled", "Obsidian", "True black for OLED", "#000", "#f4f4f6"],
   ["light", "Daylight", "Gallery white", "#fff", "#1a5fd0"], ["warm", "Warm Paper", "Soft archival stone", "#efe9de", "#4a5d24"],
   ["slate", "Nordic Slate", "Cool blue-grey", "#141a22", "#8ccbe0"],
 ];
-function applyTheme(t) {
-  if (!THEMES.some(([k]) => k === t)) t = "dark";
-  document.documentElement.dataset.theme = localStorage.theme = t;
+// `pick`: the user chose it (menu or sun/moon), so it is saved; otherwise (no choice yet) the Oasis family
+// follows the system's light/dark setting, live.
+function applyTheme(t, pick) {
+  t = themeSet(t);
+  if (pick) localStorage.theme = t;
   const m = document.querySelector('meta[name="theme-color"]');
   if (m) m.content = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
+  const dn = document.getElementById("daynight");        // desktop top bar only (not $(): the phone has none)
+  if (dn) {
+    const day = getComputedStyle(document.documentElement).colorScheme.includes("light");
+    dn.innerHTML = icon(day ? "moon" : "sun");
+    dn.setAttribute("aria-label", day ? "Switch to dusk" : "Switch to daylight");
+    dn.title = day ? "Dusk" : "Daylight";
+  }
 }
+// The sun/moon button: the other mode of this family; from a theme with no pair, the Oasis mode that flips the
+// current light/dark.
+function themeFlip(e) {
+  const cur = document.documentElement.dataset.theme;
+  const day = getComputedStyle(document.documentElement).colorScheme.includes("light");
+  themeReveal(THEME_PAIR[cur] || (day ? "oasis-dusk" : "oasis-day"), e?.currentTarget);
+}
+// A picked theme spreads out from what was clicked: the new page is revealed through a growing circle
+// (a View Transition: the old page is a still underneath). Resolves when it's done.
+function themeReveal(t, from) {
+  if (!document.startViewTransition || reduceMotion.matches || document.hidden || !from?.getBoundingClientRect) {
+    applyTheme(t, true);
+    return Promise.resolve();
+  }
+  const r = from.getBoundingClientRect(), x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
+  const R = Math.ceil(Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)));
+  const root = document.documentElement;
+  root.dataset.nav = "theme";
+  const vt = document.startViewTransition(() => applyTheme(t, true));
+  vt.ready.then(() => root.animate({ clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${R}px at ${x}px ${y}px)`] },
+                                   { duration: 720, easing: "cubic-bezier(0.65, 0, 0.35, 1)", pseudoElement: "::view-transition-new(root)" }))
+    .catch(() => {});
+  return vt.finished.catch(() => {}).finally(() => { if (root.dataset.nav === "theme") delete root.dataset.nav; });
+}
+matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => { if (!localStorage.theme) applyTheme(themeAuto()); });
 function themeMenu(btn) {
-  const old = $(".th-pop");
-  if (old) { old.remove(); btn.setAttribute("aria-expanded", "false"); return; }
+  const old = $(".th-pop:not(.closing)");
+  if (old) { popOut(old).then(() => old.remove()); btn.setAttribute("aria-expanded", "false"); return; }
   const pop = el("div", "th-pop");
   pop.setAttribute("role", "menu");
   pop.setAttribute("aria-label", "Theme");
   pop.append(el("h3", null, "Theme"));
-  const cur = document.documentElement.dataset.theme || "dark";
+  const cur = document.documentElement.dataset.theme;
   for (const [k, name, sub, bg, fg] of THEMES) {
     const b = el("button");
     b.type = "button";
@@ -961,8 +1291,9 @@ function themeMenu(btn) {
     pop.style.transformOrigin = onLeft ? "top left" : "top right";
   }
   btn.setAttribute("aria-expanded", "true");
+  popIn(pop, btn);
   pop.querySelector('[aria-checked="true"]')?.focus({ preventScroll: true });
-  const close = () => { pop.remove(); btn.setAttribute("aria-expanded", "false"); removeEventListener("pointerdown", away, true); removeEventListener("keydown", key, true); };
+  const close = () => { popOut(pop).then(() => pop.remove()); btn.setAttribute("aria-expanded", "false"); removeEventListener("pointerdown", away, true); removeEventListener("keydown", key, true); };
   const away = e => { if (!pop.contains(e.target) && !btn.contains(e.target)) close(); };
   const key = e => {
     if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); close(); btn.focus(); }
@@ -975,14 +1306,15 @@ function themeMenu(btn) {
   pop.addEventListener("click", e => {
     const b = e.target.closest("[data-theme]");
     if (!b) return;
-    applyTheme(b.dataset.theme);
     for (const x of pop.querySelectorAll("[data-theme]")) x.setAttribute("aria-checked", String(x === b));
-    setTimeout(close, 140);
+    themeReveal(b.dataset.theme, b.querySelector(".th-sw") || b).finally(() => setTimeout(close, 120));
   });
   addEventListener("pointerdown", away, true);
   addEventListener("keydown", key, true);
 }
-applyTheme(localStorage.theme || "dark");
+applyTheme(localStorage.theme);
+const dayNight = document.getElementById("daynight");
+if (dayNight) dayNight.onclick = themeFlip;
 
 /* ---------- Options menu (•••): a popover by its button on the desktop, a bottom sheet on the phone ----------
    items: {label, icon?, img?, sub?, danger?, on?, run} | {sep: true} | {node} (own content, e.g. the star row) | null.
@@ -1038,7 +1370,8 @@ function openMenu(btn, items, opt = {}) {
       pop.style.maxHeight = `${Math.max(160, r.top - 16)}px`;
     }
   }
-  requestAnimationFrame(() => pop.classList.add("on"));
+  if (sheet) requestAnimationFrame(() => pop.classList.add("on"));
+  else { pop.classList.add("on"); popIn(pop, btn); }      // grows out of the button that opened it
   btn?.setAttribute("aria-expanded", "true");
   if (q) {
     q.addEventListener("input", () => {
@@ -1065,7 +1398,8 @@ function openMenu(btn, items, opt = {}) {
     }
   };
   function close() {
-    pop.remove(); scrim?.remove();
+    if (sheet) pop.remove(); else popOut(pop).then(() => pop.remove());   // shrinks back first
+    scrim?.remove();
     btn?.setAttribute("aria-expanded", "false");
     removeEventListener("pointerdown", away, true);
     removeEventListener("keydown", key, true);
@@ -1085,19 +1419,78 @@ $("#theme").onclick = e => themeMenu(e.currentTarget);
 /* Desktop sidebar (index.html only; the phone shell has no sidebar, so there is no button to wire).
    Open on wide windows by default; once the user has picked, that choice is kept in localStorage.sidebar. */
 const sbToggle = document.getElementById("sbtoggle");
-function sidebarSet(open) {
+// Opening or closing the sidebar never animates layout (width, left): the state flips in one step, and the
+// difference is played back with the compositor. The pane is clipped (clip-path) from its old width to its new one,
+// the canvas (grid, top bar, selection bar) slides by the same amount (transform), and the labels fade in one
+// after another. Closing plays on the wide layout first and flips at the end; opening flips first.
+const SB_EASE = "cubic-bezier(0.16, 1, 0.3, 1)", SB_DUR = 720;
+function sidebarState(open) {
   document.body.classList.toggle("side-open", open);
   if (!sbToggle) return;
   sbToggle.setAttribute("aria-expanded", String(open));
   sbToggle.setAttribute("aria-label", open ? "Collapse sidebar" : "Expand sidebar");
   sbToggle.title = open ? "Collapse sidebar" : "Expand sidebar";
 }
+function sidebarSet(open, animate) {
+  const side = document.getElementById("sidebar");
+  if (!animate || !side || reduceMotion.matches || document.body.classList.contains("side-open") === open) return sidebarState(open);
+  const canvas = [...document.querySelectorAll("#scroller, header.topbar, #selbar")];
+  const R = getComputedStyle(side).borderTopRightRadius || "0px";
+  const wide = open ? null : side.offsetWidth;
+  const opts = { duration: SB_DUR, easing: SB_EASE };
+  if (open) {
+    const w0 = side.offsetWidth;
+    sidebarState(true);
+    const d = side.offsetWidth - w0;
+    side.animate([{ clipPath: `inset(0 ${d}px 0 0 round ${R})` }, { clipPath: `inset(0 0 0 0 round ${R})` }], opts);
+    for (const c of canvas) c.animate([{ transform: `translateX(${-d}px)` }, { transform: "none" }], opts);
+    let i = 0;
+    for (const l of side.querySelectorAll(".lbl, .sb-word, .sb-lib #status")) {
+      l.animate([{ opacity: 0, transform: "translateX(-8px)" }, { opacity: 1, transform: "none" }],
+                { duration: 520, delay: 150 + Math.min(i++, 14) * 30, easing: SB_EASE, fill: "backwards" });
+    }
+    return;
+  }
+  // Closing: how narrow it will be (flip, measure, flip back: one layout), then play it on the wide layout.
+  sidebarState(false);
+  const d = wide - side.offsetWidth;
+  sidebarState(true);
+  const fwd = { ...opts, duration: 580, fill: "forwards" };
+  const anims = [side.animate([{ clipPath: `inset(0 0 0 0 round ${R})` }, { clipPath: `inset(0 ${d}px 0 0 round ${R})` }], fwd)];
+  for (const c of canvas) anims.push(c.animate([{ transform: "none" }, { transform: `translateX(${-d}px)` }], fwd));
+  for (const l of side.querySelectorAll(".lbl, .sb-word, .sb-lib #status")) anims.push(l.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, fill: "forwards" }));
+  anims[0].finished.catch(() => {}).then(() => { sidebarState(false); for (const a of anims) a.cancel(); });
+}
+// Collapsed rail: hovering or focusing a view shows its name beside the icon. The name moves from title to data-tip,
+// so the browser's own slower tooltip doesn't show as well (the link's label still names it for screen readers).
+if (sbToggle) {
+  const railViews = document.getElementById("views");
+  let tip = null;
+  const hideTip = () => { tip?.remove(); tip = null; };
+  for (const a of document.querySelectorAll("#views a[title]")) { a.dataset.tip = a.title; a.removeAttribute("title"); }
+  const showTip = e => {
+    const a = e.target.closest?.("#views a[data-tip]");
+    if (!a || document.body.classList.contains("side-open")) return hideTip();
+    const r = a.getBoundingClientRect(), side = document.getElementById("sidebar").getBoundingClientRect();
+    tip ??= document.body.appendChild(el("div", "rail-tip"));
+    tip.setAttribute("aria-hidden", "true");
+    tip.textContent = a.dataset.tip;
+    tip.style.left = `${Math.round(side.right + 8)}px`;
+    tip.style.top = `${Math.round(r.top + r.height / 2)}px`;
+  };
+  railViews.addEventListener("pointerover", showTip);
+  railViews.addEventListener("focusin", showTip);
+  railViews.addEventListener("pointerleave", hideTip);
+  railViews.addEventListener("focusout", hideTip);
+  railViews.addEventListener("scroll", hideTip, { passive: true });
+  railViews.addEventListener("click", hideTip);
+}
 if (sbToggle) {
   sidebarSet(localStorage.sidebar ? localStorage.sidebar === "open" : innerWidth >= 1200);
   sbToggle.onclick = () => {
     const open = !document.body.classList.contains("side-open");
     localStorage.sidebar = open ? "open" : "closed";
-    sidebarSet(open);
+    sidebarSet(open, true);
   };
 }
 $("#rescan").onclick = async () => {
