@@ -176,6 +176,11 @@ class ViewerAndExport(unittest.TestCase):
                     self.assertEqual(r.headers["Cache-Control"], "no-store")
                     self.assertIn('filename="photolib-export.zip"', r.headers["Content-Disposition"])
                     self.assertEqual(r.read(), payload)
+            # The server thread deletes the zip after its last write, which can land after the client has read it all
+            # (seen on Windows CI): wait briefly instead of checking at once.
+            deadline = time.time() + 5
+            while big.exists() and time.time() < deadline:
+                time.sleep(0.05)
             self.assertFalse(big.exists())
             with self.assertRaises(urllib.error.HTTPError) as ctx:
                 urllib.request.urlopen(f"http://127.0.0.1:{port}/api/export/bigtok", timeout=5)
