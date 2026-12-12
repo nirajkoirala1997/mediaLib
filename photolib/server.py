@@ -77,7 +77,8 @@
   GET  /api/unreadable        files that could not be read: timeline columns + err, path (not for Guest phones)
   POST /api/rate              {id | ids, favourite?, rating?}  set heart / 0..5 stars (ids: up to 2000, one transaction)
   POST /api/rotate            {id | ids, delta? | angle?}  orientation override & re-render previews (ids: up to 50, videos skipped)
-  POST /api/export            {ids, mode, folder?, max_px?}  export resized JPEGs
+  POST /api/export            {ids, mode, folder?, kind?, max_px?, videos?}  export resized/full JPEGs or originals
+  POST /api/export/estimate   same body: {photos, videos, skipped, bytes} before exporting
   GET  /api/export/<token>    download exported zip
   (POSTs only from our own page: Host/Origin checked, JSON body required)
 
@@ -1752,20 +1753,27 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json({"error": "not found"}, 404)
                 else:
                     self.send_json(res)
-            elif path == "/api/export":
+            elif path == "/api/export" or path == "/api/export/estimate":
                 max_px = body.get("max_px", 1600)
                 quality = body.get("quality", 85)
                 if isinstance(max_px, bool) or not isinstance(max_px, int) or not (200 <= max_px <= 8000):
                     raise ValueError("max_px must be 200..8000")
                 if isinstance(quality, bool) or not isinstance(quality, int) or not (40 <= quality <= 98):
                     raise ValueError("quality must be 40..98")
+                kind = body.get("kind", "resized")
+                if kind not in export.KINDS:
+                    raise ValueError("bad export kind")
+                videos = body.get("videos") is True
+                if path == "/api/export/estimate":
+                    return self.send_json(export.estimate(db(), body.get("ids") or [], kind, max_px, videos, volume=VOLUME))
                 mode = body.get("mode", "zip")
                 if mode == "folder":
                     self.send_json(export.export_to_folder(
-                        db(), body.get("ids") or [], body.get("folder"), max_px=max_px, quality=quality, volume=VOLUME))
+                        db(), body.get("ids") or [], body.get("folder"), max_px=max_px, quality=quality, volume=VOLUME,
+                        kind=kind, videos=videos))
                 elif mode == "zip":
                     zpath, info = export.export_to_zip(
-                        db(), body.get("ids") or [], max_px=max_px, quality=quality, volume=VOLUME)
+                        db(), body.get("ids") or [], max_px=max_px, quality=quality, volume=VOLUME, kind=kind, videos=videos)
                     tok = uuid.uuid4().hex
                     with _export_lock:
                         _prune_exports()

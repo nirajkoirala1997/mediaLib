@@ -284,9 +284,16 @@
 
 <div id="exporter" class="fb-scrim" hidden>
   <div class="fb-dialog pc" role="dialog" aria-modal="true" aria-labelledby="ex-title">
-    <div class="fb-head"><h2 id="ex-title">Export resized JPEGs</h2></div>
+    <div class="fb-head"><h2 id="ex-title">Export</h2></div>
     <div class="ex-body">
-      <label>Max size
+      <label>Export as
+        <select id="ex-kind">
+          <option value="resized" selected>Resized JPEGs</option>
+          <option value="full">Full-size JPEGs</option>
+          <option value="original">Original files</option>
+        </select>
+      </label>
+      <label id="ex-size-row">Max size
         <select id="ex-size">
           <option value="1600" selected>1600 px</option>
           <option value="1200">1200 px</option>
@@ -303,6 +310,9 @@
       <label id="ex-folder-row" hidden>Folder path
         <input id="ex-folder" type="text" placeholder="~/Desktop/photolib-export" autocomplete="off" spellcheck="false">
       </label>
+      <label class="ex-check"><input id="ex-videos" type="checkbox"> Include videos (original files)</label>
+      <p class="ex-note" id="ex-note"></p>
+      <p class="ex-est" id="ex-est" aria-live="polite"></p>
     </div>
     <div class="fb-foot">
       <span class="spacer"></span>

@@ -219,14 +219,11 @@ SHARE_Q = 92
 _GPS_IFD, _ORIENTATION = 0x8825, 0x0112
 
 
-def share_jpeg(abs_path, fmt, dest, rotation=0):
-    """A full-size JPEG copy of a photo that any phone or app opens (HEIC on Android, WhatsApp).
-    Turned as the viewer shows it (EXIF orientation, then the app's own rotation), so it needs no Orientation tag.
-    Keeps the camera EXIF (date, camera) and the colour profile, drops the GPS block: a copy made to send to
-    someone shouldn't carry where it was taken. Written atomically to dest. The original is never touched."""
+def _jpeg_ready(abs_path, fmt, rotation, max_px, quality):
+    """(RGB image turned upright, save kwargs) for a JPEG copy: camera EXIF minus GPS and Orientation, colour
+    profile kept. max_px: fit the long side (None = full size)."""
     if fmt in VIDEO:
         raise ValueError("videos have no JPEG copy: download the original")
-    dest = Path(dest)
     with (_cr3_preview(abs_path) if fmt == "cr3" else Image.open(abs_path)) as src:
         try:
             exif = src.getexif()
@@ -241,7 +238,9 @@ def share_jpeg(abs_path, fmt, dest, rotation=0):
         im = bg
     elif im.mode != "RGB":
         im = im.convert("RGB")
-    kw = {"quality": SHARE_Q, "optimize": True}
+    if max_px and max(im.size) > max_px:
+        im.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
+    kw = {"quality": quality, "optimize": True}
     if icc:
         kw["icc_profile"] = icc
     if exif is not None:
@@ -251,6 +250,24 @@ def share_jpeg(abs_path, fmt, dest, rotation=0):
             kw["exif"] = exif.tobytes()
         except Exception:
             pass
+    return im, kw
+
+
+def jpeg_bytes(abs_path, fmt, rotation=0, max_px=None, quality=SHARE_Q):
+    """share_jpeg() as bytes, optionally resized (exports). Raises ValueError for a video."""
+    im, kw = _jpeg_ready(abs_path, fmt, rotation, max_px, quality)
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", **kw)
+    return buf.getvalue()
+
+
+def share_jpeg(abs_path, fmt, dest, rotation=0):
+    """A full-size JPEG copy of a photo that any phone or app opens (HEIC on Android, WhatsApp).
+    Turned as the viewer shows it (EXIF orientation, then the app's own rotation), so it needs no Orientation tag.
+    Keeps the camera EXIF (date, camera) and the colour profile, drops the GPS block: a copy made to send to
+    someone shouldn't carry where it was taken. Written atomically to dest. The original is never touched."""
+    im, kw = _jpeg_ready(abs_path, fmt, rotation, None, SHARE_Q)
+    dest = Path(dest)
     _db.makedirs(dest.parent)
     tmp = dest.with_name(f".{dest.name}.{os.getpid()}.tmp")
     try:
