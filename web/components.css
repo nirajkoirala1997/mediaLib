@@ -254,3 +254,8 @@ button.pp-pill[aria-pressed="true"] { background: var(--chip-on-bg); border-colo
 
 /* No desktop to show files in (a headless Linux server): no reveal buttons (photos.js applyPlatform). */
 .no-reveal [data-act=reveal] { display: none !important; }
+.stg-xmp-h { margin-top: 8px; }
+.stg-xmp-sum { display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; }
+.stg-xmp-sample summary { cursor: pointer; color: var(--ink-2); font-size: 12.5px; overflow-wrap: anywhere; }
+.stg-xmp-sample pre { max-height: 240px; overflow: auto; margin: 6px 0 0; padding: 8px 10px; font-size: 11.5px;
+  border: 1px solid var(--border); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
