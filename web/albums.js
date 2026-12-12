@@ -5,7 +5,8 @@
 
 let ALB_LIST = null;
 // Smart Albums (API: auto: true) of photos, not folders (Best of, the people albums): Remove takes out the photo only.
-const albByPhoto = id => typeof id === "string" && !id.startsWith("occ-") && !id.startsWith("place-");
+const albByPhoto = id => typeof id === "string" && !id.startsWith("occ-") && !id.startsWith("place-")
+  && !/^(lib-[a-z]+|season-[a-z]+|night)$/.test(id);          // these follow a rule (library_albums.py): no Remove
 const ALB_PEOPLE_TEXT = {
   grow: "The best few photos of them from each year, picked automatically, oldest to newest as they grow.",
   pair: "The best photos of the two of them together, both in the picture as the main faces.",

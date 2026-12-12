@@ -45,14 +45,15 @@ const SMART_TYPES = {
   life:     { label: "Celebration", group: "moments", icon: "cake",     accent: "#c084fc", cover: "stack",
               match: a => a.occasion === "life", generator: null },
   place:    { label: "Place",       group: "places",  icon: "pin",      accent: "#2dd4bf", cover: "stack",  generator: null },
-  // Not made by the server yet: listed so a generator only has to return cards with `smart: "<type>"`.
+  // Season, night, utility: library_albums.py. On this day is not made yet: a generator only has to return
+  // cards with `smart: "<type>"`.
   onthisday:{ label: "On this day", group: "moments", icon: "clock",    accent: "#a78bfa", cover: "stack",  generator: "memories.py" },
-  season:   { label: "Season",      group: "moments", icon: "leaf",     accent: "#4ade80", cover: "stack",  generator: "taken_ms by month" },
-  night:    { label: "Night shots", group: "moments", icon: "moon",     accent: "#818cf8", cover: "stack",  generator: "EXIF time" },
-  utility:  { label: "Library",     group: "utility", icon: "stack",    accent: "#9aa0ab", cover: "single", generator: "recent / videos / screenshots" },
+  season:   { label: "Season",      group: "moments", icon: "leaf",     accent: "#4ade80", cover: "stack",  generator: null },
+  night:    { label: "Night shots", group: "moments", icon: "moon",     accent: "#818cf8", cover: "stack",  generator: null },
+  utility:  { label: "Library",     group: "utility", icon: "stack",    accent: "#9aa0ab", cover: "single", generator: null },
   other:    { label: "Smart",       group: "moments", icon: "sparkle",  accent: "#82a9ff", cover: "stack",  match: () => true, generator: null },
 };
-const SMART_GROUPS = [["all", "All"], ["years", "Years"], ["people", "People"], ["places", "Places"], ["trips", "Trips"], ["moments", "Moments"]];
+const SMART_GROUPS = [["all", "All"], ["years", "Years"], ["people", "People"], ["places", "Places"], ["trips", "Trips"], ["moments", "Moments"], ["utility", "Library"]];
 
 function smartType(a) {
   if (a.smart && SMART_TYPES[a.smart]) return a.smart;

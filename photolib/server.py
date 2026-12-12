@@ -1321,11 +1321,12 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/recent":
                 return self.send_json(added_today())
             if path == "/api/albums":
-                from . import best_album, face_quality, faces, occasion_score, people_albums, places
+                from . import best_album, face_quality, faces, library_albums, occasion_score, people_albums, places
                 best = best_album.albums(db())                  # automatic albums (Best of, Dashain) first
                 return self.send_json({"albums": best + people_albums.albums(db(), [a["cover"] for a in best])
                                        + occasion_score.albums(db())
                                        + places.albums(db())
+                                       + library_albums.albums(db())
                                        + albums.list_albums(db())["albums"],
                                        # faces found but never scored: the page says why there's no Best of
                                        "quality_missing": faces.has_models() and face_quality.missing()})
@@ -1345,6 +1346,13 @@ class Handler(BaseHTTPRequestHandler):
                 from . import places
                 try:
                     meta, extra, args = places.album(db(), parts[2])
+                except LookupError as e:
+                    return self.send_err(404, str(e))
+                return self.send_json({"album": meta, **timeline(extra=extra, args=args)})
+            if parts[:2] == ["api", "albums"] and len(parts) == 3 and library_albums_id(parts[2]):
+                from . import library_albums
+                try:
+                    meta, extra, args = library_albums.album(db(), parts[2])
                 except LookupError as e:
                     return self.send_err(404, str(e))
                 return self.send_json({"album": meta, **timeline(extra=extra, args=args)})
@@ -1787,6 +1795,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(albums.rename_album(db(), body.get("id"), body.get("name")))
             elif path == "/api/albums/add":
                 self.send_json(albums.add_items(db(), body.get("id"), body.get("ids")))
+            elif path == "/api/albums/remove" and library_albums_id(str(body.get("id", ""))):
+                self.send_err(400, "this album follows a rule (videos, screenshots, a season…): nothing to remove")
             elif path == "/api/albums/remove" and str(body.get("id", "")).startswith("place-"):
                 self.send_err(400, "a place album follows where photos were taken: nothing to remove")
             elif path == "/api/albums/remove" and str(body.get("id", "")).startswith("occ-"):
@@ -1848,6 +1858,11 @@ class Handler(BaseHTTPRequestHandler):
 
 # ---------- Connect Phone ----------
 # What a phone may GET: the page, its assets, and read-only browsing. Everything else is a 403.
+def library_albums_id(album_id):
+    """lib-videos, season-monsoon, night… (library_albums.py)."""
+    return bool(re.fullmatch(r"lib-[a-z]+|season-[a-z]+|night", album_id or ""))
+
+
 def people_albums_id(album_id):
     """An id of photolib/people_albums.py ("family", "grow-3"), without importing it (and numpy) for every request."""
     s = str(album_id or "")
@@ -1857,7 +1872,7 @@ def people_albums_id(album_id):
 # What each phone role may do. Anything not listed is a 403. GETs are read only.
 # People, search and face crops were added for the mobile UI's tabs.
 PHONE_GET = re.compile(r"^/(|index\.html|web/[^/.][^/]*|api/(state|timeline|places|places/items|recent|folders|memories|albums|people|search)"
-                       r"|api/(item|albums|people)/\d+|api/albums/(best-\d{4}|occ-[a-z_]+|place-[a-z0-9-]+|family|portraits|gems|grow-\d+|pair-\d+-\d+)|face/\d+\.webp|(thumb|prev)/[0-9a-f]{64}(\.webp)?|original/\d+|video/\d+\.mp4|share/\d+\.jpg)$")
+                       r"|api/(item|albums|people)/\d+|api/albums/(best-\d{4}|occ-[a-z_]+|place-[a-z0-9-]+|lib-[a-z]+|season-[a-z]+|night|family|portraits|gems|grow-\d+|pair-\d+-\d+)|face/\d+\.webp|(thumb|prev)/[0-9a-f]{64}(\.webp)?|original/\d+|video/\d+\.mp4|share/\d+\.jpg)$")
 PHONE_GET_ADMIN = re.compile(r"^/api/(trash|hidden|unreadable|similar|similar/\d+|organised|organised/(items|empty|undated|similar|dupes|approvals|tags))$")
 # Database only (ratings, rotation overrides, virtual albums): no file changes.
 # /api/albums/restore: a Guest may Undo their own remove from Best of and the people albums; putting back an
