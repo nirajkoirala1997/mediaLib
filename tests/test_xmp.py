@@ -131,6 +131,67 @@ class Xmp(unittest.TestCase):
         self.assertFalse((self.L / "organised/2024/2024-05-24 Pokhara/IMG_2.xmp").exists())
         self.assertFalse((self.L / "Wedding/IMG_6.xmp").exists())
 
+    def test_preview_and_batches_for_the_app(self):
+        p = X.preview(self.db, show=1, volume=self.vol)
+        self.assertEqual((p["would_create"], p["would_update"], p["error_count"]), (1, 1, 0))
+        self.assertEqual(len(p["samples"]), 1)
+        self.assertIn("PersonInImage", p["samples"][0]["xml"])
+        self.assertEqual(X.batches(self.db), [])
+        self.assertEqual(X.plan(self.db, self.vol)[0][0][1] is None, p["samples"][0]["new"])   # preview wrote nothing
+        res = X.write(self.db, self.vol, progress=lambda *a: None)
+        X.undo(self.db, res["batch"], self.vol)
+        [b] = X.batches(self.db)
+        self.assertEqual((b["batch"], b["files"], b["done"], b["undone"], b["failed"]), (res["batch"], 2, 0, 2, 0))
+
+    def test_http_endpoints(self):
+        import json, sqlite3, threading, urllib.error, urllib.request
+        from http.server import ThreadingHTTPServer
+        from unittest import mock
+        from photolib import server
+        local, opened = threading.local(), []            # every handler thread's connection, closed at the end
+
+        def get_db():
+            if not hasattr(local, "c"):
+                local.c = sqlite3.connect(self.vol / "l.db", timeout=60, check_same_thread=False)
+                local.c.row_factory = sqlite3.Row
+                opened.append(local.c)
+            return local.c
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        port = httpd.server_address[1]
+        with mock.patch.object(server, "db", get_db), mock.patch.object(server, "PORT", port), \
+                mock.patch.object(pdb, "VOLUME", self.vol):
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+
+                def call(path, body=None):
+                    req = urllib.request.Request(base + path, None if body is None else json.dumps(body).encode(),
+                                                 {"Content-Type": "application/json"})
+                    try:
+                        with urllib.request.urlopen(req, timeout=10) as r:
+                            return r.status, json.load(r)
+                    except urllib.error.HTTPError as e:
+                        return e.code, e.read()
+
+                self.assertEqual(call("/api/xmp"), (200, {"batches": []}))
+                code, p = call("/api/xmp/preview", {"show": 0})
+                self.assertEqual((code, p["would_create"], p["would_update"], p["samples"]), (200, 1, 1, []))
+                code, w = call("/api/xmp/write", {})
+                self.assertEqual((code, w["written"], w["error_count"], w["batches"][0]["done"]), (200, 2, 0, 2))
+                code, u = call("/api/xmp/undo", {"batch": w["batch"]})
+                self.assertEqual((code, u["restored"], u["batches"][0]["undone"]), (200, 2, 2))
+                self.assertEqual((self.L / "Travel/jaipur/IMG_1.xmp").read_bytes(), EXISTING)
+                self.assertEqual(call("/api/xmp/undo", {"batch": w["batch"]})[0], 400)   # nothing left to undo
+                self.assertEqual(call("/api/xmp/undo", {})[0], 400)
+                with server._xmp_lock:                                                   # another job running
+                    self.assertEqual(call("/api/xmp/write", {})[0], 409)
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+                for c in opened:                         # Windows can't delete an open l.db
+                    c.close()
+
     def test_xpacket_wrapper_and_case_insensitive_name(self):
         side = self.L / "Travel/jaipur/IMG_1.xmp"
         side.unlink()

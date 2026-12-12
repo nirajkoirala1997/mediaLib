@@ -1,6 +1,6 @@
 "use strict";
 /* Settings view (#settings, P3.3): which folders in the library are dumps, hand-made or the Inbox, and
-   auto-organise (photolib/settings.py, config.json). Desktop only (not loaded by mobile.html).
+   auto-organise (photolib/settings.py, config.json). P3.4: write XMP sidecars, preview first, undo per batch (photolib/xmp.py). Desktop only (not loaded by mobile.html).
    Uses globals from photos.js & organize.js: $, el, fmtN, post, toast, ask, load. Top-level names start with "stg". */
 
 let stgData = null, stgDirty = false;
@@ -20,7 +20,7 @@ function drawSettings(r, D) {
     "organised/. Hand-made folders are yours: it reads them but never proposes moving out of them. Nothing moves " +
     "when you save here."));
   cards.classList.add("vlt-cards");
-  cards.replaceChildren(stgForm(D));
+  cards.replaceChildren(stgForm(D), stgXmpCard());
 }
 
 function stgForm(D) {
@@ -102,4 +102,98 @@ function stgOfferRegroup(form) {
     } catch (e) { go.disabled = false; go.textContent = "Update proposals now"; toast(e.message); }
   };
   form.append(box);
+}
+
+/* ---------- XMP sidecars (P3.4) ---------- */
+
+function stgXmpCard() {
+  const card = el("div", "vlt-card stg-xmp");
+  const out = el("div", "stg-xmp-out"), log = el("div", "stg-rows stg-xmp-log");
+  const acts = el("div", "vlt-acts"), prev = el("button", "mx-btn small", "Preview"),
+    write = el("button", "mx-btn small primary", "Write sidecars");
+  prev.type = write.type = "button";
+  write.disabled = true;
+  acts.append(prev, write);
+  card.append(el("b", null, "XMP sidecars"),
+    el("p", "vlt-intro", "Save names, stars, event names and, where missing, place and date into .xmp files next to " +
+      "photos in organised/ and the hand-made folders, so other apps (Lightroom, digiKam...) can read them. " +
+      "Existing sidecars are merged, never replaced. The photos themselves are not changed. Every batch can be undone."),
+    acts, out, el("b", "stg-xmp-h", "Written batches"), log);
+  let stgXmpTodo = 0;                                  // files the last preview found to write
+  const busy = b => { prev.disabled = b; write.disabled = b || !stgXmpTodo; };
+  prev.onclick = async () => {
+    busy(true);
+    prev.textContent = "Checking…";
+    try {
+      const r = await post("/api/xmp/preview", { show: 3 });
+      stgXmpTodo = r.would_create + r.would_update;
+      out.replaceChildren(stgXmpSummary(r));
+    } catch (e) { toast(`Couldn't preview: ${e.message}`); }
+    prev.textContent = "Preview";
+    busy(false);
+  };
+  write.onclick = async () => {
+    if (!(await ask("Write XMP sidecars?", `<p>${fmtN(stgXmpTodo)} sidecar file${stgXmpTodo === 1 ? "" : "s"} ` +
+      "will be created or updated. You can undo the batch below.</p>", "Write"))) return;
+    busy(true);
+    write.textContent = "Writing…";
+    try {
+      const r = await post("/api/xmp/write", {});
+      stgXmpTodo = 0;
+      toast(`Wrote ${fmtN(r.written)} sidecar${r.written === 1 ? "" : "s"}` + (r.error_count ? `, ${fmtN(r.error_count)} failed` : ""));
+      out.replaceChildren(r.error_count ? stgXmpErrors(r.errors, r.error_count) : "");
+      stgXmpLog(log, r.batches);
+    } catch (e) { toast(`Couldn't write: ${e.message}`); }
+    write.textContent = "Write sidecars";
+    busy(false);
+  };
+  fetch("/api/xmp").then(r => r.ok ? r.json() : null).then(j => j && stgXmpLog(log, j.batches)).catch(() => {});
+  return card;
+}
+
+function stgXmpSummary(r) {
+  const box = el("div", "stg-xmp-sum");
+  const n = r.would_create + r.would_update;
+  box.append(el("div", null, n ? `${fmtN(r.would_create)} new sidecar${r.would_create === 1 ? "" : "s"}, ` +
+    `${fmtN(r.would_update)} to update.` : "Nothing to write: the sidecars already say everything photolib knows."));
+  if (r.error_count) box.append(stgXmpErrors(r.errors, r.error_count));
+  for (const s of r.samples || []) {
+    const d = el("details", "stg-xmp-sample");
+    d.append(el("summary", null, `${s.new ? "New" : "Update"}: ${s.path}`), el("pre", null, s.xml));
+    box.append(d);
+  }
+  return box;
+}
+
+function stgXmpErrors(errors, count) {
+  const d = el("details", "stg-xmp-sample");
+  d.append(el("summary", null, `${fmtN(count)} sidecar${count === 1 ? "" : "s"} skipped (unreadable or not writable)`),
+    el("pre", null, errors.map(e => `${e.path}: ${e.error}`).join("\n") + (count > errors.length ? "\n…" : "")));
+  return d;
+}
+
+function stgXmpLog(log, batches) {
+  log.replaceChildren();
+  if (!(batches || []).length) return log.append(el("p", "vlt-none", "None yet."));
+  for (const b of batches) {
+    const row = el("div", "stg-row"), when = new Date(b.at * 1000).toLocaleString();
+    const what = b.done ? `${fmtN(b.done)} file${b.done === 1 ? "" : "s"}` : `undone (${fmtN(b.undone)})`;
+    row.append(el("span", "stg-name", `${when} · ${what}` + (b.failed ? ` · ${fmtN(b.failed)} failed` : "")));
+    if (b.done) {
+      const undo = el("button", "mx-btn small", "Undo");
+      undo.type = "button";
+      undo.onclick = async () => {
+        if (!(await ask("Undo this batch?", `<p>The ${fmtN(b.done)} sidecar${b.done === 1 ? "" : "s"} go back to how ` +
+          "they were (new ones are removed). Any changed by another app since are left alone.</p>", "Undo"))) return;
+        undo.disabled = true;
+        try {
+          const r = await post("/api/xmp/undo", { batch: b.batch });
+          toast(`Restored ${fmtN(r.restored)}` + (r.skipped_changed.length ? `, ${fmtN(r.skipped_changed.length)} left alone (changed since)` : ""));
+          stgXmpLog(log, r.batches);
+        } catch (e) { undo.disabled = false; toast(`Couldn't undo: ${e.message}`); }
+      };
+      row.append(undo);
+    }
+    log.append(row);
+  }
 }

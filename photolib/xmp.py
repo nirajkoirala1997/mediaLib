@@ -313,6 +313,27 @@ def undo(db, batch, volume=None):
     return {"batch": batch, "restored": restored, "skipped_changed": skipped}
 
 
+# ---------- for the app (Settings page, P3.4) ----------
+
+def preview(db, show=3, volume=None):
+    """What a write would do, as JSON: counts, unreadable sidecars and the first `show` new contents. Writes nothing."""
+    volume = volume or pdb.VOLUME
+    todo, errors = plan(db, volume)
+    return {"would_create": sum(1 for _, r, _ in todo if r is None),
+            "would_update": sum(1 for _, r, _ in todo if r is not None),
+            "errors": [{"path": p, "error": e} for p, e in errors[:20]], "error_count": len(errors),
+            "samples": [{"path": to_rel(p, volume), "new": raw is None, "xml": new.decode("utf-8", "replace")}
+                        for p, raw, new in todo[:max(0, int(show))]]}
+
+
+def batches(db, limit=20):
+    """The batches written, newest first, with how many files each still has to undo."""
+    return [{"batch": r[0], "at": r[1], "files": r[2], "done": r[3], "undone": r[4], "failed": r[5]}
+            for r in db.execute("""SELECT batch, min(at), count(*), sum(state='done'), sum(state='undone'),
+                                          sum(state='failed')
+                                   FROM xmp_log GROUP BY batch ORDER BY 2 DESC, batch DESC LIMIT ?""", (limit,))]
+
+
 def main():
     ap = argparse.ArgumentParser(prog="photolib.xmp")
     sub = ap.add_subparsers(dest="cmd", required=True)

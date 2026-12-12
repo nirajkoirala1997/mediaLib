@@ -74,8 +74,8 @@ function route(hash = location.hash) {           // a link's hash too: the hover
   if (h === "trash") return { view: "trash" };
   if (h === "hidden") return { view: "hidden" };                       // hidden photos (hidden.js), Mac + Admin
   if (h === "personal") return { view: "personal" };                   // password-locked (personal.js), Mac + Admin
-  if (h === "vaults") return { view: "vaults", folder: "VLT" };
-  if (h === "settings") return { view: "settings", folder: "STG" };      // Settings (settings.js, desktop only)        // Vaults & Mirrors (vaults.js, desktop only)
+  if (h === "vaults") return { view: "vaults", folder: "VLT" };        // Vaults & Mirrors (vaults.js, desktop only)
+  if (h === "settings") return { view: "settings", folder: "STG" };    // Settings (settings.js, desktop only)
   if (h === "organised" || h.startsWith("organised/")) return { view: "organised", mode: "tree", opath: h.slice(10), folder: ORG_ROOT + (h.length > 10 ? h.slice(9) : "") };
   if (h === "organised-check") return { view: "organised", mode: "check", folder: ORG_ROOT + ":check" };
   if (h === "organised-empty") return { view: "organised", mode: "empty", folder: ORG_ROOT + ":empty" };

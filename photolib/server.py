@@ -61,6 +61,9 @@
   GET  /api/settings          folder roles from config.json and the library's top folders (photolib.settings)
   POST /api/settings          {sources?, handmade?, inbox_dir?, auto_organise?}  save; /api/settings/regroup  refresh
                               the proposals after that. Mac only, never from a phone.
+  GET  /api/xmp               the XMP sidecar batches written (photolib.xmp); POST /api/xmp/preview {show?} what a write
+                              would do · /api/xmp/write  write one journaled batch · /api/xmp/undo {batch}  put it back
+                              (skips sidecars changed since). One at a time (409 if busy). Mac only, never from a phone.
   POST /api/move              {ids, dest}  move originals on disk (journaled, never overwrites); progress streams as
                               "move_job" on /api/state
   POST /api/folders/move/preview {paths, dest, new_folder?}  what moving those folders would do (nothing touched)
@@ -132,6 +135,7 @@ MIME = {"jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif", "webp": "i
         "wmv": "video/x-ms-wmv"}
 
 _local = threading.local()
+_xmp_lock = threading.Lock()                            # one sidecar preview / write / undo at a time
 IMPORTER = None                                         # upload.Importer, started by main()
 PHONE = None                                            # phone.Phone, made by main(); listens only after Connect
 _exports = {}
@@ -1343,6 +1347,26 @@ class Handler(BaseHTTPRequestHandler):
                 pass
         self.close_connection = True
 
+    def _xmp(self, path, body):
+        from . import xmp
+        if not _xmp_lock.acquire(blocking=False):
+            return self.send_err(409, "XMP sidecars are already being written or undone")
+        try:
+            if path == "/api/xmp/preview":
+                return self.send_json(xmp.preview(db(), body.get("show", 3)))
+            if path == "/api/xmp/write":
+                r = xmp.write(db(), progress=lambda *_: None)
+                r["error_count"] = len(r["errors"])
+                r["errors"] = [{"path": p, "error": e} for p, e in r["errors"][:20]]
+                return self.send_json(dict(r, batches=xmp.batches(db())))
+            if not isinstance(body.get("batch"), str):
+                return self.send_err(400, "batch?")
+            return self.send_json(dict(xmp.undo(db(), body["batch"]), batches=xmp.batches(db())))
+        except xmp.XmpError as e:
+            self.send_err(400, str(e))
+        finally:
+            _xmp_lock.release()
+
     def send_err(self, code, msg=""):
         body = msg.encode()
         self.send_response(code)
@@ -1525,6 +1549,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings":
                 from . import settings
                 return self.send_json(settings.view())
+            if path == "/api/xmp":
+                from . import xmp
+                return self.send_json({"batches": xmp.batches(db())})
             if path == "/api/vaults/progress":
                 return self.send_json(mirror.progress_state())
             if path == "/api/vaults/browse":
@@ -1911,6 +1938,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(settings.save(body) if path == "/api/settings" else settings.regroup(db()))
                 except settings.SettingsError as e:
                     self.send_err(400, str(e))
+            elif path in ("/api/xmp/preview", "/api/xmp/write", "/api/xmp/undo"):
+                self._xmp(path, body)
             elif path == "/api/move/preview":
                 self.send_json(organize.move_preview(db(), body.get("ids") or [], body.get("dest"), body.get("new_folder")))
             elif path == "/api/move":
