@@ -66,7 +66,7 @@
   <b class="n">0 selected</b>
   <span class="spacer"></span>
   <button class="mx-icon m-selmore" data-act="more" aria-haspopup="menu" aria-expanded="false" aria-label="More actions" title="More actions"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-more"/></svg></button>
-  <button class="mx-btn small" data-act="all" title="Select all (⌘A)">Select all</button>
+  <button class="mx-btn small" data-act="all" title="Select all (⌘A)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>Select all</button>
   <button class="mx-btn small" data-act="albumadd" title="Add selected photos to an album"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-album"/></svg>Add to album…</button>
   <button class="mx-btn small album-only" data-act="albumrem" title="Remove from this album (keeps files untouched)">Remove from album</button>
   <button class="mx-btn small admin-only" data-act="datefix" title="Fix their date: set one, or shift them all (+5h30m)">Fix date…</button>
@@ -115,9 +115,8 @@
     <!-- mobile: the few everyday actions, always on screen; everything else in Options (•••, mobile.js mLbMore) -->
     <div class="m-acts">
     <button class="m-act" data-act="fav" title="Favourite (f)" aria-label="Favourite" aria-pressed="false"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-heart"/></svg><span>Favourite</span></button>
-    <button class="m-act" data-act="move" title="Move to folder (M)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-move"/></svg><span>Move</span></button>
+    <button class="m-act" data-act="save" title="Save the original to this phone"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-download"/></svg><span>Save</span></button>
     <button class="m-act" data-act="unhide" title="Put back where it was (H)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eye"/></svg><span>Un-hide</span></button>
-    <button class="m-act" data-act="tohidden" title="Move to Hidden"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eyeoff"/></svg><span>To Hidden</span></button>
     <button class="m-act" data-act="restore" title="Put back where it was"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-restore"/></svg><span>Restore</span></button>
     <button class="m-act" data-act="delete" title="Move to Trash (⌘⌫)" aria-label="Delete"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg><span>Delete</span></button>
     <button class="m-act" data-act="more" aria-haspopup="menu" aria-expanded="false" title="Options" aria-label="Options"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-more"/></svg><span>Options</span></button>
@@ -132,6 +131,8 @@
     <button data-act="albumadd" title="Add to album"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-album"/></svg></button>
     <button data-act="faces" title="Who is this?"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-face"/></svg></button>
     <button data-act="info" title="Info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg></button>
+    <button data-act="move" title="Move to folder"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-move"/></svg></button>
+    <button data-act="tohidden" title="Move to Hidden"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eyeoff"/></svg></button>
     <button data-act="hide" title="Hide"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eyeoff"/></svg></button>
     <button data-act="topersonal" title="Move to Personal"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-lock"/></svg></button>
     <button data-act="live" title="Play Live Photo" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-live"/></svg></button>

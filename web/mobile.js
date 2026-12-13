@@ -703,10 +703,11 @@ async function mSession() {
 
 mSession().then(() => { mSync(); load(); pollStatus(); });
 
-/* ---------- the selection bar on a phone: ×, the count, the one or two main actions, and ••• for the rest ----------
+/* ---------- the selection bar on a phone: ×, the count, up to three main actions, and ••• for the rest ----------
    Which buttons a view offers is decided by photos.css (body.in-*, .guest, selecting-folders); this only picks, among
    the ones that are on, which stay on the bar (.m-pri) and lists the others in the Options sheet. */
-const M_SEL_FIRST = ["restore", "unhide", "dateaccept", "dupetrash", "orgmove", "delete", "move", "albumrem", "albumadd"];
+// P4.A2: Select all · Add to album · Delete on the bar; a view's own main action (Restore, Un-hide…) comes first.
+const M_SEL_FIRST = ["restore", "unhide", "dateaccept", "dupetrash", "orgmove", "all", "albumadd", "delete", "move"];
 const mSelBar = $("#selbar");
 function mSelOffered() {
   mSelBar.classList.add("m-measure");                      // the desktop's rules alone: what this view offers
@@ -717,7 +718,7 @@ function mSelOffered() {
 function mSelSync() {
   if (mSelBar.hidden) return;
   const on = mSelOffered(), rank = b => { const k = M_SEL_FIRST.indexOf(b.dataset.act); return k < 0 ? 99 : k; };
-  const pri = new Set([...on].filter(b => rank(b) < 99).sort((a, b) => rank(a) - rank(b)).slice(0, 2));
+  const pri = new Set([...on].filter(b => rank(b) < 99).sort((a, b) => rank(a) - rank(b)).slice(0, 3));
   for (const b of mSelBar.querySelectorAll(".mx-btn[data-act]")) {
     b.classList.toggle("m-pri", pri.has(b));
     if (pri.has(b) && b.querySelector(".ic")) b.setAttribute("aria-label", b.textContent.trim());
@@ -734,7 +735,7 @@ $("[data-act=more]", mSelBar).addEventListener("click", e => {
 /* ---------- the viewer's Options (•••): rating, rotate, Who is this?, Info, Hide, Live, downloads, Review edits ----------
    Each row clicks the matching (out of sight) button in .m-more, so the same handlers run as on the desktop. */
 const mMore = $(".m-more", LB.el);
-const M_LB_LABEL = { albumadd: "Add to album", info: "Info", faces: "Who is this?", hide: "Hide", live: "Live Photo",
+const M_LB_LABEL = { move: "Move to folder", tohidden: "Move to Hidden", albumadd: "Add to album", info: "Info", faces: "Who is this?", hide: "Hide", live: "Live Photo",
                      datefix: "Fix date", split: "Split here", orgout: "Leave out", download: "Original file", sharejpg: "JPEG copy" };
 function mLbMore(btn) {
   mMore.classList.add("m-measure");
@@ -769,3 +770,5 @@ function mLbMore(btn) {
   close = openMenu(btn, items, { title: $(".meta", LB.el).textContent, grid: true });
 }
 $("[data-act=more]", LB.el).addEventListener("click", e => mLbMore(e.currentTarget));
+// Save: the original file (iOS asks where to put it). Same link as Options › Original file.
+$("[data-act=save]", LB.el).addEventListener("click", () => $("[data-act=download]", mMore).click());
