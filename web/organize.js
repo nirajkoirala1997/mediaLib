@@ -1354,7 +1354,7 @@ const MFX_OPEN_SRC = "skewX(9deg) scaleY(.62)";
 /* One item's flight. stream: rises out of the source mouth and bursts open into a fan (spread: -1..1);
    otherwise it pops up where it is on screen. Then it sails across and is sucked, shrinking and spinning,
    into the destination mouth. */
-function mfxFly(t, src, from, { delay = 0, stream = false, vid = false, spread = 0 } = {}) {
+function mfxFly(t, src, from, { delay = 0, stream = false, vid = false, spread = 0, paced = false } = {}) {
   const g = el("div", "mfx-ghost" + (vid ? " vid" : ""));
   Object.assign(g.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
   if (src) { const img = el("img"); img.alt = ""; img.decoding = "async"; img.src = src; g.append(img); }
@@ -1381,9 +1381,11 @@ function mfxFly(t, src, from, { delay = 0, stream = false, vid = false, spread =
       easing: "cubic-bezier(.6,0,.95,.4)" },                                      // the pull: accelerating in
     { offset: 1, transform: `translate(${dx}px, ${dy + 6}px) scale(${end}) rotate(${spin}deg)`, opacity: 0.15 },
   ];
-  const a = g.animate(frames, { duration: (stream ? 1250 : 1150) + r * 200, delay, fill: "both" });
+  const dur = (stream ? 1250 : 1150) + r * 200, a = g.animate(frames, { duration: dur, delay, fill: "both" });
+  if (paced) a.pause();                              // moveShow moves it along with the progress (currentTime)
   t.flying++;
-  return a.finished.catch(() => {}).finally(() => { g.remove(); t.flying--; mfxGulp(t); });
+  const p = a.finished.catch(() => {}).finally(() => { g.remove(); t.flying--; mfxGulp(t); });
+  return Object.assign(p, { anim: a, dur });
 }
 
 /* An on-screen item is pulled into the SOURCE folder first (never straight to the destination): it lifts,
@@ -1472,25 +1474,36 @@ async function moveShow(opt) {
       t.pending = 0;
     }, 520);
   }
-  // The rest: fans bursting out of the source folder while the server works (one fan at least, so even a quick
-  // move shows the trip). Each fan is 3-4 items spread across.
+  // The flights follow the real move (user, iPhone 2026-12-13): one flight per moving item, each photo once, no fans of
+  // copies. Item k leaves the source when its turn comes (k <= done), creeps across while the server works on it (a slow
+  // move is a slow flight) and is pulled into the destination once the server counts it done.
   if (!pool.length) for (const [g] of lifted) { const m = /\/thumb\/([0-9a-f]{64})/.exec(g.querySelector("img")?.src || ""); if (m) pool.push([m[1], false]); }
-  // Never more flying photos than are moving: 1 photo is one flight, not a fan of 3-4 (user, iPhone 2026-12-13).
-  let stream = 0, fans = 0, left = Math.max(0, total - lifted.length);
-  const fan = () => {
-    if (t.flying > 14 || document.hidden || left <= 0) return;
-    const n = Math.min(left, 3 + (Math.random() * 2 | 0)), [sx, sy] = mfxMouthOf(t.srcSvg), w = 58;
-    left -= n;
-    for (let j = 0; j < n; j++) {
-      const [h, vid] = pool[(fans * 5 + j * 3 + (Math.random() * 2 | 0)) % pool.length];
-      mfxFly(t, `/thumb/${h}.webp`, { left: sx - w / 2, top: sy - w / 2, width: w, height: w },
-             { stream: true, vid, spread: n > 1 ? (j / (n - 1)) * 2 - 1 : 0, delay: j * 45 });
+  const nFly = pool.length ? total || pool.length : 0, live = new Map();   // k -> {a, dur, f}
+  let next = 0, pace = 0;
+  const tick = () => {
+    if (!t.root.isConnected) { clearInterval(pace); return; }
+    let starts = 0;                                    // catch up when far behind (a fast server), a few per tick
+    while (next < nFly && next <= t.done && t.flying < 24 && starts < 3 && !document.hidden) {
+      const [h, vid] = pool[next % pool.length], [sx, sy] = mfxMouthOf(t.srcSvg), w = 58;
+      const p = mfxFly(t, `/thumb/${h}.webp`, { left: sx - w / 2, top: sy - w / 2, width: w, height: w },
+                       { stream: true, vid, spread: nFly > 1 ? Math.random() * 1.2 - 0.6 : 0, paced: true });
+      live.set(next, { a: p.anim, dur: p.dur, f: 0 });
+      next++; starts++;
+      mfxPuff(t);
     }
-    fans++;
-    mfxPuff(t);
+    for (const [k, fl] of live) {
+      // Done: on to the end, in about 0.9 s. Working: ease towards 85 %, slower the longer it takes.
+      const want = k < t.done ? 1 : 0.85, step = k < t.done ? 50 / 900 : (want - fl.f) * 0.025;
+      fl.f = Math.min(want, fl.f + Math.max(0, Math.min(50 / 900, step)));
+      fl.a.currentTime = fl.f * fl.dur;
+      if (fl.f >= 1) { fl.a.finish(); live.delete(k); }
+    }
+    t.pending = next < nFly ? 1 : 0;                 // mfxClose waits for the rest to take off and land
+    if (next >= nFly && !live.size) clearInterval(pace);
   };
-  if (!still && pool.length) {                     // every move: source -> bursts -> destination
-    setTimeout(() => { if (!t.closed) { fan(); stream = setInterval(fan, 460); } }, lifted.length ? 1100 : 640);
+  if (!still && nFly) {
+    t.pending = 1;
+    setTimeout(() => { if (t.root.isConnected) pace = setInterval(tick, 50); }, lifted.length ? 1100 : 640);
   }
   const poll = setInterval(async () => {
     try {
@@ -1500,12 +1513,13 @@ async function moveShow(opt) {
   }, 250);
   let res, err;
   try { res = await opt.request(); } catch (e) { err = e; }
+  if (!err) t.done = Math.max(t.done, total);        // all there: the rest of the flights finish now
   // The grid reflows behind the overlay at once (opt.after), while the show finishes: no hole, no freeze.
   const after = !err && opt.after ? Promise.resolve().then(() => opt.after(res)).catch(e => console.error(e)) : null;
-  // A fast server still gets a short, readable show: at least one fan across (a calm moment in still mode).
+  // A fast server still gets a short, readable show: the flights across (a calm moment in still mode).
   if (!err) while (performance.now() - t0 < (still ? 700 : !pool.length ? 900 : lifted.length ? 2300 : 1700)) await fxWait(50);
   t.closed = true;
-  clearInterval(poll); clearInterval(stream);
+  clearInterval(poll);
   if (!err) { t.done = 0; mfxSet(t, total, total, res?.bytes); }
   await mfxClose(t, !err);
   await after;
@@ -1517,7 +1531,7 @@ async function mfxClose(t, ok) {
   if (!t.root.classList.contains("still")) {
     t.srcFlap.animate([{ transform: MFX_OPEN_SRC }, { transform: "none" }], { duration: 300, easing: "ease-in-out", fill: "forwards" });
     t.peek?.animate([{ transform: "translateY(-12px)" }, { transform: "translateY(10px)" }], { duration: 300, fill: "forwards" });
-    for (let k = 0; (t.pending || t.flying) && k < 60; k++) await fxWait(50);   // let the last ones land (max 3s)
+    for (let k = 0; (t.pending || t.flying) && k < 120; k++) await fxWait(50);   // let the last ones land (max 6s)
     if (ok) {
       // Destination flap swings up past shut and settles; the folder squashes once and a tick draws on its front.
       await fxDone(t.dstFlap.animate([{ transform: MFX_OPEN }, { transform: "skewX(2deg) scaleY(1.06)", offset: 0.55 },
