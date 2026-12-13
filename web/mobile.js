@@ -200,7 +200,8 @@ async function mHubDraw() {
   const themeTile = mHubTile("#", "theme", "Theme", THEMES.find(t => t[0] === document.documentElement.dataset.theme)?.[1] || "Colours");
   themeTile.setAttribute("aria-haspopup", "menu");
   themeTile.onclick = e => { e.preventDefault(); themeMenu(themeTile); };
-  quick.append(mHubTile("#folders", "folder", "Folders", "As on the disk"), memTile, mHubTile("#organised", "review", "Organised", "Proposed folders", "admin-only"), hidTile, perTile, trashTile, themeTile);
+  // P4.A3: no Organised tile: sorting folders, duplicates and Inbox review are computer work.
+  quick.append(mHubTile("#folders", "folder", "Folders", "As on the disk"), memTile, hidTile, perTile, trashTile, themeTile);
   const [memSec, memRow] = mHubSection("Memories & trips", "#memories", "hub-mem");
   mHub.replaceChildren(quick, memSec);
 
