@@ -190,7 +190,10 @@ function vcWarm() {
     if (h === undefined) {
       // Last, the Folders list: only so the server has it cached. The answer is dropped, not kept in FOLDERS,
       // which moves reset; a late answer could bring back an old list.
-      if (!document.hidden && !FOLDERS) fetch("/api/folders").catch(() => {});
+      // Places and Organised the same way, one after another so they don't crowd out a click. Desktop only:
+      // the phone would download the map data for nothing.
+      if (!document.hidden && document.body.classList.contains("desk")) ["/api/folders", "/api/places", "/api/organised"].reduce(
+        (p, u) => p.then(() => (u !== "/api/folders" || !FOLDERS) && fetch(u)).catch(() => {}), Promise.resolve());
       return;
     }
     if (document.hidden) return;
