@@ -374,3 +374,7 @@ body.mobile #fold .orgbar > .org-note::before { display: inline-block; vertical-
   .m-row .mx-icon, .m-row .mx-icon:hover:not(:disabled) { width: 40px; }
 }
 body.mobile .picker .pk-hint { display: none; }                      /* keyboard keys: no keyboard on a phone */
+
+/* iOS zooms the whole page into a focused field under 16 px and stays zoomed: the Move sheet then looked wider than
+   the screen (P4.A2, iPhone). Every field on the phone is 16 px. */
+body.mobile :is(input:not([type=checkbox]):not([type=radio]), select, textarea) { font-size: 16px !important; }
