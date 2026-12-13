@@ -28,6 +28,10 @@ const upFull = s => {
   return !s || s === "Folders" ? ROOT_DIR : s.startsWith(ROOT_DIR + "/") ? s : `${ROOT_DIR}/${s}`;
 };
 
+// iPhone and iPad Safari can't pick a folder (webkitdirectory opens a plain file picker): offer files only.
+const UP_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+if (UP_IOS) $("#uploader [data-act=folder]")?.remove();
+
 async function upOpen() {
   if (UP.mode !== "setup") return upPop();
   UP.el.hidden = false;
@@ -575,8 +579,9 @@ async function upStart() {
   upMode("done");
   upDraw();
   if (done) { load(); pollStatus(); }
-  if (stopped) toast(`Upload stopped · ${fmtN(done)} uploaded, ${fmtN(UP.items.filter(it => it.state === "cancelled").length)} not sent. Click ! for the summary`);
-  else if (UP.el.hidden) toast(done ? `Uploaded ${fmtN(done)}. Click ✓ for the summary` : "Upload finished. Click ✓ for the summary");
+  const tap = document.body.classList.contains("mobile") ? "Tap" : "Click";
+  if (stopped) toast(`Upload stopped · ${fmtN(done)} uploaded, ${fmtN(UP.items.filter(it => it.state === "cancelled").length)} not sent. ${tap} ! for the summary`);
+  else if (UP.el.hidden) toast(done ? `Uploaded ${fmtN(done)}. ${tap} ✓ for the summary` : `Upload finished. ${tap} ✓ for the summary`);
 }
 
 async function upTrack(sending) {                    // follow /api/state "import" until every file sent here is processed
