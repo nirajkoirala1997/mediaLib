@@ -11,6 +11,7 @@ from unittest import mock
 from photolib import datefix, db as pdb, scan, xmp
 
 H = 3_600_000
+OLD_OK = datefix.LO_MS < 0
 T0 = int(datetime(2024, 5, 24, 10, 0).timestamp() * 1000)
 
 
@@ -47,7 +48,6 @@ class DateFix(unittest.TestCase):
             with self.assertRaises(datefix.DateFixError, msg=bad):
                 datefix.parse_shift(bad)
         self.assertEqual(datefix.parse_date("2024-05-24T10:00"), T0)
-        self.assertEqual(datefix.parse_date("1962-03-01"), int(datetime(1962, 3, 1).timestamp() * 1000))  # old print
         for bad in ("24/05/2024", "1850-01-01", 5):
             with self.assertRaises(datefix.DateFixError, msg=bad):
                 datefix.parse_date(bad)
@@ -62,11 +62,15 @@ class DateFix(unittest.TestCase):
         self.assertEqual([self.taken(i) for i in (1, 2, 3, 4)], [T0, T0, T0 + H, T0 + H])
         self.assertIsNone(self.db.execute("SELECT 1 FROM date_fix").fetchone())
 
+    @unittest.skipIf(OLD_OK is False, "no local time before 1970 here (Windows)")
+    def test_old_print_before_1970(self):
+        self.assertEqual(datefix.parse_date("1962-03-01"), int(datetime(1962, 3, 1).timestamp() * 1000))
+
     def test_absolute_date_dates_an_undated_scan_but_a_shift_cannot(self):
         self.assertEqual(datefix.fix(self.db, [5], shift="+1h")["undated"], 1)
-        r = datefix.fix(self.db, [5], date="1962-03-01T12:00")
+        r = datefix.fix(self.db, [5], date="1992-03-01T12:00")
         self.assertEqual(r["changed"], 1)
-        self.assertEqual(self.taken(5), datefix.parse_date("1962-03-01T12:00"))
+        self.assertEqual(self.taken(5), datefix.parse_date("1992-03-01T12:00"))
         datefix.undo(self.db, r["batch"])
         self.assertIsNone(self.taken(5))
 

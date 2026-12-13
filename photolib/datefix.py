@@ -11,7 +11,10 @@ import time
 import uuid
 from datetime import datetime
 
-LO_MS = int(datetime(1900, 1, 1).timestamp() * 1000)   # old scanned prints: earlier than scan.MIN_DATE_MS is fine here
+try:                                                    # old scanned prints: earlier than scan.MIN_DATE_MS is fine here
+    LO_MS = int(datetime(1900, 1, 1).timestamp() * 1000)
+except OSError:                                         # Windows has no local time before 1970
+    LO_MS = int(datetime(1970, 1, 2).timestamp() * 1000)
 HI_MS = 4102444800000                                   # 2100-01-01, as upload._check_meta
 MAX_IDS = 20000
 
@@ -41,14 +44,18 @@ def parse_date(s):
         raise DateFixError("date: like 2019-07-04T18:30")
     for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
         try:
-            ms = int(datetime.strptime(s.strip(), fmt).timestamp() * 1000)
-            break
+            d = datetime.strptime(s.strip(), fmt)
         except ValueError:
             continue
+        try:
+            ms = int(d.timestamp() * 1000)
+        except (OSError, OverflowError):                 # Windows: before 1970
+            raise DateFixError(f"date: from {datetime.fromtimestamp(LO_MS / 1000).year} on") from None
+        break
     else:
         raise DateFixError("date: like 2019-07-04T18:30")
     if not LO_MS <= ms < HI_MS:
-        raise DateFixError("date: between 1900 and 2099")
+        raise DateFixError(f"date: between {datetime.fromtimestamp(LO_MS / 1000).year} and 2099")
     return ms
 
 
