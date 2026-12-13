@@ -100,11 +100,11 @@ function inDraw() {
   const head = el("div", "fb-head");
   head.append(el("h2", null, act.length ? "Incoming from other devices" : "Received"),
               el("small", "up-total", act.length ? `${fmtBytes(got)} of ${fmtBytes(size)}${bps > 0 ? ` · ${fmtBytes(bps)}/s` : ""}` : ""));
-  const bar = el("div", "up-bar"); bar.append(el("i")); bar.firstChild.style.width = `${pct}%`;
+  const bar = el("div", "up-bar"); bar.append(el("i")); bar.firstChild.style.transform = `scaleX(${pct / 100})`;
   const list = el("div", "up-list");
   for (const e of act) {
     const r = el("div", "up-row uploading"), b = el("span", "up-mini");
-    b.append(el("i")); b.firstChild.style.width = `${100 * e.got / (e.size || 1)}%`;
+    b.append(el("i")); b.firstChild.style.transform = `scaleX(${Math.min(1, e.got / (e.size || 1))})`;
     r.append(el("span", "up-name", e.name), el("small", null, `${IN_WHO(e.who)} · ${fmtBytes(e.size)}`),
              el("span", "up-state", `${Math.round(100 * e.got / (e.size || 1))}%`), b);
     list.append(r);

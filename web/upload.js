@@ -179,7 +179,7 @@ function upSteps() {
                       : `${fmtN(sentN)} / ${fmtN(UP.items.length - notSent)}`)
       : state === "now" && I.st ? `${fmtN(I.sd)} / ${fmtN(I.st)}` : state === "now" && I.detail ? I.detail
       : state === "now" ? "Starting…" : state === "done" ? "Done" : "Waiting";
-    const bar = el("span", "up-step-bar"); bar.append(el("i")); bar.firstChild.style.width = `${100 * p}%`;
+    const bar = el("span", "up-step-bar"); bar.append(el("i")); bar.firstChild.style.transform = `scaleX(${p})`;
     li.append(el("span", "up-step-name", UP_STEPS[k]?.[0] || k), el("span", "up-step-n", count),
               el("small", null, UP_STEPS[k]?.[1] || ""), bar);
     return li;
@@ -373,7 +373,7 @@ function upRow(it) {
   const state = el("span", "up-state", it.state === "uploading" ? `${Math.round(100 * it.loaded / (it.file.size || 1))}%` : UP_LABEL[it.state]);
   if (it.err) state.title = it.err;
   const bits = [el("span", "up-name", name), el("small", null, fmtBytes(it.file.size)), state];
-  if (it.state === "uploading") { const b = el("span", "up-mini"); b.append(el("i")); b.firstChild.style.width = `${100 * it.loaded / (it.file.size || 1)}%`; bits.push(b); }
+  if (it.state === "uploading") { const b = el("span", "up-mini"); b.append(el("i")); b.firstChild.style.transform = `scaleX(${Math.min(1, it.loaded / (it.file.size || 1))})`; bits.push(b); }
   if (it.state === "refused" || it.state === "error") bits.push(el("small", "up-err", it.err));
   if (it.state === "duplicate" && it.res?.existing_path) {
     const a = el("a", null, "See it");
@@ -402,7 +402,7 @@ function upDraw() {
   $("#up-total").textContent = UP.items.length ? `${fmtN(UP.items.length)} file${UP.items.length > 1 ? "s" : ""} · ${fmtBytes(total)}` : "";
   const bar = $("#up-bar");
   bar.hidden = !UP.active && !UP.items.some(it => it.state !== "queued");
-  bar.firstChild.style.width = `${total ? 100 * sent / total : 0}%`;
+  bar.firstChild.style.transform = `scaleX(${total ? Math.min(1, sent / total) : 0})`;
   const go = $("[data-act=go]", UP.el);
   go.disabled = UP.active || !n("queued");
   go.textContent = UP.active ? "Uploading…" : n("queued") ? `Upload ${fmtN(n("queued"))}` : "Upload";

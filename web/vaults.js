@@ -81,7 +81,8 @@ function vltProgressEl(p) {
   if (p.running) {
     const pct = p.total ? Math.round(100 * p.done / p.total) : 0;
     const barEl = el("div", "vlt-bar"), fill = el("i");
-    fill.style.width = `${p.total ? pct : 8}%`;
+    if (p.total) fill.style.transform = `scaleX(${pct / 100})`;   // busy (no total): an 8 % block slides instead
+    else fill.style.width = "8%";
     if (!p.total) barEl.classList.add("busy");
     barEl.append(fill);
     const cancel = el("button", "mx-btn small", "Cancel");
