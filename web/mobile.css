@@ -178,7 +178,8 @@ body.mobile.selecting .tile .chk, body.mobile.selecting .head .hchk { display: b
 /* Selection bar: × · count · one or two main actions (.m-pri, mobile.js mSelSync) · ••• for the rest. Never scrolls,
    never clips: the count gives way (ellipsis) before any button does. */
 body.mobile #selbar { flex-wrap: nowrap; overflow: hidden; gap: 4px; box-sizing: border-box; width: 100%;
-  padding: calc(env(safe-area-inset-top) + 6px) max(6px, env(safe-area-inset-right)) 8px max(4px, env(safe-area-inset-left)); min-height: var(--top); }
+  padding: calc(env(safe-area-inset-top) + 6px) max(6px, env(safe-area-inset-right)) 8px max(4px, env(safe-area-inset-left)); min-height: var(--top);
+  background: linear-gradient(var(--sel-tint), var(--sel-tint)), var(--paper); }   /* solid: the header mustn't show through */
 body.mobile #selbar .n { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; padding-left: 2px; }
 body.mobile #selbar .spacer { display: none; }
 body.mobile #selbar .mx-icon { flex: none; width: 44px; height: 44px; border: 0; background: none; }
