@@ -187,7 +187,13 @@ function vcWarm() {
   const todo = ["#", "#memories", "#albums", "#people", "#favourites"];
   const next = () => {
     const h = todo.shift();
-    if (h === undefined || document.hidden) return;
+    if (h === undefined) {
+      // Last, the Folders list: only so the server has it cached. The answer is dropped, not kept in FOLDERS,
+      // which moves reset; a late answer could bring back an old list.
+      if (!document.hidden && !FOLDERS) fetch("/api/folders").catch(() => {});
+      return;
+    }
+    if (document.hidden) return;
     const r = route(h), k = vcKey(r);
     const p = k && (location.hash || "#") !== h ? vcData(r) : null;
     Promise.resolve(p).catch(() => {}).then(() => idle(next, { timeout: 2000 }));
