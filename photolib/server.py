@@ -118,7 +118,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import winfs
 from . import personal
-from . import albums, approve, config, covers, drives, people, storage, cleanup, dupes, export, group, media, memories, mirror, opener, organize, phone, proposals, purge, review, scan, undated, upload
+from . import albums, approve, config, covers, drives, people, storage, cleanup, datefix, dupes, export, group, media, memories, mirror, opener, organize, phone, proposals, purge, review, scan, undated, upload
 from .organize import VISIBLE, live_paired
 from . import db as _db
 from .db import APP, DB_PATH, ROOT, VOLUME, connect
@@ -496,6 +496,9 @@ def item(mid):
     out["name"] = os.path.basename(r["rel_path"])
     out["trashed"] = organize.in_trash(r["rel_path"])
     out["hidden"] = organize.in_hidden(r["rel_path"])
+    fx = db().execute("SELECT camera_ms FROM date_fix WHERE content_hash = ?", (r["content_hash"],)).fetchone()
+    out["date_fixed"] = fx is not None                   # P3.1: taken_ms was corrected; camera_taken_ms is the file's
+    out["camera_taken_ms"] = fx[0] if fx else r["taken_ms"]
     out["personal"] = organize.in_personal(r["rel_path"])
     if r["live_pair_id"] and not db().execute(
             f"SELECT 1 FROM media WHERE id=? AND {organize.PRESENT}", (r["live_pair_id"],)).fetchone():
@@ -1710,6 +1713,8 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as e:
                     return self.send_err(400, str(e))
                 return self.send_json(flag_labels(D) if q.get("check") == "1" else D)
+            if path == "/api/date/batches":
+                return self.send_json({"batches": datefix.batches(db())})
             if path == "/api/phone":
                 return self.send_json(PHONE.status() if PHONE else {"on": False})
             if path == "/api/organised/empty":
@@ -2092,6 +2097,12 @@ class Handler(BaseHTTPRequestHandler):
                     any(self._secret(i) for i in body["ids"] if isinstance(i, int) and not isinstance(i, bool))
                     if isinstance(body.get("ids"), list) else self._secret(body.get("id"))):
                 self.send_json({"error": "not found"}, 404)
+            elif path in ("/api/date/fix", "/api/date/undo"):      # P3.1, journaled in date_fix_log
+                try:
+                    self.send_json(datefix.fix(db(), body.get("ids"), date=body.get("date"), shift=body.get("shift"))
+                                   if path == "/api/date/fix" else datefix.undo(db(), body.get("batch")))
+                except datefix.DateFixError as e:
+                    self.send_json({"error": str(e)}, 400)
             elif path == "/api/rate" and "ids" in body:
                 self.send_json(rate_many(db(), body["ids"], favourite=body.get("favourite"), rating=body.get("rating")))
             elif path == "/api/rotate" and "ids" in body:
@@ -2239,7 +2250,7 @@ PHONE_POST_GUEST = frozenset({"/api/rate", "/api/rotate", "/api/albums/create", 
 PHONE_POST_ADMIN = PHONE_POST_GUEST | frozenset({
     "/api/move", "/api/move/preview", "/api/undo", "/api/folders/remove-empty", "/api/folders/delete", "/api/mkdir",
     "/api/folders/move", "/api/folders/move/preview", "/api/trash", "/api/restore",
-    "/api/hide", "/api/unhide",
+    "/api/hide", "/api/unhide", "/api/date/fix", "/api/date/undo",
     "/api/personal/setup", "/api/personal/unlock", "/api/personal/lock", "/api/personal/password",
     "/api/organised/approve", "/api/organised/unapprove", "/api/organised/edit", "/api/organised/undated",
     "/api/organised/dupes/trash", "/api/organised/empty/remove", "/api/organised/empty/undo",
