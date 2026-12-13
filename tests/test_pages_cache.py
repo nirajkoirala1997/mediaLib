@@ -1,8 +1,9 @@
-"""server.cached_page: /api/albums and /api/people are reused until the library changes."""
+"""server.cached_page: /api/albums, /api/people and /api/folders are reused until the library changes."""
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from photolib import people, server
 
@@ -58,6 +59,24 @@ class PagesCacheTest(unittest.TestCase):
         server.cached_page("albums", bump)
         server.cached_page("albums", bump)
         self.assertEqual(self.builds, 2)
+
+    def test_folders_cached_but_empty_folders_always_fresh(self):
+        """/api/folders: the database part is cached; a folder made on disk shows at once; callers can't
+        change the cached copy."""
+        vol = Path(self.tmp.name) / "vol"
+        (vol / "Photos" / "a").mkdir(parents=True)
+        db_part = lambda: (self.build(), {"Photos/a": {"n": 3}})[1]
+        with mock.patch.object(server, "VOLUME", vol), mock.patch.object(server.organize, "LIB", "Photos"), \
+                mock.patch.object(server, "_folders_from_db", db_part):
+            first = server.folders()
+            self.assertEqual(first["Photos/a"], {"n": 3})
+            first["junk"] = 1
+            (vol / "Photos" / "new").mkdir()
+            second = server.folders()
+            self.assertEqual(self.builds, 1)
+            self.assertNotIn("junk", second)
+            self.assertEqual(second["Photos/new"]["n"], 0)
+            self.assertEqual(second["Photos/a"], {"n": 3})        # a folder the database knows keeps its counts
 
 
 if __name__ == "__main__":

@@ -324,13 +324,15 @@ def backup_watch():
 
 
 def warm_pages():
-    """Server start, in the background: build the Albums page once (scores, face grouping and all), so its first
-    visit is served from the cache. Best effort: a failure only means that visit is slow."""
+    """Server start, in the background: build the Albums page (scores, face grouping and all) and the Folders list
+    once, so their first visits are served from the cache. Best effort: a failure only means that visit is slow."""
     def run():
         try:
-            albums_page()
-        except Exception:
-            pass
+            for build in (albums_page, lambda: cached_page("folders", _folders_from_db)):
+                try:
+                    build()
+                except Exception:
+                    pass
         finally:
             close_db()
     threading.Thread(target=run, daemon=True, name="photolib-pages-warm").start()
@@ -449,7 +451,22 @@ def folder_items(folder):
 def folders():
     """Every folder (including ones that only hold subfolders) with recursive counts, date range, and covers:
     `covers` is a small pool of the subtree's best moments (smiles, faces, favourites; see covers.py) for the
-    page to pick from per visit, `cover` the best of them."""
+    page to pick from per visit, `cover` the best of them. The database part is cached by cached_page() (0.3 s
+    per visit on a big library); empty folders are looked up on disk every time, since the database doesn't
+    know them."""
+    out = dict(cached_page("folders", _folders_from_db))     # a fresh outer dict: the cached one is never changed
+    lib = VOLUME / organize.LIB
+    for d, dirs, _ in os.walk(lib):
+        dirs[:] = [x for x in dirs if not x.startswith(".")]
+        for x in dirs:
+            rel = to_rel(os.path.join(d, x), VOLUME)
+            if rel not in out:
+                out[rel] = {"n": 0, "direct": 0, "t0": None, "t1": None, "cover": None, "covers": []}
+    return out
+
+
+def _folders_from_db():
+    """folders() for every folder that holds a visible item, from the database alone."""
     out = {}
     pools = covers.Pools(covers.library_signals(db()))
     for rel, h, t, ok, kind, fav, rating, fmt, w, hh, make, model in db().execute(
@@ -475,13 +492,6 @@ def folders():
     for key, pool in pools.result().items():
         out[key]["covers"] = [h for _, h in pool]
         out[key]["cover"] = pool[0][1] if pool else None
-    # Empty folders too (e.g. one just created as a move destination).
-    lib = VOLUME / organize.LIB
-    for d, dirs, _ in os.walk(lib):
-        dirs[:] = [x for x in dirs if not x.startswith(".")]
-        for x in dirs:
-            rel = to_rel(os.path.join(d, x), VOLUME)
-            out.setdefault(rel, {"n": 0, "direct": 0, "t0": None, "t1": None, "cover": None, "covers": []})
     for f in out.values():
         f["t0"] = f["t0"] // 1000 if f["t0"] else None
         f["t1"] = f["t1"] // 1000 if f["t1"] else None
