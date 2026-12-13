@@ -142,6 +142,11 @@ body.mobile .lightbox .info { position: fixed; left: 0; right: 0; bottom: var(--
 body.mobile .fb-scrim, body.mobile #picker, body.mobile #evpicker, body.mobile #albpicker { padding: 0; place-items: end stretch; }
 body.mobile .fb-dialog { width: 100%; max-height: 92dvh; border-radius: 18px 18px 0 0; padding-bottom: env(safe-area-inset-bottom); }
 body.mobile .picker { max-height: 85dvh; }
+/* Never wider than the screen: Safari sizes a grid item by its content (a long name, the folder field), so the
+   column is pinned and the field may shrink (P4.A2: the Move sheet ran off the right edge on the iPhone). */
+body.mobile .fb-scrim, body.mobile #picker, body.mobile #evpicker, body.mobile #albpicker { grid-template-columns: minmax(0, 1fr); }
+body.mobile .fb-dialog { box-sizing: border-box; min-width: 0; max-width: 100vw; }
+body.mobile .fb-dialog input, body.mobile .fb-dialog select { min-width: 0; max-width: 100%; box-sizing: border-box; }
 body.mobile .up-drop { padding: 18px 12px; }
 body.mobile .up-drop .mx-btn { font-size: 16px; padding: 0 22px; min-height: 44px; }
 body.mobile .mx-btn { height: 40px; }
@@ -368,3 +373,4 @@ body.mobile #fold .orgbar > .org-note::before { display: inline-block; vertical-
   .m-row { gap: 4px; }
   .m-row .mx-icon, .m-row .mx-icon:hover:not(:disabled) { width: 40px; }
 }
+body.mobile .picker .pk-hint { display: none; }                      /* keyboard keys: no keyboard on a phone */

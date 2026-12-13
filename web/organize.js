@@ -1475,10 +1475,12 @@ async function moveShow(opt) {
   // The rest: fans bursting out of the source folder while the server works (one fan at least, so even a quick
   // move shows the trip). Each fan is 3-4 items spread across.
   if (!pool.length) for (const [g] of lifted) { const m = /\/thumb\/([0-9a-f]{64})/.exec(g.querySelector("img")?.src || ""); if (m) pool.push([m[1], false]); }
-  let stream = 0, fans = 0;
+  // Never more flying photos than are moving: 1 photo is one flight, not a fan of 3-4 (user, iPhone 2026-12-13).
+  let stream = 0, fans = 0, left = Math.max(0, total - lifted.length);
   const fan = () => {
-    if (t.flying > 14 || document.hidden) return;
-    const n = 3 + (Math.random() * 2 | 0), [sx, sy] = mfxMouthOf(t.srcSvg), w = 58;
+    if (t.flying > 14 || document.hidden || left <= 0) return;
+    const n = Math.min(left, 3 + (Math.random() * 2 | 0)), [sx, sy] = mfxMouthOf(t.srcSvg), w = 58;
+    left -= n;
     for (let j = 0; j < n; j++) {
       const [h, vid] = pool[(fans * 5 + j * 3 + (Math.random() * 2 | 0)) % pool.length];
       mfxFly(t, `/thumb/${h}.webp`, { left: sx - w / 2, top: sy - w / 2, width: w, height: w },
