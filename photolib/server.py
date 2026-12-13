@@ -294,6 +294,21 @@ def albums_page():
     return cached_page("albums", build)
 
 
+def places_page():
+    """/api/places, cached by cached_page() (0.2 s per visit, 1.9 s cold). Whether place names are installed is
+    asked every time: the download is a file, not a database change."""
+    from . import geo, places
+    return {**cached_page("places", lambda: places.summary(db())), "geo": geo.available()}
+
+
+def organised_page():
+    """/api/organised, cached by cached_page() (0.25 s per visit, 1.5 s cold). The empty-folder count is looked up
+    every time: it depends on folders on disk."""
+    def build():
+        return {**review.tree(db()), "dupes": dupes.summary(db()), "similar": review.similar_counts(db())}
+    return {**cached_page("organised", build), "empty": len(cleanup.empty_folders(db()))}
+
+
 _backup_due = {"at": 0.0, "v": []}
 
 
@@ -324,11 +339,11 @@ def backup_watch():
 
 
 def warm_pages():
-    """Server start, in the background: build the Albums page (scores, face grouping and all) and the Folders list
-    once, so their first visits are served from the cache. Best effort: a failure only means that visit is slow."""
+    """Server start, in the background: build the Albums page (scores, face grouping and all), the Folders list,
+    Places and Organised once, so their first visits are served from the cache. Best effort: a failure only means that visit is slow."""
     def run():
         try:
-            for build in (albums_page, lambda: cached_page("folders", _folders_from_db)):
+            for build in (albums_page, lambda: cached_page("folders", _folders_from_db), places_page, organised_page):
                 try:
                     build()
                 except Exception:
@@ -1617,8 +1632,7 @@ class Handler(BaseHTTPRequestHandler):
                 fav_only = qs.get("fav", ["0"])[0] == "1"
                 return self.send_json(folder_items(folder) if folder else timeline(fav_only=fav_only))
             if path == "/api/places":
-                from . import places
-                return self.send_json(places.summary(db()))
+                return self.send_json(places_page())
             if path == "/api/places/items":
                 from . import places
                 try:
@@ -1713,9 +1727,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/unreadable":
                 return self.send_json(unreadable_items())
             if path == "/api/organised":
-                return self.send_json({**review.tree(db()), "dupes": dupes.summary(db()),
-                                       "empty": len(cleanup.empty_folders(db())),
-                                       "similar": review.similar_counts(db())})
+                return self.send_json(organised_page())
             if path == "/api/organised/items":
                 q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                 try:

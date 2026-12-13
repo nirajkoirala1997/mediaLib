@@ -1,4 +1,4 @@
-"""server.cached_page: /api/albums, /api/people and /api/folders are reused until the library changes."""
+"""server.cached_page: /api/albums, /api/people, /api/folders, /api/places and /api/organised are reused until the library changes."""
 import sqlite3
 import tempfile
 import unittest
@@ -77,6 +77,23 @@ class PagesCacheTest(unittest.TestCase):
             self.assertNotIn("junk", second)
             self.assertEqual(second["Photos/new"]["n"], 0)
             self.assertEqual(second["Photos/a"], {"n": 3})        # a folder the database knows keeps its counts
+
+    def test_places_and_organised_cached_but_disk_parts_fresh(self):
+        """Places: the "place names installed" flag is asked each time. Organised: so is the empty-folder count."""
+        from photolib import cleanup, dupes, geo, places, review
+        geo_on, empties = [False], [[]]
+        with mock.patch.object(places, "summary", lambda db: (self.build(), {"count": 5, "geo": "stale"})[1]), \
+                mock.patch.object(geo, "available", lambda: geo_on[0]), \
+                mock.patch.object(review, "tree", lambda db: (self.build(), {"p": [], "n": 0})[1]), \
+                mock.patch.object(dupes, "summary", lambda db: {}), \
+                mock.patch.object(review, "similar_counts", lambda db: {}), \
+                mock.patch.object(cleanup, "empty_folders", lambda db: empties[0]):
+            self.assertEqual(server.places_page(), {"count": 5, "geo": False})
+            self.assertEqual(server.organised_page()["empty"], 0)
+            geo_on[0], empties[0] = True, [{"path": "Photos/x", "litter": 0}]
+            self.assertEqual(server.places_page(), {"count": 5, "geo": True})
+            self.assertEqual(server.organised_page(), {"p": [], "n": 0, "dupes": {}, "similar": {}, "empty": 1})
+            self.assertEqual(self.builds, 2)                      # each built once
 
 
 if __name__ == "__main__":
