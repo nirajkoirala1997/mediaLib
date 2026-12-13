@@ -25,10 +25,12 @@
     <a class="mx-pill warn" id="unreadable" href="#unreadable" hidden title="Files the library could not read: see which and why"></a>
     <button id="empty-trash" hidden></button><button id="empty-old" hidden></button><!-- Empty Trash (and older than 30 days) is desktop-only; photos.js/organize.js expect the id -->
     <span class="spacer"></span>
+    <button class="mx-icon" id="m-search" aria-label="Search and filter" title="Search and filter" aria-expanded="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search"/></svg></button>
     <button class="mx-icon" id="upload" aria-label="Upload photos" title="Upload to Inbox"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-upload"/></svg></button>
-    <button class="mx-icon" id="theme" aria-label="Theme" title="Theme"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-theme"/></svg></button>
+    <button class="mx-icon" id="daynight" aria-label="Switch day or night" title="Day / night"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sun"/></svg></button><!-- photos.js applyTheme sets its icon -->
   </div>
   <form id="searchform" class="m-search" role="search" hidden>
+    <button type="button" class="mx-icon m-sclose" id="m-sclose" aria-label="Close search" title="Close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron-left"/></svg></button>
     <input type="search" id="search" placeholder="Search photos" aria-label="Search photos by what is in them"
            autocomplete="off" spellcheck="false" enterkeyhint="search">
     <button type="button" class="mx-btn small" id="sdates" aria-expanded="false" aria-controls="spanel"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-calendar"/></svg><span>Dates</span></button>
@@ -56,6 +58,7 @@
 <div hidden aria-hidden="true">
   <button id="zin"></button><button id="zout"></button><button id="power"></button><button id="rescan"></button>
   <span id="status"></span><div id="stopped"></div>
+  <button id="theme"></button><!-- the theme list opens from More (mobile.js) -->
 </div>
 
 <div id="selbar" class="topbar selbar" hidden>
@@ -300,9 +303,10 @@
 
 <nav class="m-tabs" id="m-tabs" aria-label="Sections">
   <a href="#" data-tab="photos"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-grid"/></svg><span>Photos</span></a>
-  <a href="#search" data-tab="search"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search"/></svg><span>Search</span></a>
-  <a href="#library" data-tab="library"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-library"/></svg><span>Library</span></a>
-  <a href="#folders" data-tab="folders"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-folder"/></svg><span>Folders</span></a>
+  <a href="#albums" data-tab="albums"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-album"/></svg><span>Albums</span></a>
+  <a href="#pp" data-tab="pp"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-people"/></svg><span>Places · People</span></a>
+  <a href="#favourites" data-tab="favourites"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-heart"/></svg><span>Favourites</span></a>
+  <a href="#library" data-tab="more"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-more"/></svg><span>More</span></a>
 </nav>
 
 <div id="toast" role="status" aria-live="polite"></div>

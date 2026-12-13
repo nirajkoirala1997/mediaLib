@@ -53,11 +53,14 @@ function pickCover(key, pool, fallback) {
   return h;
 }
 
+// Phone hub pages (mobile.js draws them): no grid, no items.
+const HUB_PAGE = v => v === "library" || v === "pp";
 function route(hash = location.hash) {           // a link's hash too: the hover prefetch routes before navigating
   const h = decodeURIComponent(hash.slice(1));
   if (h === "favourites") return { view: "favourites" };
   if (h === "unreadable") return { view: "unreadable" };
-  if (h === "library") return { view: "library" };                     // the phone's Library hub (mobile.js)
+  if (h === "library") return { view: "library" };                     // the phone's More hub (mobile.js)
+  if (h === "pp") return { view: "pp" };                               // the phone's Places & People hub (mobile.js)
   const pl = typeof plRoute === "function" && plRoute(h);              // #places… (places.js)
   if (pl) return pl;
   if (h === "memories") return { view: "memories", eventId: null, folder: "MEM" };
@@ -101,7 +104,7 @@ const dataURL = r => r.view === "folders" ? `/api/timeline?folder=${encodeURICom
   : r.view === "hidden" ? "/api/hidden"
   : r.view === "personal" ? "/api/personal"
   : r.view === "unreadable" ? "/api/unreadable"
-  : r.view === "trash" ? "/api/trash" : r.view === "organised" ? orgDataURL(r) : r.view === "library" ? null : "/api/timeline";
+  : r.view === "trash" ? "/api/trash" : r.view === "organised" ? orgDataURL(r) : HUB_PAGE(r.view) ? null : "/api/timeline";
 // A view with nothing to show in the grid (e.g. a year in Organised: cards only) has no URL.
 const NO_ITEMS = () => ({ id: [], h: [], t: [], v: [], d: [], ok: [], l: [], f: [], r: [], ro: [], p: [] });
 const imgBust = new Map();
@@ -205,7 +208,7 @@ function vcWarm() {
 }
 
 function countLabel(r, D) {
-  if (r.view === "library") return "";
+  if (HUB_PAGE(r.view)) return "";
   if (r.view === "places") return plCount(r, D);
   if (r.view === "settings") return "";
   if (r.view === "vaults") return `${fmtN(D.targets?.length || 0)} backup${(D.targets?.length || 0) === 1 ? "" : "s"}`;
@@ -508,7 +511,7 @@ function applyFilters() {
     ? `${fmtN(S.n)} of ${fmtN(S.rawD.id.length)} items`
     : countLabel(r, D);
   emptyState(r, S.rawD);
-  $("#empty").hidden = S.n > 0 || r.view === "folders" || r.view === "organised" || r.view === "library";
+  $("#empty").hidden = S.n > 0 || r.view === "folders" || r.view === "organised" || HUB_PAGE(r.view);
   storiesSync(true);                                     // a filter hides today's stories; clearing it brings them back
   if (typeof recentSync === "function") recentSync(true);   // and "Added today" (recent.js)
   buildSections();
@@ -561,8 +564,8 @@ async function load() {
     $("#fold .cards").classList.toggle("vlt-cards", r.view === "vaults" || r.view === "settings");
     const plRoot = r.view === "places" && !r.country && !r.area;       // Places: map and cards only
     const perLocked = r.view === "personal" && !!D.locked;              // Personal's lock screen: nothing to filter
-    $("#filters").hidden = plRoot || perLocked || r.view === "vaults" || r.view === "settings" || r.view === "trash" || r.view === "organised" || r.view === "memories" || r.view === "library" || (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId);
-    sDates.hidden = plRoot || perLocked || r.view === "vaults" || r.view === "settings" || r.view === "trash" || r.view === "organised" || r.view === "memories" || r.view === "library" || (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId);   // date filter doesn't apply there
+    $("#filters").hidden = plRoot || perLocked || r.view === "vaults" || r.view === "settings" || r.view === "trash" || r.view === "organised" || r.view === "memories" || HUB_PAGE(r.view) || (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId);
+    sDates.hidden = plRoot || perLocked || r.view === "vaults" || r.view === "settings" || r.view === "trash" || r.view === "organised" || r.view === "memories" || HUB_PAGE(r.view) || (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId);   // date filter doesn't apply there
     if (sDates.hidden) closeDates();
     syncDates();
     if (fClear) fClear.hidden = !hasFilter();
@@ -600,7 +603,7 @@ async function load() {
     emptyState(r, D);
     if (r.view === "search") syncSearch(r, D);
     else if (document.activeElement !== searchBox) searchBox.value = "";
-    $("#empty").hidden = S.n > 0 || r.view === "vaults" || r.view === "settings" || r.view === "folders" || r.view === "organised" || r.view === "library"
+    $("#empty").hidden = S.n > 0 || r.view === "vaults" || r.view === "settings" || r.view === "folders" || r.view === "organised" || HUB_PAGE(r.view)
       || (r.view === "memories" && ((D.on_this_day?.length || 0) + (D.events?.length || 0) > 0))
       || (r.view === "albums" && !r.albumId && (D.albums?.length || 0) > 0)
       || (plRoot && (D.places?.count || 0) > 0)
@@ -751,12 +754,15 @@ function goHash(hash) {
   });
 }
 
-/* On the phone, the Library hub (#library) is the level above Favourites, Memories, Albums, People, Review and Trash. */
+/* On the phone, the More hub (#library) is the level above Favourites, Memories, Albums, People, Review and Trash. */
 const HUB_KIDS = new Set(["favourites", "memories", "albums", "people", "organised", "trash", "hidden", "personal", "unreadable", "places"]);
+// Phone: Albums and Favourites are bottom tabs (no level above); People and Places sit under the #pp hub.
+const HUB_TABS = new Set(["albums", "favourites"]);
+const HUB_UP = { people: "#pp", places: "#pp" };
 function goUp() {
   if (goUpView()) return true;
-  if (!document.body.classList.contains("mobile") || !HUB_KIDS.has(S.view)) return false;
-  location.hash = "#library";
+  if (!document.body.classList.contains("mobile") || !HUB_KIDS.has(S.view) || HUB_TABS.has(S.view)) return false;
+  location.hash = HUB_UP[S.view] || "#library";
   return true;
 }
 function goUpView() {

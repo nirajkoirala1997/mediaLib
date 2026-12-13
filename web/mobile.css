@@ -17,9 +17,13 @@ body.mobile { --ctl: 40px; --ctl-lg: 44px; }
 header.m-top::after { content: none; display: none; }
 header.m-top > #filters, header.m-top > #searchform { order: 0; }
 .m-row { display: flex; align-items: center; gap: 8px; min-height: 44px; }
-.m-title { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; white-space: nowrap; }
+.m-title { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; white-space: nowrap;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; }   /* a long title (Places & People) gives way to the buttons */
+.m-row .mx-icon { flex: none; }
 .m-row #count { display: block; height: 24px; line-height: 22px; padding: 0 9px; font-size: 11.5px; min-width: 0; flex: 0 1 auto;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* a narrow phone shortens it with …, never mid-letter */
+.m-row #count:empty { display: none; }
+.m-row #count { flex-shrink: 100; }                                  /* shortens before the title does */                               /* hub pages have no count */
 .m-row .mx-icon, .m-row .mx-icon:hover:not(:disabled) { width: 44px; height: 44px; border: 0; background: none; color: var(--ink-2); }
 .m-row .mx-icon .ic { width: 22px; height: 22px; }
 .m-row .mx-icon[aria-expanded="true"] { background: var(--hover); color: var(--ink); }
@@ -42,6 +46,22 @@ header.m-top > #searchform.m-search { display: flex; flex: none; flex-wrap: wrap
   border-radius: 16px; background: var(--raised); border: 1px solid var(--border); box-shadow: var(--shadow-lift); }
 .m-search #spanel label { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .m-search #spanel input { font-size: 16px; height: 44px; }
+
+/* ---------- search sheet (P4.A1): 🔍 in the top bar opens it over the whole screen ----------
+   Closed, the header is one row (title, 🔍, ⇧, ☀/🌙) and the grid gets the chip row's space back. */
+body.mobile:not(.m-searching) header.m-top > #filters { display: none; }
+body.m-searching header.m-top { position: fixed; inset: 0; z-index: var(--z-modal); justify-content: flex-start; gap: 14px;
+  background: var(--paper); backdrop-filter: none; -webkit-backdrop-filter: none; border-bottom: 0; }
+body.m-searching header.m-top > .m-row { display: none; }
+body.m-searching header.m-top > #filters { margin: 0 calc(-1 * max(10px, env(safe-area-inset-right))) 0 calc(-1 * var(--edge));
+  padding: 0 max(10px, env(safe-area-inset-right)) 0 var(--edge); }
+body.m-searching .m-tabs, body.m-searching #scrub { visibility: hidden; }
+.m-sclose { width: 44px; height: 44px; margin-left: -10px; border: 0; background: none; color: var(--ink-2); }
+.m-sclose .ic { width: 26px; height: 26px; }
+.m-search .m-sclose { order: -1; }
+#m-search { position: relative; }
+#m-search.m-dot::after { content: ""; position: absolute; top: 10px; right: 9px; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 0 2px var(--paper); }
 
 /* ---------- grid ---------- */
 body.mobile #scroller { bottom: var(--tabs); }
@@ -77,6 +97,7 @@ body.mobile #scrub .tip { right: 52px; padding: 9px 16px; font-size: 16px; box-s
 .m-tabs a { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 44px;
   color: var(--faint); text-decoration: none; font-size: 11px; font-weight: 600; }
 .m-tabs a .ic { width: 24px; height: 24px; }
+.m-tabs a span { max-width: calc(100% - 4px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .m-tabs a.on { color: var(--accent); }
 
 /* ---------- viewer: full screen, actions along the bottom ---------- */
@@ -339,3 +360,10 @@ body.mobile #fold .orgbar { flex-wrap: wrap; row-gap: 6px; }
 body.mobile #fold .orgbar > .spacer { display: none; }
 body.mobile #fold .orgbar > .org-note { flex: 1 1 100%; display: block; font-weight: 500; line-height: 1.4; }
 body.mobile #fold .orgbar > .org-note::before { display: inline-block; vertical-align: -1px; margin-right: 7px; }
+
+/* Very narrow (or very large text): the title and the three buttons first; the count goes. */
+@media (max-width: 300px) {
+  .m-row #count { display: none; }
+  .m-row { gap: 4px; }
+  .m-row .mx-icon, .m-row .mx-icon:hover:not(:disabled) { width: 40px; }
+}

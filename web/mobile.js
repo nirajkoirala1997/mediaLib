@@ -48,9 +48,10 @@ const mIsExpired = (status, header) => status === 401 && header === "expired";
 }
 const M_COLS = [2, 7];                                   // pinch range (2.7b steps through it)
 const M_TITLES = { photos: "Photos", search: "Search", favourites: "Favourites", albums: "Albums", people: "People", places: "Places",
-                   memories: "Memories", folders: "Folders", organised: "Organised", trash: "Trash", hidden: "Hidden", personal: "Personal", library: "Library", unreadable: "Can't be read" };
-// Everything the Library tab holds: the hub itself and the views it opens (photos.js HUB_KIDS: Back returns to the hub).
-const M_LIB = new Set(["library", ...HUB_KIDS]);
+                   memories: "Memories", folders: "Folders", organised: "Organised", trash: "Trash", hidden: "Hidden", personal: "Personal", library: "More", pp: "Places & People", unreadable: "Can't be read" };
+// Bottom tabs (P4.A1): Photos · Albums · Places & People · Favourites · More. More holds the #library hub and
+// every view it opens (photos.js HUB_KIDS, Folders too).
+const M_PP = new Set(["pp", "people", "places"]);
 
 /* ---------- columns: a fixed count instead of the desktop's target tile size ---------- */
 function mSetCols(n, keepAnchor = true) {
@@ -72,6 +73,9 @@ function mSyncChips() {
     const on = c === "all" ? type === "all" && !fav && !star : c === "fav" ? fav : c === "star" ? star : type === c;
     b.setAttribute("aria-pressed", String(on));
   }
+  // A dot on 🔍 while a filter or date range is on: the chips live in the closed search sheet.
+  const dated = Boolean($("#ffrom").value || $("#fto").value);
+  $("#m-search").classList.toggle("m-dot", fav || star || type !== "all" || dated);
 }
 mChips.addEventListener("click", e => {
   const c = e.target.closest("[data-chip]")?.dataset.chip;
@@ -86,9 +90,10 @@ mChips.addEventListener("click", e => {
 
 /* ---------- header and tabs follow the route ---------- */
 function mTab(r) {
-  if (M.searchOpen || r.view === "search" || location.hash === "#search") return "search";
-  if (M_LIB.has(r.view)) return "library";
-  return r.view === "folders" ? "folders" : "photos";
+  if (M_PP.has(r.view)) return "pp";
+  if (r.view === "albums" || r.view === "favourites") return r.view;
+  if (r.view === "library" || r.view === "folders" || HUB_KIDS.has(r.view)) return "more";
+  return "photos";                                       // the timeline and search results
 }
 // m-sub: below a view's top level (an album, a person, a folder): the view's own breadcrumbs show.
 function mSub(r) {
@@ -97,7 +102,7 @@ function mSub(r) {
     || (r.view === "organised" && r.opath));
 }
 // m-deep: Back shows. Also at the top of a view opened from the Library hub (Back returns to the hub).
-const mDeep = r => mSub(r) || HUB_KIDS.has(r.view);
+const mDeep = r => mSub(r) || (HUB_KIDS.has(r.view) && !HUB_TABS.has(r.view));
 function mSync() {
   const r = route(), tab = mTab(r);
   for (const a of document.querySelectorAll("#m-tabs a")) {
@@ -109,28 +114,29 @@ function mSync() {
   $("#m-back").hidden = !deep;
   document.body.classList.toggle("m-deep", deep);
   document.body.classList.toggle("m-sub", mSub(r));
-  $("#searchform").hidden = tab !== "search";
+  $("#searchform").hidden = !M.searchOpen;
+  document.body.classList.toggle("m-searching", M.searchOpen);
+  $("#m-search").setAttribute("aria-expanded", String(M.searchOpen));
   document.body.dataset.view = r.view;
   mSyncChips();
-  mHubShow(r.view === "library");
+  mHubShow(HUB_PAGE(r.view) ? r.view : null);
 }
-window.addEventListener("hashchange", () => {
-  if (route().view !== "search" && location.hash !== "#search") M.searchOpen = false;
-  mSync();
-});
+window.addEventListener("hashchange", () => { M.searchOpen = false; mSync(); });
 $("#m-back").addEventListener("click", () => goUp());
+
+/* ---------- search sheet: 🔍 opens the search box, Dates and the filter chips over the whole screen ---------- */
+function mSearch(open) {
+  if (open && searchBox.hidden) return toast("Search isn't ready: the library has no photos yet");
+  M.searchOpen = open;
+  mSync();
+  if (open) searchBox.focus(); else searchBox.blur();
+}
+$("#m-search").addEventListener("click", () => mSearch(!M.searchOpen));
+$("#m-sclose").addEventListener("click", () => mSearch(false));
 
 $("#m-tabs").addEventListener("click", e => {
   const a = e.target.closest("a[data-tab]");
   if (!a) return;
-  if (a.dataset.tab === "search") {
-    e.preventDefault();
-    if (searchBox.hidden) return toast("Search isn't ready: the library has no photos yet");
-    M.searchOpen = true;
-    mSync();
-    searchBox.focus();
-    return;
-  }
   M.searchOpen = false;
   // Tapping the tab you're on goes to its top (Google Photos does the same).
   const here = mTab(route()) === a.dataset.tab;
@@ -141,16 +147,20 @@ $("#m-tabs").addEventListener("click", e => {
   mSync();
 });
 searchBox.addEventListener("keydown", e => {
-  if (e.key === "Escape" && route().view !== "search") { M.searchOpen = false; mSync(); searchBox.blur(); }
+  if (e.key === "Escape") mSearch(false);
 });
-searchForm.addEventListener("submit", () => searchBox.blur());        // hide the keyboard; photos.js routes the query
+searchForm.addEventListener("submit", () => mSearch(false));         // close the sheet; photos.js routes the query
 
-/* ---------- Library hub (#library): quick tiles, then Albums, People and Memories rows, each with View all ---------- */
+/* ---------- the phone's hub pages, both in #m-hub ----------
+   More (#library): quick tiles (Folders, Memories, Organised, Hidden, Personal, Trash, Theme), then Memories & trips.
+   Places & People (#pp): a People row and a Places row, each with View all. */
 const mHub = $("#m-hub");
+const mJSON = u => fetch(u).then(r => r.ok ? r.json() : null).catch(() => null);
 let mHubSeq = 0;
-function mHubShow(on) {
-  mHub.hidden = !on;
-  if (on) mHubDraw();
+function mHubShow(view) {
+  mHub.hidden = !view;
+  if (view === "pp") mPPDraw();
+  else if (view) mHubDraw();
 }
 function mHubSection(title, href, cls, extra) {
   const sec = el("section", `hub-sec ${cls}`), head = el("header", "hub-head"), row = el("div", "hub-row");
@@ -182,72 +192,24 @@ async function mHubDraw() {
   const memTile = mHubTile("#memories", "sparkle", "Memories", "Stories and trips");
   // Each tile by name, never by position: the order can change, the counts must not land on the wrong one.
   const mCount = (n, none) => n ? mPlural(n, "item", "items") : none;
-  const favTile = mHubTile("#favourites", "heart", "Favourites", st.favourites != null ? mPlural(st.favourites, "photo", "photos") : "Your hearts");
   const hidTile = mHubTile("#hidden", "eyeoff", "Hidden", st.hidden != null ? mCount(st.hidden, "Nothing hidden") : "Out of sight", "admin-only");
   const trashTile = mHubTile("#trash", "trash", "Trash", st.trash != null ? mCount(st.trash, "Empty") : "Deleted items", "admin-only");
   const pst = st.personal;                              // no count until unlocked (the server sends none)
   const perTile = mHubTile("#personal", "lock", "Personal", pst?.unlocked ? mCount(pst.count, "Unlocked") : "Locked", "admin-only");
-  quick.append(favTile, memTile, mHubTile("#places", "pin", "Places", "Where they were taken"), mHubTile("#organised", "review", "Organised", "Proposed folders", "admin-only"), hidTile, perTile, trashTile);
-  const newBtn = el("button", "hub-new");
-  newBtn.type = "button";
-  newBtn.innerHTML = `${icon("plus")}<span>New</span>`;
-  newBtn.setAttribute("aria-label", "New album");
-  newBtn.onclick = () => albCreatePrompt(null);
-  const [albSec, albRow] = mHubSection("Albums", "#albums", "hub-albums", newBtn);
-  const [pplSec, pplRow] = mHubSection("People", "#people", "hub-people");
+  // Theme: the full list (the top bar's ☀/🌙 only flips day and night).
+  const themeTile = mHubTile("#", "theme", "Theme", THEMES.find(t => t[0] === document.documentElement.dataset.theme)?.[1] || "Colours");
+  themeTile.setAttribute("aria-haspopup", "menu");
+  themeTile.onclick = e => { e.preventDefault(); themeMenu(themeTile); };
+  quick.append(mHubTile("#folders", "folder", "Folders", "As on the disk"), memTile, mHubTile("#organised", "review", "Organised", "Proposed folders", "admin-only"), hidTile, perTile, trashTile, themeTile);
   const [memSec, memRow] = mHubSection("Memories & trips", "#memories", "hub-mem");
-  mHub.replaceChildren(quick, albSec, pplSec, memSec);
+  mHub.replaceChildren(quick, memSec);
 
-  const json = u => fetch(u).then(r => r.ok ? r.json() : null).catch(() => null);
-  json("/api/state").then(s => {
+  mJSON("/api/state").then(s => {
     if (seq !== mHubSeq || !s) return;
     M.state = s;
-    favTile.querySelector("small").textContent = mPlural(s.favourites, "photo", "photos");
     if (s.hidden != null) hidTile.querySelector("small").textContent = mCount(s.hidden, "Nothing hidden");   // null: Guest
     trashTile.querySelector("small").textContent = mCount(s.trash, "Empty");
     if (s.personal) perTile.querySelector("small").textContent = s.personal.unlocked ? mCount(s.personal.count, "Unlocked") : "Locked";
-  });
-  json("/api/albums").then(d => {
-    if (seq !== mHubSeq) return;
-    const albs = d?.albums || [];
-    albRow.replaceChildren(...albs.slice(0, 12).map(a => {
-      const c = el("a", "hub-cover");
-      c.href = `#albums/${a.id}`;
-      if (a.cover) { const img = el("img"); img.alt = ""; img.loading = "lazy"; img.decoding = "async"; img.src = `/thumb/${a.cover}.webp`; c.append(img); }
-      else c.classList.add("blank");
-      const cap = el("span", "hub-cap");
-      cap.append(el("b", null, a.name), el("small", null, a.n ? mPlural(a.n, "item", "items") : "Empty"));
-      c.append(cap);
-      return c;
-    }));
-    if (!albs.length) {
-      const mk = el("button", "hub-create");
-      mk.type = "button";
-      mk.innerHTML = `<span class="hub-ic">${icon("plus")}</span>`;
-      mk.append(el("b", null, "Create album"), el("small", null, "Collect photos without moving files"));
-      mk.onclick = () => albCreatePrompt(null);
-      albRow.replaceChildren(mk);
-    }
-  });
-  json("/api/people").then(d => {
-    if (seq !== mHubSeq) return;
-    const named = (d?.people || []).filter(p => !p.auto);
-    pplRow.replaceChildren(...named.slice(0, 16).map(p => {
-      const c = el("a", "hub-person");
-      c.href = `#people/${p.id}`;
-      const face = el("span", "hub-face");
-      if (p.cover) { const img = el("img"); img.alt = ""; img.loading = "lazy"; img.decoding = "async"; img.src = `/face/${p.cover}.webp`; face.append(img); }
-      c.append(face, el("b", null, p.name), el("small", null, mPlural(p.photos, "photo", "photos")));
-      return c;
-    }));
-    if (!named.length) {
-      const hint = el("a", "hub-hint");
-      hint.href = "#people";
-      hint.innerHTML = `<span class="hub-ic">${icon("people")}</span>`;
-      hint.append(el("b", null, d?.faces ? "Name the people you see most" : "No faces found yet"),
-                  el("small", null, d?.faces ? "Open People and give a group a name" : "The computer's face scan finds them"));
-      pplRow.replaceChildren(hint);
-    }
   });
   stLoad().then(data => {
     if (seq !== mHubSeq) return;
@@ -274,6 +236,55 @@ async function mHubDraw() {
       memRow.replaceChildren(hint);
     }
     stPaintSeen();
+  });
+}
+// Places & People (#pp): People first (named only), then the places with the most photos.
+function mPPDraw() {
+  const seq = ++mHubSeq;
+  const [pplSec, pplRow] = mHubSection("People", "#people", "hub-people");
+  const [plSec, plRow] = mHubSection("Places", "#places", "hub-places");
+  mHub.replaceChildren(pplSec, plSec);
+  mJSON("/api/people").then(d => {
+    if (seq !== mHubSeq) return;
+    const named = (d?.people || []).filter(p => !p.auto);
+    pplRow.replaceChildren(...named.slice(0, 16).map(p => {
+      const c = el("a", "hub-person");
+      c.href = `#people/${p.id}`;
+      const face = el("span", "hub-face");
+      if (p.cover) { const img = el("img"); img.alt = ""; img.loading = "lazy"; img.decoding = "async"; img.src = `/face/${p.cover}.webp`; face.append(img); }
+      c.append(face, el("b", null, p.name), el("small", null, mPlural(p.photos, "photo", "photos")));
+      return c;
+    }));
+    if (!named.length) {
+      const hint = el("a", "hub-hint");
+      hint.href = "#people";
+      hint.innerHTML = `<span class="hub-ic">${icon("people")}</span>`;
+      hint.append(el("b", null, d?.faces ? "Name the people you see most" : "No faces found yet"),
+                  el("small", null, d?.faces ? "Open People and give a group a name" : "The computer's face scan finds them"));
+      pplRow.replaceChildren(hint);
+    }
+  });
+  mJSON("/api/places").then(d => {
+    if (seq !== mHubSeq) return;
+    const cities = (d?.cities || []).slice().sort((a, b) => b.count - a.count).slice(0, 12);
+    const list = cities.length ? cities : (d?.countries || []).slice(0, 12);
+    plRow.replaceChildren(...list.map(c => {
+      const a = el("a", "hub-cover");
+      a.href = c.city ? plHref(c.country, c.city) : plHref(c.country);
+      if (c.cover) { const img = el("img"); img.alt = ""; img.loading = "lazy"; img.decoding = "async"; img.src = `/thumb/${c.cover}.webp`; a.append(img); }
+      else a.classList.add("blank");
+      const cap = el("span", "hub-cap");
+      cap.append(el("b", null, c.city || c.country), el("small", null, [c.city ? c.country : null, mPlural(c.count, "item", "items")].filter(Boolean).join(" · ")));
+      a.append(cap);
+      return a;
+    }));
+    if (!list.length) {
+      const hint = el("a", "hub-hint");
+      hint.href = "#places";
+      hint.innerHTML = `<span class="hub-ic">${icon("pin")}</span>`;
+      hint.append(el("b", null, "No places yet"), el("small", null, "Photos with a location show here"));
+      plRow.replaceChildren(hint);
+    }
   });
 }
 mHub.addEventListener("click", e => {

@@ -252,7 +252,7 @@ async function reloadView() {
   S.D = FD;
   S.n = FD.id.length;
   emptyState(r, D);
-  $("#empty").hidden = S.n > 0 || ["folders", "organised", "library", "vaults"].includes(r.view)
+  $("#empty").hidden = S.n > 0 || (["folders", "organised", "vaults"].includes(r.view) || HUB_PAGE(r.view))
     || (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId) || r.view === "memories";
   buildSections();
   relayout();
