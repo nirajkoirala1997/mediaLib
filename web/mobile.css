@@ -180,21 +180,27 @@ body.mobile [data-act=zoom] { display: none !important; }           /* pinch and
 /* Selection (long-press a photo): the bar replaces the header; checkmarks only while selecting. */
 body.mobile .tile .chk, body.mobile .head .hchk { display: none; }
 body.mobile.selecting .tile .chk, body.mobile.selecting .head .hchk { display: block; opacity: 1; }
-/* Selection bar: × · count · one or two main actions (.m-pri, mobile.js mSelSync) · ••• for the rest. Never scrolls,
-   never clips: the count gives way (ellipsis) before any button does. */
+/* Selection bar (top): × · count · "Select all" as text. The actions are in #m-selacts along the bottom (mobile.js
+   mSelSync), which takes the tabs' place while selecting. */
 body.mobile #selbar { flex-wrap: nowrap; overflow: hidden; gap: 4px; box-sizing: border-box; width: 100%;
   padding: calc(env(safe-area-inset-top) + 6px) max(6px, env(safe-area-inset-right)) 8px max(4px, env(safe-area-inset-left)); min-height: var(--top);
   background: linear-gradient(var(--sel-tint), var(--sel-tint)), var(--paper); }   /* solid: the header mustn't show through */
 body.mobile #selbar .n { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; padding-left: 2px; }
 body.mobile #selbar .spacer { display: none; }
 body.mobile #selbar .mx-icon { flex: none; width: 44px; height: 44px; border: 0; background: none; }
-body.mobile #selbar:not(.m-measure) .mx-btn:not(.m-pri) { display: none !important; }
-body.mobile #selbar .mx-btn.m-pri { flex: none; order: 2; min-height: 40px; height: 40px; padding: 0 14px; font-size: 14px; max-width: 42vw;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-body.mobile #selbar .mx-btn.m-pri:has(.ic) { width: 44px; padding: 0; justify-content: center; font-size: 0; gap: 0; }   /* icon only; aria-label */
-body.mobile #selbar .mx-btn.m-pri .ic { width: 21px; height: 21px; }
-body.mobile #selbar .m-selmore { order: 3; display: grid; place-items: center; }
-body.mobile #selbar .m-selmore[hidden] { display: none; }
+body.mobile #selbar:not(.m-measure) .mx-btn:not(.m-top) { display: none !important; }
+body.mobile #selbar .mx-btn.m-top { flex: none; height: 44px; padding: 0 10px; border: 0; background: none; box-shadow: none;
+  color: var(--accent); font-size: 16px; font-weight: 600; }
+body.mobile #selbar .mx-btn.m-top .ic { display: none; }
+body.mobile.m-sel .m-tabs { visibility: hidden; }
+.m-selacts { position: fixed; left: 0; right: 0; bottom: 0; min-height: var(--tabs); z-index: var(--z-nav); box-sizing: border-box;
+  padding-bottom: env(safe-area-inset-bottom); background: linear-gradient(var(--sel-tint), var(--sel-tint)), var(--paper);
+  border-top: 1px solid color-mix(in srgb, var(--hair) 70%, transparent); }
+.m-selacts[hidden] { display: none; }
+.m-selacts .m-act { color: var(--ink); }
+.m-selacts .m-act:active { background: var(--sel-tint); }
+.m-selacts .m-act[data-act=delete] { color: var(--danger); }
+body.mobile:has(.lightbox:not([hidden])) .m-selacts { visibility: hidden; }
 
 /* Options sheet (photos.js openMenu): up from the bottom, thumb-sized rows. */
 .mx-menu-scrim { position: fixed; inset: 0; z-index: calc(var(--z-overlay) + 4); background: #0007; animation: m-fade var(--dur-2) ease; }

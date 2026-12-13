@@ -703,34 +703,57 @@ async function mSession() {
 
 mSession().then(() => { mSync(); load(); pollStatus(); });
 
-/* ---------- the selection bar on a phone: ×, the count, up to three main actions, and ••• for the rest ----------
+/* ---------- no keyboard unless asked: scripts focus a field when a sheet opens (album name, search, rename…);
+   on a phone that pops the keyboard over the sheet. Typing fields get focus only from the user's own tap. */
+const M_TYPING = n => n.matches?.("textarea, [contenteditable=''], [contenteditable=true], input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button]):not([type=submit]):not([type=file]):not([type=color])");
+const mFocus = HTMLElement.prototype.focus;
+HTMLElement.prototype.focus = function (...a) { if (M_TYPING(this)) return; return mFocus.apply(this, a); };
+// select() on iOS focuses the field too (Fix date, Rename…): on a phone it does nothing until the user taps in.
+for (const C of [HTMLInputElement, HTMLTextAreaElement]) {
+  const sel = C.prototype.select;
+  C.prototype.select = function () { if (document.activeElement === this) sel.call(this); };
+}
+for (const n of document.querySelectorAll("[autofocus]")) n.removeAttribute("autofocus");
+
+/* ---------- selecting on a phone: top keeps ×, the count and "Select all"; the actions sit along the bottom ----------
    Which buttons a view offers is decided by photos.css (body.in-*, .guest, selecting-folders); this only picks, among
-   the ones that are on, which stay on the bar (.m-pri) and lists the others in the Options sheet. */
-// P4.A2: Select all · Add to album · Delete on the bar; a view's own main action (Restore, Un-hide…) comes first.
-const M_SEL_FIRST = ["restore", "unhide", "dateaccept", "dupetrash", "orgmove", "all", "albumadd", "delete", "move"];
-const mSelBar = $("#selbar");
+   the ones that are on, up to three for the bottom bar (#m-selacts, in place of the tabs) and lists the rest in More.
+   The bottom buttons click the (out of sight) #selbar buttons, so the same handlers run as on the desktop. */
+// A view's own main action (Restore, Un-hide…) comes first; then Add to album · Delete.
+const M_SEL_FIRST = ["restore", "unhide", "dateaccept", "dupetrash", "orgmove", "albumadd", "delete", "move"];
+const mSelBar = $("#selbar"), mSelActs = $("#m-selacts");
 function mSelOffered() {
   mSelBar.classList.add("m-measure");                      // the desktop's rules alone: what this view offers
   const on = [...mSelBar.querySelectorAll(".mx-btn[data-act]")].filter(b => !b.hidden && getComputedStyle(b).display !== "none");
   mSelBar.classList.remove("m-measure");
   return on;
 }
+function mSelAct(label, iconId, run, act) {
+  const b = el("button", "m-act");
+  b.type = "button";
+  if (act) b.dataset.act = act;
+  b.innerHTML = (iconId ? icon(iconId) : "") + "<span></span>";
+  b.querySelector("span").textContent = label;
+  b.onclick = run;
+  return b;
+}
 function mSelSync() {
+  document.body.classList.toggle("m-sel", !mSelBar.hidden);
+  mSelActs.hidden = mSelBar.hidden;
   if (mSelBar.hidden) return;
   const on = mSelOffered(), rank = b => { const k = M_SEL_FIRST.indexOf(b.dataset.act); return k < 0 ? 99 : k; };
-  const pri = new Set([...on].filter(b => rank(b) < 99).sort((a, b) => rank(a) - rank(b)).slice(0, 3));
-  for (const b of mSelBar.querySelectorAll(".mx-btn[data-act]")) {
-    b.classList.toggle("m-pri", pri.has(b));
-    if (pri.has(b) && b.querySelector(".ic")) b.setAttribute("aria-label", b.textContent.trim());
-  }
-  $("[data-act=more]", mSelBar).hidden = on.length === pri.size;
+  const all = on.find(b => b.dataset.act === "all");
+  $("[data-act=all]", mSelBar).classList.toggle("m-top", !!all);
+  const acts = on.filter(b => b !== all);
+  const pri = acts.filter(b => rank(b) < 99).sort((a, b) => rank(a) - rank(b)).slice(0, 3);
+  const rest = acts.filter(b => !pri.includes(b));
+  const label = b => b.textContent.trim().replace(/…$/, "");
+  mSelActs.replaceChildren(...pri.map(b => mSelAct(label(b), mIconOf(b), () => b.click(), b.dataset.act)));
+  if (rest.length) mSelActs.append(mSelAct("More", "more", e =>
+    openMenu(e.currentTarget, rest.map(b => ({ label: label(b), icon: mIconOf(b), danger: b.dataset.act === "delete", run: () => b.click() })),
+             { title: $(".n", mSelBar).textContent }), "more"));
 }
 const mIconOf = b => b.querySelector("use")?.getAttribute("href")?.slice(3) || null;
-$("[data-act=more]", mSelBar).addEventListener("click", e => {
-  const btn = e.currentTarget, rest = mSelOffered().filter(b => !b.classList.contains("m-pri"));
-  openMenu(btn, rest.map(b => ({ label: b.textContent.trim(), icon: mIconOf(b), danger: b.dataset.act === "delete",
-                                  run: () => b.click() })), { title: $(".n", mSelBar).textContent });
-});
 
 /* ---------- the viewer's Options (•••): rating, rotate, Who is this?, Info, Hide, Live, downloads, Review edits ----------
    Each row clicks the matching (out of sight) button in .m-more, so the same handlers run as on the desktop. */
