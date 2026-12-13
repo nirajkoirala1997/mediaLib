@@ -66,6 +66,7 @@
   <button class="mx-btn small" data-act="all" title="Select all (⌘A)">Select all</button>
   <button class="mx-btn small" data-act="albumadd" title="Add selected photos to an album"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-album"/></svg>Add to album…</button>
   <button class="mx-btn small album-only" data-act="albumrem" title="Remove from this album (keeps files untouched)">Remove from album</button>
+  <button class="mx-btn small admin-only" data-act="datefix" title="Fix their date: set one, or shift them all (+5h30m)">Fix date…</button>
   <button class="mx-btn small" data-act="export" title="Export resized JPEGs"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-download"/></svg>Export…</button>
   <button class="mx-btn small" data-act="hide" title="Hide (H): out of every view, kept in Hidden"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eyeoff"/></svg>Hide</button>
   <button class="mx-btn small primary" data-act="unhide" title="Put back where they were (H)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eye"/></svg>Un-hide</button>
@@ -124,6 +125,7 @@
     <span class="stars" role="group" aria-label="Rating"><button type="button" data-star="1" title="1 star (1)" aria-label="1 star"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-star"/></svg></button><button type="button" data-star="2" title="2 stars (2)" aria-label="2 stars"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-star"/></svg></button><button type="button" data-star="3" title="3 stars (3)" aria-label="3 stars"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-star"/></svg></button><button type="button" data-star="4" title="4 stars (4)" aria-label="4 stars"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-star"/></svg></button><button type="button" data-star="5" title="5 stars (5)" aria-label="5 stars"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-star"/></svg></button></span>
     <button data-act="rotate" data-delta="-90" title="Rotate left"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rotate-left"/></svg></button>
     <button data-act="rotate" data-delta="90" title="Rotate right"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rotate-right"/></svg></button>
+    <button class="admin-only" data-act="datefix" title="Fix date"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-clock"/></svg></button>
     <button data-act="albumadd" title="Add to album"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-album"/></svg></button>
     <button data-act="faces" title="Who is this?"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-face"/></svg></button>
     <button data-act="info" title="Info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg></button>
@@ -315,6 +317,7 @@
 <script src="/web/recent.js"></script>
 <script src="/web/smart_albums.js"></script>
 <script src="/web/albums.js"></script>
+<script src="/web/datefix.js"></script>
 <script src="/web/people.js"></script>
 <script src="/web/pl_world.js"></script>
 <script src="/web/places.js"></script>

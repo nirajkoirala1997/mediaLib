@@ -241,9 +241,13 @@ def derive(db, limit=None, workers=6, only=None, retry_errors=False, stop=None, 
         else:
             if (meta.get("taken_ms") or MIN_DATE_MS) < MIN_DATE_MS:
                 meta["taken_ms"] = None
-            sets = ", ".join(f"{c}=coalesce(?, {c})" for c in COLS)
+            # A corrected date (date_fix, P3.1) wins over the file's own; the file's is kept beside it.
+            sets = ", ".join("taken_ms=coalesce((SELECT fixed_ms FROM date_fix WHERE content_hash=?), ?, taken_ms)"
+                             if c == "taken_ms" else f"{c}=coalesce(?, {c})" for c in COLS)
             db.execute(f"UPDATE media SET thumb_ok=1, prev_ok=1, {sets} WHERE content_hash=?",
-                       [meta.get(c) for c in COLS] + [h])
+                       [x for c in COLS for x in ((h, meta.get(c)) if c == "taken_ms" else (meta.get(c),))] + [h])
+            if meta.get("taken_ms") is not None:
+                db.execute("UPDATE date_fix SET camera_ms=? WHERE content_hash=?", (meta["taken_ms"], h))
         done += 1
         if time.time() - last_commit > 1:    # short write locks: the server and others can write too
             db.commit()
@@ -376,6 +380,7 @@ def video_dates(db, apply=False, tol_ms=120_000, workers=8, tags=_video_tags):
     `folder` names the organised folder whose date no longer matches, for the user to move in the app."""
     rows = db.execute(f"""SELECT content_hash, min(rel_path) AS rel, max(taken_ms) AS taken FROM media
                           WHERE kind = 'video' AND content_hash IS NOT NULL AND {organize.PRESENT}
+                            AND content_hash NOT IN (SELECT content_hash FROM date_fix)   -- corrected by hand (P3.1)
                           GROUP BY content_hash ORDER BY rel""").fetchall()
 
     def probe(r):

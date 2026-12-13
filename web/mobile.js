@@ -724,7 +724,7 @@ $("[data-act=more]", mSelBar).addEventListener("click", e => {
    Each row clicks the matching (out of sight) button in .m-more, so the same handlers run as on the desktop. */
 const mMore = $(".m-more", LB.el);
 const M_LB_LABEL = { albumadd: "Add to album", info: "Info", faces: "Who is this?", hide: "Hide", live: "Live Photo",
-                     split: "Split here", orgout: "Leave out", download: "Original file", sharejpg: "JPEG copy" };
+                     datefix: "Fix date", split: "Split here", orgout: "Leave out", download: "Original file", sharejpg: "JPEG copy" };
 function mLbMore(btn) {
   mMore.classList.add("m-measure");
   const shown = n => !n.hidden && getComputedStyle(n).display !== "none";

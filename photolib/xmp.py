@@ -12,6 +12,7 @@ Merge, never replace: everything already in the file stays. What is added:
   xmp:Rating                  our stars, when set
   Iptc4xmpExt:Event           the approved event's name (organised/ only)
   photoshop:City / DateCreated  only when the sidecar has none, and never as the only reason to create one
+                              (a date corrected in the app, P3.1, replaces DateCreated and may create the file)
 Before every write the old bytes go into `xmp_log`, so undo restores them exactly.
 """
 import argparse
@@ -66,6 +67,7 @@ def wanted(db):
     out = {}
     rows = db.execute(f"""
         SELECT m.id, m.rel_path, m.content_hash, m.rating, m.taken_ms,
+               m.content_hash IN (SELECT content_hash FROM date_fix) AS fixed,
                CASE WHEN p.kind = 'category' THEN NULL ELSE p.name END AS event, p.place, p.status AS pstatus
         FROM media m LEFT JOIN proposal_item pi ON pi.media_id = m.id AND pi.status = 'approved'
         LEFT JOIN proposal p ON p.id = pi.proposal_id
@@ -79,7 +81,8 @@ def wanted(db):
         rel = r["rel_path"]
         if not in_scope(rel) or rel.lower().endswith(".xmp"):
             continue
-        w = out.setdefault(sidecar_of(rel), {"people": set(), "rating": None, "event": None, "city": None, "date": None})
+        w = out.setdefault(sidecar_of(rel), {"people": set(), "rating": None, "event": None, "city": None, "date": None,
+                                       "fixed": False})
         w["people"] |= names.get(r["content_hash"], set())
         if r["rating"]:
             w["rating"] = max(w["rating"] or 0, int(r["rating"]))
@@ -88,8 +91,9 @@ def wanted(db):
             w["event"] = r["event"]
         if organised and r["place"] and not w["city"]:
             w["city"] = r["place"].split(",")[0].strip() or None
-        if r["taken_ms"] and not w["date"]:
+        if r["taken_ms"] is not None and (not w["date"] or (r["fixed"] and not w["fixed"])):
             w["date"] = datetime.fromtimestamp(r["taken_ms"] / 1000).strftime("%Y-%m-%dT%H:%M:%S")
+            w["fixed"] = bool(r["fixed"])
     return out
 
 
@@ -208,7 +212,10 @@ def merge(raw, w):
     if w["city"] and not _get(d, q("photoshop", "City")):
         _set(d, q("photoshop", "City"), w["city"])
         changed = True
-    if w["date"] and not (_get(d, q("photoshop", "DateCreated")) or _get(d, "{http://ns.adobe.com/exif/1.0/}DateTimeOriginal")):
+    if w.get("fixed") and w["date"] and _get(d, q("photoshop", "DateCreated")) != w["date"]:
+        _set(d, q("photoshop", "DateCreated"), w["date"])       # corrected in the app: replaces what was there
+        changed = True
+    elif w["date"] and not (_get(d, q("photoshop", "DateCreated")) or _get(d, "{http://ns.adobe.com/exif/1.0/}DateTimeOriginal")):
         _set(d, q("photoshop", "DateCreated"), w["date"])
         changed = True
     if not changed:
@@ -246,7 +253,7 @@ def plan(db, volume=None):
     for path, w in sorted(paths.items()):
         path = Path(path)
         raw = path.read_bytes() if path.exists() else None
-        if raw is None and not (w["people"] or w["rating"] or w["event"]):
+        if raw is None and not (w["people"] or w["rating"] or w["event"] or w.get("fixed")):
             continue                    # a date or city alone isn't worth a new file: the photo has its own EXIF
         try:
             new = merge(raw, w)

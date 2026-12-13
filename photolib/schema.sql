@@ -325,3 +325,23 @@ CREATE TABLE IF NOT EXISTS media_geo (
   state   TEXT,
   country TEXT
 );
+
+-- P3.1 date correction (D2). media.taken_ms stays the date everything reads; a corrected one is kept here per
+-- content (every copy of the same bytes), so a rescan or video_dates never puts the camera date back.
+CREATE TABLE IF NOT EXISTS date_fix (
+  content_hash TEXT PRIMARY KEY,
+  camera_ms    INTEGER,                    -- the date the file itself gives (NULL: none); rescans keep it current
+  fixed_ms     INTEGER NOT NULL,           -- the corrected date = media.taken_ms of every copy
+  at           INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS date_fix_log (
+  id           INTEGER PRIMARY KEY,
+  batch        TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  before_ms    INTEGER,                    -- taken_ms before (NULL: undated)
+  before_fixed INTEGER NOT NULL,           -- 1: it was already a correction (undo puts that one back)
+  after_ms     INTEGER NOT NULL,           -- undo skips content whose date changed since
+  state        TEXT NOT NULL,              -- done | undone
+  at           INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS date_fix_log_batch ON date_fix_log(batch);
