@@ -248,10 +248,10 @@ function transition(kind, fn) {
 
 /* ---------- liquid pill: one indicator that glides to a group's active item ----------
    Used by the sidebar views, the Smart Albums chips and segmented controls. A single element under the items is
-   clipped to the active one with clip-path: inset(… round r). On a move, the edge going ahead leads (580 ms) and
-   the edge behind catches up (840 ms), so the pill stretches toward its target and settles there. It re-snaps when
+   clipped to the active one with clip-path: inset(… round r). On a move, the edge going ahead leads (340 ms) and
+   the edge behind catches up (500 ms), so the pill stretches toward its target and settles there. It re-snaps when
    the group resizes and once the web font has loaded; under reduced motion it jumps. */
-const LQ_LEAD = 580, LQ_TRAIL = 840;
+const LQ_LEAD = 340, LQ_TRAIL = 500;
 function lqBezier(x1, y1, x2, y2) {          // CSS cubic-bezier(x1, y1, x2, y2) as a function of time 0..1
   const c = (a, b, t) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3;
   return x => {
@@ -319,10 +319,10 @@ liquidPill(document.getElementById("views"), "a.on");
 liquidPill(document.querySelector(".ph-roles"), '[aria-pressed="true"]');
 
 /* ---------- view entrance: what a tab switch brings in ----------
-   The page title wipes in from the left out of a soft blur; the cards on screen (folders, albums, people,
-   vaults) fade and rise one after another. Only what is in view, at most 16 cards, and never the photo grid:
-   compositor-only properties (opacity, transform; clip-path on the one title). */
-const VE_EASE = "cubic-bezier(0.16, 1, 0.3, 1)";
+   The page title wipes in from the left; the cards on screen (folders, albums, people, vaults) fade and rise one
+   after another. Only what is in view, at most 12 cards, and never the photo grid: compositor-only properties
+   (opacity, transform; clip-path on the one title). Slow enough to see, done in about 0.9 s (user preference). */
+const VE_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 const VE_CARDS = ".fcard, .scard, .vlt-card, .kb-card, .cmp-card";
 function viewEnter() {
   if (reduceMotion.matches || document.hidden) return;
@@ -331,22 +331,22 @@ function viewEnter() {
   const vh = innerHeight;
   const seen = el => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < vh && r.width > 0; };
   const title = [...fold.querySelectorAll("h1, .smart-h, .here")].find(seen);
-  title?.animate([{ clipPath: "inset(0 100% 0 0)", filter: "blur(6px)", opacity: 0.4 }, { clipPath: "inset(0 0 0 0)", filter: "blur(0)", opacity: 1 }],
-                 { duration: 900, easing: VE_EASE });
+  title?.animate([{ clipPath: "inset(0 100% 0 0)", opacity: 0.4 }, { clipPath: "inset(0 0 0 0)", opacity: 1 }],
+                 { duration: 550, easing: VE_EASE });
   let i = 0;
   for (const c of fold.querySelectorAll(VE_CARDS)) {
-    if (i >= 16) break;
+    if (i >= 12) break;
     if (!seen(c)) continue;
-    c.animate([{ opacity: 0, transform: "translateY(12px) scale(0.985)" }, { opacity: 1, transform: "none" }],
-              { duration: 760, delay: 100 + i * 55, easing: VE_EASE, fill: "backwards" });
+    c.animate([{ opacity: 0, transform: "translateY(16px) scale(0.985)" }, { opacity: 1, transform: "none" }],
+              { duration: 500, delay: 60 + i * 35, easing: VE_EASE, fill: "backwards" });
     i++;
   }
 }
 
 /* ---------- popovers grow out of their button, and shrink back into it before they go ----------
    transform-origin is the button's centre as seen from the popover, so the menu seems to come from what was
-   clicked; a small overshoot on the way in. popOut resolves once it has played, and the caller removes it then. */
-const POP_IN = "cubic-bezier(0.34, 1.56, 0.64, 1)";
+   clicked. Quick both ways (menus open often): in 300 ms from 92 %, out in 180 ms. popOut resolves once it has played, and the caller removes it then. */
+const ENTER = "cubic-bezier(0.22, 1, 0.36, 1)";     // ui-animation's enter curve: fast start, no overshoot
 function popOrigin(pop, btn) {
   if (!btn?.getBoundingClientRect) return;
   const b = btn.getBoundingClientRect(), p = pop.getBoundingClientRect();
@@ -355,14 +355,14 @@ function popOrigin(pop, btn) {
 function popIn(pop, btn) {
   popOrigin(pop, btn);
   if (reduceMotion.matches) return;
-  pop.animate([{ opacity: 0, transform: "scale(0.86)" }, { opacity: 1, transform: "none" }], { duration: 420, easing: POP_IN });
+  pop.animate([{ opacity: 0, transform: "scale(0.92)" }, { opacity: 1, transform: "none" }], { duration: 300, easing: ENTER });
 }
 function popOut(pop) {
   pop.classList.add("closing");
   pop.style.pointerEvents = "none";
   if (reduceMotion.matches || !pop.isConnected) return Promise.resolve();
-  return pop.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(0.92)" }],
-                     { duration: 200, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" }).finished.catch(() => {});
+  return pop.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(0.96)" }],
+                     { duration: 180, easing: "ease-out", fill: "forwards" }).finished.catch(() => {});
 }
 
 /* ---------- dialogs grow out of the button that opened them, and shrink back when they close ----------
@@ -386,8 +386,8 @@ function dlgIn(scrim) {
   const o = dlgOrigin(box), r = box.getBoundingClientRect();
   scrim.dlgFrom = o;
   box.style.transformOrigin = o ? `${Math.round(o.x - r.left)}px ${Math.round(o.y - r.top)}px` : "50% 50%";
-  scrim.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: "ease-out" });
-  box.animate([{ opacity: 0, transform: "scale(0.82)" }, { opacity: 1, transform: "none" }], { duration: 520, easing: POP_IN });
+  scrim.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 380, easing: ENTER });          // the pair shares timing
+  box.animate([{ opacity: 0, transform: "scale(0.9)" }, { opacity: 1, transform: "none" }], { duration: 380, easing: ENTER });
 }
 function dlgOut(scrim) {
   const box = scrim.querySelector(DLG_BOX);
@@ -404,8 +404,8 @@ function dlgOut(scrim) {
   const gbox = ghost.querySelector(DLG_BOX), r = gbox.getBoundingClientRect(), o = scrim.dlgFrom;
   gbox.style.transformOrigin = o ? `${Math.round(o.x - r.left)}px ${Math.round(o.y - r.top)}px` : "50% 50%";
   const done = Promise.allSettled([
-    ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 280, easing: "ease-in", fill: "forwards" }).finished,
-    gbox.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(0.9)" }], { duration: 260, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" }).finished,
+    ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, easing: "ease-out", fill: "forwards" }).finished,
+    gbox.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(0.95)" }], { duration: 200, easing: "ease-out", fill: "forwards" }).finished,
   ]);
   done.then(() => ghost.remove());
   setTimeout(() => ghost.remove(), 800);
