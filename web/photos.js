@@ -1588,7 +1588,7 @@ scrub.addEventListener("pointerdown", e => { scrub.setPointerCapture(e.pointerId
 scrub.addEventListener("pointerleave", () => { $(".tip", scrub).hidden = true; });
 
 /* ---------- lightbox (keys/flow adapted from claude-photo-sorter app.js, MIT) ---------- */
-const LB = { el: $(".lightbox"), i: -1, info: localStorage.info === "1", pairId: null, livePlaying: false,
+const LB = { el: $(".lightbox"), i: -1, info: false, pairId: null, livePlaying: false,
              zoom: false, panX: 0, panY: 0, slideTimer: 0 };
 const lbMedia = $(".media", LB.el), lbInfo = $(".info", LB.el), lbStrip = $(".lb-strip", LB.el);
 
@@ -1624,13 +1624,22 @@ async function openLB(i) {
 
 function stopSlideshow() {
   if (LB.slideTimer) { clearInterval(LB.slideTimer); LB.slideTimer = 0; }
-  $("[data-act=slide]", LB.el)?.classList.remove("on");
+  lbSlidePaint(false);
+}
+
+// The bar's More button stays lit while a slideshow started from its menu runs.
+function lbSlidePaint(on) {
+  const b = $("[data-act=slide]", LB.el);
+  b?.classList.toggle("on", on);
+  if (!lbMore) return;
+  $("span", b).textContent = on ? "Stop slideshow" : "Slideshow";
+  $("[data-act=more]", LB.el).classList.toggle("on", on);
 }
 
 function toggleSlideshow() {
   if (LB.slideTimer) return stopSlideshow();
   if (S.n < 2) return;
-  $("[data-act=slide]", LB.el)?.classList.add("on");
+  lbSlidePaint(true);
   LB.slideTimer = setInterval(() => {
     if (LB.el.hidden) return stopSlideshow();
     show((LB.i + 1) % S.n);
@@ -1711,12 +1720,15 @@ function closeLB(quiet) {
   menuClose?.();                        // an Options sheet or face menu belongs to the photo
   stopSlideshow();
   setLBZoom(false);
+  lbMoreOpen(false);
+  if (lbMore && LB.info) toggleInfo();  // desktop: every photo opens clean, Info only when asked for
   const i = LB.i;
   const close = () => {
     setHero(lbMedia.querySelector("img"), false);
     LB.el.hidden = true;
     clearLBVideo();
     lbMedia.replaceChildren();          // stops any playing video
+    LBS.box?.replaceChildren();
     const r = quiet ? null : S.rows[S.rowOf[i]], top = gridTop(), vh = scroller.clientHeight;
     if (r && (r.y < top || r.y + r.h > top + vh)) {
       scroller.scrollTop = space.offsetTop + r.y - (vh - r.h) / 2;
@@ -1763,6 +1775,111 @@ function paintStrip(i) {
   if (cur) lbStrip.scrollLeft = cur.offsetLeft + cur.offsetWidth / 2 - lbStrip.clientWidth / 2;
 }
 
+/* ---------- neighbours (desktop): the previous and next photo, blurred, always beside the current one ----------
+   [previous] [photo] [next]. Stepping slides the row by one: the sharp photo blurs into its place at the side while
+   the neighbour comes into focus. A side photo has the same box as the main one, scaled down, so it lands exactly.
+   Clicking one goes there (lbMedia's click handler). The phone fills its screen and has its own swipe (mobile.js). */
+const LBS = { box: null, prev: null, next: null, x: { prev: 0, next: 0 }, anims: [] };
+const LBS_SCALE = 0.8, LBS_GAP = 28, LBS_MS = 420;
+if (document.body.classList.contains("desk")) {
+  LBS.box = el("div", "lb-sides");
+  LBS.box.setAttribute("aria-hidden", "true");             // the arrows are the accessible way
+  LB.el.prepend(LBS.box);
+  const ro = new ResizeObserver(() => lbSidesPlace());
+  const watch = () => { ro.disconnect(); ro.observe(lbMedia); const m = lbMain(); if (m) ro.observe(m); };
+  new MutationObserver(watch).observe(lbMedia, { childList: true });
+}
+const lbMain = () => lbMedia.querySelector("img, video");
+const lbIsPreview = (img, i) => img?.tagName === "IMG" && img.complete && img.naturalWidth > 0 && img.src === new URL(prevURL(i), location).href;
+
+// Before show(i): what can be reused (the loaded neighbour becomes the photo, the photo becomes the neighbour).
+function lbSidesTake(i) {
+  if (!LBS.box) return null;
+  const from = LB.i, dir = from < 0 || LB.el.hidden ? 0 : Math.sign(i - from), near = Math.abs(i - from) === 1;
+  for (const a of LBS.anims) a.cancel();
+  LBS.anims = [];
+  const side = (near && dir ? (dir > 0 ? LBS.next : LBS.prev) : null)?.querySelector("img");
+  const main = lbMain();
+  return { dir, near, x: { ...LBS.x }, old: near && from >= 0 && lbIsPreview(main, from) ? main : null,
+           ready: !S.D.v[i] && S.D.ok[i] === 1 && lbIsPreview(side, i) ? side : null };
+}
+
+function lbSide(j, reuse) {
+  if (j < 0 || j >= S.n || S.D.ok[j] !== 1) return null;
+  const d = el("div", "lb-side");
+  let img = reuse;
+  if (img) { img.removeAttribute("style"); img.className = ""; }
+  else { img = new Image(); img.decoding = "async"; img.src = prevURL(j); }
+  img.alt = "";
+  if (!img.complete) img.addEventListener("load", lbSidesPlace, { once: true });
+  d.append(img);
+  d.dataset.side = j;
+  return d;
+}
+
+function lbSidesPaint(i, step) {
+  if (!LBS.box) return;
+  const old = step?.old, dir = step?.dir || 0;
+  LBS.prev = lbSide(i - 1, dir > 0 ? old : null);
+  LBS.next = lbSide(i + 1, dir < 0 ? old : null);
+  LBS.box.replaceChildren(...[LBS.prev, LBS.next].filter(Boolean));
+  lbSidesPlace();
+  if (!dir || reduceMotion.matches || document.hidden) return;
+  const opt = { duration: LBS_MS, easing: "cubic-bezier(0.32, 0.72, 0.24, 1)" };
+  const run = (node, frames) => { if (node) LBS.anims.push(node.animate(frames, opt)); };
+  const main = lbMain(), soft = { opacity: 0.45, filter: "blur(14px)" }, sharp = { opacity: 1, filter: "blur(0px)" };
+  const out = dir > 0 ? "prev" : "next", inn = dir > 0 ? "next" : "prev";
+  const far = dir * 180, at = x => `translateX(${x}px) scale(${LBS_SCALE})`;
+  if (step.near) {
+    run(main, [{ transform: at(step.x[inn] || dir * lbMedia.clientWidth / 2), ...soft }, { transform: "none", ...sharp }]);
+    run(LBS[out], [{ transform: "none", ...sharp }, { transform: at(LBS.x[out]), ...soft }]);
+  } else {                                                  // a jump from the filmstrip: a shorter slide from that side
+    run(main, [{ transform: at(far), ...soft, opacity: 0 }, { transform: "none", ...sharp }]);
+    run(LBS[out], [{ transform: at(LBS.x[out] + far), ...soft, opacity: 0 }, { transform: at(LBS.x[out]), ...soft }]);
+  }
+  run(LBS[inn], [{ transform: at(LBS.x[inn] + far), ...soft, opacity: 0 }, { transform: at(LBS.x[inn]), ...soft }]);
+}
+
+// Each side photo's near edge sits LBS_GAP from the photo's edge, whatever their shapes.
+function lbSidesPlace() {
+  if (!LBS.box || LB.i < 0) return;
+  const m = lbMain(), turned = /^(90|270)deg$/.test(m?.style.rotate || "");
+  const half = (m ? (turned ? m.offsetHeight : m.offsetWidth) : 0) / 2;
+  for (const [k, dir] of [["prev", -1], ["next", 1]]) {
+    const d = LBS[k];
+    if (!d) { LBS.x[k] = 0; continue; }
+    LBS.x[k] = dir * (half + LBS_GAP + d.offsetWidth * LBS_SCALE / 2);
+    d.style.transform = `translateX(${LBS.x[k]}px) scale(${LBS_SCALE})`;
+  }
+}
+// The side photo under a point: lbMedia lies over them, so its click handler asks.
+function lbSideAt(x, y) {
+  for (const d of [LBS.prev, LBS.next]) {
+    const b = d?.getBoundingClientRect();
+    if (b && x >= b.left && x <= b.right && y >= b.top && y <= b.bottom) return +d.dataset.side;
+  }
+  return -1;
+}
+
+/* Two-finger sideways swipe on a trackpad: one photo per swipe. The swipe's momentum keeps sending events, so the
+   next step waits for a pause or for a clearly new push. */
+if (LBS.box) {
+  const W = { sum: 0, at: 0, last: 0, locked: false, stepAt: 0 };
+  LB.el.addEventListener("wheel", e => {
+    if (e.ctrlKey || e.target.closest(".lb-strip, .info, .lb-more") || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+    e.preventDefault();                                     // not the browser's Back
+    if (LB.zoom) return;
+    const now = e.timeStamp, d = Math.abs(e.deltaX);
+    if (now - W.at > 120 || (W.locked && now - W.stepAt > 350 && d > W.last * 1.6 + 6)) { W.sum = 0; W.locked = false; }
+    W.at = now; W.last = d;
+    if (W.locked) return;
+    W.sum += e.deltaX;
+    if (Math.abs(W.sum) < 50) return;
+    W.locked = true; W.stepAt = now;
+    show(LB.i + Math.sign(W.sum));
+  }, { passive: false });
+}
+
 // Video keys (P3.8): skip within the playing video; clamp to its length when it is known.
 function seekLBVideo(vid, d) {
   const end = Number.isFinite(vid.duration) ? vid.duration : Infinity;
@@ -1783,7 +1900,9 @@ function paintRating(fav, rating) {
 
 function show(i, ready, placeholder = false) {
   if (i < 0 || i >= S.n) return;
-  if (LB.i !== i) menuClose?.();
+  if (LB.i !== i) { menuClose?.(); lbMoreOpen(false); }
+  const step = lbSidesTake(i);          // desktop: the neighbours beside the photo, and the slide between them
+  if (!ready && step?.ready) ready = step.ready;
   LB.i = i;
   LB.pairId = null;
   LB.livePlaying = false;
@@ -1849,6 +1968,7 @@ function show(i, ready, placeholder = false) {
     lbMedia.replaceChildren(el("p", "lb-note", "This file couldn't be read."));
   }
 
+  lbSidesPaint(i, step);
   paintStrip(i);
   prefetchAround(i);
   loadInfo(i);
@@ -1948,7 +2068,7 @@ async function loadInfo(i) {
     d.append(dd);
     dl.append(d);
   }
-  lbInfo.replaceChildren(...[lbFaceSection(i), dl].filter(Boolean));
+  lbInfo.replaceChildren(...[lbMore && lbInfoHead(), lbFaceSection(i), dl].filter(Boolean));
   lbFaceBoxes();
 }
 
@@ -2022,7 +2142,7 @@ async function faceSave(f, i, to, rethrow = false) {
   });
 }
 
-/* The viewer's "Who is this?" button: opens Info at the faces (or says there are none). */
+/* "Who is this?" in the phone's Options: opens Info at the faces (or says there are none). On the desktop Info is enough. */
 function showFaces() {
   if (LB.i < 0) return;
   if (!LB.faces?.length) return toast(S.D.v[LB.i] ? "Faces are found in photos only" : "No faces found in this photo");
@@ -2032,10 +2152,85 @@ function showFaces() {
   first?.focus({ preventScroll: true });
 }
 
+/* The desktop bar's More panel (index.html .lb-more; the phone has Options instead). Its rows are the real buttons,
+   so every script keeps finding them by data-act. One of Info and More is open at a time. */
+const lbMore = document.getElementById("lb-more");
+function lbMoreOpen(on) {
+  if (!lbMore || lbMore.hidden === !on) return;
+  if (on && LB.info) toggleInfo();
+  lbMore.hidden = !on;
+  $("[data-act=more]", LB.el).setAttribute("aria-expanded", String(on));
+  if (!on) return;
+  for (const sec of lbMore.querySelectorAll("section")) {       // a group with nothing to offer here goes away
+    sec.hidden = false;
+    sec.hidden = ![...sec.querySelectorAll(".lb-mi")].some(b => b.offsetParent);
+  }
+}
+if (lbMore) {
+  $("[data-act=more]", LB.el).addEventListener("click", () => lbMoreOpen(lbMore.hidden));
+  lbMore.addEventListener("click", e => {
+    const b = e.target.closest(".lb-mi");
+    if (b && b.dataset.act !== "rotate") lbMoreOpen(false);      // rotate stays: often clicked twice
+  });
+  addEventListener("pointerdown", e => {
+    if (lbMore.hidden || e.target.closest(".lb-more, [data-act=more]")) return;
+    lbMoreOpen(false);
+    if (!lbMedia.contains(e.target)) return;                    // a click beside the panel only closes it, never the photo
+    const eat = c => c.stopPropagation();
+    addEventListener("click", eat, { capture: true, once: true });
+    addEventListener("pointerup", () => setTimeout(() => removeEventListener("click", eat, true)), { once: true });
+  }, true);
+}
+function lbInfoHead() {
+  const h = el("header", "lb-info-head"), x = el("button");
+  x.type = "button";
+  x.dataset.act = "info";
+  x.title = "Close Info (Esc)";
+  x.setAttribute("aria-label", "Close Info");
+  x.innerHTML = icon("x");
+  h.append(el("h2", null, "Info"), x);
+  h.title = "Drag to move, double-click to put back";
+  return h;
+}
+/* Desktop: hold Info by its title bar to move it off the photo. It stays there for the next photos (until the page
+   reloads) and always inside the window, above the filmstrip. Double-click the bar: back to its corner. */
+const INF = { x: 0, y: 0, drag: null };
+function lbInfoPlace() {
+  if (!lbMore || lbInfo.hidden) return;
+  const left = lbInfo.offsetLeft, top = lbInfo.offsetTop, m = 8;       // offset*: where it sits without the move
+  const bar = parseFloat(LB.el.style.getPropertyValue("--lbbar")) || 64;
+  INF.x = Math.max(m - left, Math.min(innerWidth - m - left - lbInfo.offsetWidth, INF.x));
+  INF.y = Math.max(m - top, Math.min(innerHeight - bar - m - top - lbInfo.offsetHeight, INF.y));
+  lbInfo.style.translate = `${INF.x}px ${INF.y}px`;
+}
+if (lbMore) {
+  const head = e => e.target.closest(".lb-info-head") && !e.target.closest("button");
+  lbInfo.addEventListener("pointerdown", e => {
+    if (e.button || !head(e)) return;
+    e.preventDefault();                                     // no text selection
+    INF.drag = { id: e.pointerId, x: e.clientX - INF.x, y: e.clientY - INF.y };
+    lbInfo.setPointerCapture(e.pointerId);
+    lbInfo.classList.add("moving");
+  });
+  lbInfo.addEventListener("pointermove", e => {
+    if (INF.drag?.id !== e.pointerId) return;
+    INF.x = e.clientX - INF.drag.x;
+    INF.y = e.clientY - INF.drag.y;
+    lbInfoPlace();
+  });
+  for (const t of ["pointerup", "pointercancel", "lostpointercapture"])
+    lbInfo.addEventListener(t, () => { INF.drag = null; lbInfo.classList.remove("moving"); });
+  lbInfo.addEventListener("dblclick", e => { if (head(e)) { INF.x = INF.y = 0; lbInfoPlace(); } });
+  new ResizeObserver(() => { if (!INF.drag) lbInfoPlace(); }).observe(lbInfo);   // opened, or another photo's details
+  addEventListener("resize", lbInfoPlace);
+}
+
 function toggleInfo() {
   LB.info = !LB.info;
-  localStorage.info = LB.info ? "1" : "0";
   lbInfo.hidden = !LB.info;
+  if (LB.info) lbMoreOpen(false);
+  const b = $(".bar [data-act=info]", LB.el);
+  if (lbMore) { b.classList.toggle("on", LB.info); b.setAttribute("aria-pressed", String(LB.info)); }
   lbFaceBoxes();
 }
 
@@ -2193,7 +2388,10 @@ LB.el.addEventListener("click", e => {
   else if (act === "fav") setRate({ favourite: S.D.f?.[LB.i] ? 0 : 1 });
   else if (act === "reveal") revealCurrent();
   else if (act === "albumcover" && typeof albSetCover === "function") albSetCover(LB.i);
-  else if (e.target === lbMedia && !LB.zoom) closeLB(false);  // click on the dark backdrop
+  else if (e.target === lbMedia && !LB.zoom) {
+    const j = lbSideAt(e.clientX, e.clientY);
+    if (j >= 0) show(j); else closeLB(false);              // a blurred neighbour, or the dark backdrop
+  }
 });
 
 let panDrag = null;
@@ -2291,12 +2489,15 @@ document.addEventListener("keydown", e => {
     }
     if (e.key === "ArrowLeft") { show(LB.i - 1); e.preventDefault(); }
     else if (e.key === "ArrowRight") { show(LB.i + 1); e.preventDefault(); }
-    else if (e.key === "Escape") closeLB(false);
+    else if (e.key === "Escape") {          // one layer at a time: More, then Info, then the photo
+      if (lbMore && !lbMore.hidden) { lbMoreOpen(false); $("[data-act=more]", LB.el).focus({ preventScroll: true }); }
+      else if (lbMore && LB.info) toggleInfo();
+      else closeLB(false);
+    }
     else if (e.key === "i") toggleInfo();
     else if (e.key.toLowerCase() === "z") setLBZoom(!LB.zoom);
     else if (e.key === "r" && !S.D.v[LB.i]) rotateCurrent(90);                       // r: Rotate Right
     else if ((e.key === "R" || e.key === "l") && !S.D.v[LB.i]) rotateCurrent(-90);  // ⇧R or l: Rotate Left
-    else if (e.key === "w") showFaces();                                             // w: Who is this?
     else if (e.key.toLowerCase() === "s") toggleSlideshow();
     else if (e.key.toLowerCase() === "f") setRate({ favourite: S.D.f?.[LB.i] ? 0 : 1 });
     else if (e.key >= "0" && e.key <= "5") setRate({ rating: +e.key });
@@ -2336,6 +2537,7 @@ function applyPlatform(p) {
     b.title = b.classList.contains("crumb-act") ? `Open this folder in ${fm}` : `Show in ${fm}`;
     if (b.hasAttribute("aria-label")) b.setAttribute("aria-label", `Show in ${fm}`);
     if (b.classList.contains("crumb-act")) b.textContent = `Show in ${fm}`;
+    if (b.classList.contains("lb-mi")) $("span", b).textContent = `Show in ${fm}`;
   });
   document.querySelectorAll("[data-act=delete]").forEach(b => { b.title = `Move to Trash (${trashKeyLabel()})`; });
   const mod = PLATFORM.os === "darwin" ? "⌘" : "Ctrl+";
