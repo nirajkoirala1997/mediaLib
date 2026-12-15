@@ -252,7 +252,7 @@ function mPPDraw() {
       const c = el("a", "hub-person");
       c.href = `#people/${p.id}`;
       const face = el("span", "hub-face");
-      if (p.cover) { const img = el("img"); img.alt = ""; img.loading = "lazy"; img.decoding = "async"; img.src = `/face/${p.cover}.webp`; face.append(img); }
+      if (p.cover) { const img = el("img"); img.alt = ""; img.loading = "lazy"; img.decoding = "async"; img.src = `/face/${pickCover(`person:${p.id}`, p.covers, p.cover)}.webp`; face.append(img); }
       c.append(face, el("b", null, p.name), el("small", null, mPlural(p.photos, "photo", "photos")));
       return c;
     }));

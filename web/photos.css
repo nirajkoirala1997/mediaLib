@@ -545,6 +545,7 @@ body.in-memories .lightbox .stars { display: none; }
 .ppl-head h3 { margin: 0; font-size: 15px; }
 .ppl-head .ppl-sub { margin-left: 0; }
 .ppl-head .mx-btn { margin-left: auto; }
+.ppl-foot { grid-column: 1 / -1; display: flex; justify-content: flex-end; margin-top: 8px; }
 .ppl-mosaic { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(2, 1fr); gap: 2px; aspect-ratio: 3 / 2 !important; }
 .ppl-mosaic img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ppl-acts { display: flex; gap: 6px; margin-top: 6px; }
