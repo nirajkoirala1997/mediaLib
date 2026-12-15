@@ -84,7 +84,7 @@ function drawPeople(r, D) {
     }
     const c = el("a", "fcard ppl-card"), cv = el("div", "cv");
     c.href = pplHref(p.id);
-    if (p.cover) cv.append(pplFaceImg(p.cover));
+    if (p.cover) cv.append(pplFaceImg(pickCover(`person:${p.id}`, p.covers, p.cover)));   // a fresh one per visit
     const meta = [`${fmtN(p.photos)} photo${p.photos === 1 ? "" : "s"}`,
       p.suggested ? `${fmtN(p.suggested)} to check` : ""].filter(Boolean).join(" · ");
     c.append(cv, el("b", null, p.name), el("small", null, meta));
@@ -97,7 +97,7 @@ function drawPeople(r, D) {
     for (const p of hidden) {
       const c = el("a", "fcard ppl-card"), cv = el("div", "cv");
       c.href = pplHref(p.id);
-      if (p.cover) cv.append(pplFaceImg(p.cover));
+      if (p.cover) cv.append(pplFaceImg(pickCover(`person:${p.id}`, p.covers, p.cover)));   // a fresh one per visit
       c.append(cv, el("b", null, p.name), el("small", null, `${fmtN(p.photos)} photo${p.photos === 1 ? "" : "s"}`));
       list.append(c);
     }
@@ -164,21 +164,27 @@ function drawPerson(p, crumbs, cards) {
     b.onclick = () => { no.has(s.face) ? no.delete(s.face) : no.add(s.face); b.classList.toggle("no", no.has(s.face)); upd(); };
     return b;
   });
-  const ok = el("button", "mx-btn small primary");
-  const upd = () => { ok.textContent = `Confirm ${fmtN(tiles.length - no.size)} as ${p.name}${no.size ? ` · hide ${fmtN(no.size)}` : ""}`; };
+  const oks = [0, 1].map(() => el("button", "mx-btn small primary"));      // above the faces and again below them
+  const upd = () => { for (const b of oks) b.textContent = `Confirm ${fmtN(tiles.length - no.size)} as ${p.name}${no.size ? ` · hide ${fmtN(no.size)}` : ""}`; };
   upd();
-  ok.onclick = async () => {
-    const yes = p.suggested.map(s => s.face).filter(f => !no.has(f));
-    if (no.size) await post("/api/people/reject", { faces: [...no] });
-    if (yes.length) await pplName(yes, null, p.id);
-    else load();
+  const confirm = async () => {
+    for (const b of oks) b.disabled = true;                                // one click, whichever button
+    try {
+      const yes = p.suggested.map(s => s.face).filter(f => !no.has(f));
+      if (no.size) await post("/api/people/reject", { faces: [...no] });
+      if (yes.length) await pplName(yes, null, p.id);
+      else load();
+    } finally { for (const b of oks) b.disabled = false; }
   };
+  for (const b of oks) b.onclick = confirm;
   const more = p.suggested_total > p.suggested.length ? ` (first ${fmtN(p.suggested.length)} of ${fmtN(p.suggested_total)})` : "";
   const strip = el("div", "ppl-strip");
   strip.append(...tiles);
+  const foot = el("div", "ppl-foot");
+  foot.append(oks[1]);
   cards.replaceChildren(
-    pplHead(`Is this ${p.name}?${more}`, el("small", "ppl-sub", "Click the faces that aren't, then confirm."), ok),
-    strip);
+    pplHead(`Is this ${p.name}?${more}`, el("small", "ppl-sub", "Click the faces that aren't, then confirm."), oks[0]),
+    strip, foot);
 }
 
 /* ---------- People page search, hide, merge by picking (P2.4) ---------- */

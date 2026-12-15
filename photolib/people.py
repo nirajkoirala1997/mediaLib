@@ -4,6 +4,7 @@ Only the database changes here (face.person_id / face.source, person rows); file
 face.source: 'ours' (found, unnamed) | 'auto' (in a saved group) | 'user' (named here) | 'rejected' (not a person
 to name: never suggested or grouped again).
 """
+import heapq
 import json
 import os
 import threading
@@ -11,7 +12,9 @@ import threading
 from PIL import Image
 
 from . import winfs
+from . import face_quality as Q
 from . import faces as F
+from .covers import NEAR_MS
 from .organize import LOCKED, VISIBLE, live_paired
 
 _VIS_M = VISIBLE.replace("rel_path", "m.rel_path")
@@ -198,12 +201,53 @@ def warm(vec_dir=None):
             _start_refresh(vec_dir)
 
 
-def _cover(db, where, args):
-    """The best face to show for a person or group: big, confident, sharpest box first. Only faces on photos
-    you can see: a hidden photo is never a cover (PLAN 3.5)."""
-    r = db.execute(f"""SELECT f.id FROM face f JOIN media m ON m.id = f.media_id WHERE {where} AND {_VIS_M}
-                       ORDER BY coalesce(f.score, 0) * f.w * f.h DESC LIMIT 1""", args).fetchone()
-    return r[0] if r else None
+COVERS_K = 12              # faces offered per person: the page shows a random one each visit (like folder covers)
+COVERS_KEEP = 60           # best faces looked at closer (bursts, neighbours) before the pool is picked
+
+
+def _covers(db, pid=None):
+    """{person id: [face ids]}, best first: a small pool of good faces for each person (or just `pid`). Good is
+    face_quality's score: facing the camera, eyes open, sharp. One face per photo and per burst, with nobody
+    else's face in the crop when there is a choice. A person with no measured face gets their biggest faces.
+    Only faces on photos you can see: a hidden photo is never a cover (PLAN 3.5)."""
+    per = {}
+    for r in db.execute(f"""SELECT f.id, f.person_id AS pid, f.media_id, f.x, f.y, f.w, f.h, coalesce(f.score, 0) AS score,
+                                   m.content_hash AS hash, m.taken_ms AS t, q.yaw, q.pitch, q.eyes, q.smile, q.sharp
+                            FROM face f JOIN media m ON m.id = f.media_id LEFT JOIN face_quality q ON q.face_id = f.id
+                            WHERE f.person_id {"IS NOT NULL" if pid is None else "= ?"} AND f.w IS NOT NULL AND {_VIS_M}""",
+                        () if pid is None else (pid,)):
+        good = Q.face_score(r, r["w"]) if r["yaw"] is not None else 0.0
+        if r["score"] < Q.SURE or Q._cut(r):
+            good *= 0.5
+        per.setdefault(r["pid"], []).append((good, r["score"] * r["w"] * r["h"], r["id"], r))
+    per = {p: heapq.nlargest(COVERS_KEEP, c, key=lambda e: e[:3]) for p, c in per.items()}
+    boxes, media = {}, list({e[3]["media_id"] for c in per.values() for e in c})
+    for a in range(0, len(media), 900):
+        part = media[a:a + 900]
+        for r in db.execute(f"""SELECT id, media_id, x + w / 2 AS cx, y + h / 2 AS cy FROM face
+                                WHERE x IS NOT NULL AND media_id IN ({",".join("?" * len(part))})""", part):
+            boxes.setdefault(r["media_id"], []).append((r["id"], r["cx"], r["cy"]))
+
+    def crowded(f):                                # someone else's face inside face_crop's 1.5x square (roughly)
+        cx, cy = f["x"] + f["w"] / 2, f["y"] + f["h"] / 2
+        return any(i != f["id"] and abs(x - cx) < f["w"] * 0.9 and abs(y - cy) < f["h"] * 0.9
+                   for i, x, y in boxes.get(f["media_id"], ()))
+    out = {}
+    for p, c in per.items():
+        c = sorted(((g * 0.5, size * 0.5, i, f) if crowded(f) else (g, size, i, f) for g, size, i, f in c),
+                   key=lambda e: e[:3], reverse=True)
+        least, pool, seen, times = c[0][0] * 0.7, [], set(), []
+        for good, _, i, f in c:
+            if good < least or len(pool) == COVERS_K:
+                break
+            if f["hash"] in seen or (f["t"] is not None and any(abs(f["t"] - t) < NEAR_MS for t in times)):
+                continue
+            seen.add(f["hash"])
+            if f["t"] is not None:
+                times.append(f["t"])
+            pool.append(i)
+        out[p] = pool
+    return out
 
 
 def _unseen_faces(db):
@@ -223,13 +267,14 @@ def list_people(db, vec_dir=None):
     per = {}
     for pid, _ in sugg.values():
         per[pid] = per.get(pid, 0) + 1
-    people = []
+    people, covers = [], _covers(db)
     for r in db.execute(f"""SELECT p.id, p.name, p.auto, p.hidden, count(DISTINCT m.content_hash) AS photos, count(m.id) AS faces
                             FROM person p LEFT JOIN face f ON f.person_id = p.id
                             LEFT JOIN media m ON m.id = f.media_id AND {_VIS_M}
                             GROUP BY p.id ORDER BY p.auto, photos DESC, lower(p.name)"""):
+        pool = covers.get(r["id"], [])
         people.append({"id": r["id"], "name": r["name"], "auto": r["auto"], "hidden": r["hidden"], "photos": r["photos"], "faces": r["faces"],
-                       "suggested": per.get(r["id"], 0), "cover": _cover(db, "person_id = ?", (r["id"],))})
+                       "suggested": per.get(r["id"], 0), "cover": pool[0] if pool else None, "covers": pool})
     # Counts leave Personal out: a locked photo's faces never show, even as a number.
     lk = LOCKED.replace("rel_path", "m.rel_path")
     total = db.execute(f"""SELECT count(*), count(p.id) - total(p.auto), count(p.id)
@@ -289,7 +334,7 @@ def get_person(db, pid, vec_dir=None, max_suggest=200):
     sugg = _seen(db, sugg)
     mine = sorted(((s, f) for f, (q, s) in sugg.items() if q == p["id"]), reverse=True)
     return {
-        "person": {"id": p["id"], "name": p["name"], "n": len(rows), "auto": p["auto"], "hidden": p["hidden"], "cover": _cover(db, "person_id = ?", (p["id"],)),
+        "person": {"id": p["id"], "name": p["name"], "n": len(rows), "auto": p["auto"], "hidden": p["hidden"], "cover": next(iter(_covers(db, p["id"]).get(p["id"], [])), None),
                    "suggested": [{"face": f, "score": round(s, 3)} for s, f in mine[:max_suggest]],
                    "suggested_total": len(mine)},
         "id": [r["id"] for r in rows],

@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image
 
 from photolib import db as pdb, faces as F, people as P
+from photolib.organize import HIDDEN
 
 
 class People(unittest.TestCase):
@@ -147,6 +148,40 @@ class People(unittest.TestCase):
                 P.name_faces(self.db, bad, name="Z")
         with self.assertRaises(P.PeopleError):
             P.name_faces(self.db, [1], name="   ")
+
+    def _measure(self, face, yaw=0, sharp=500):
+        self.db.execute("INSERT INTO face_quality VALUES (?, ?, 0, 0, 0.3, 0.6, ?, 0)", (face, yaw, sharp))
+
+    def _pool(self):
+        pool = P._covers(self.db)[1]
+        one = P.list_people(self.db, vec_dir=self.vd)["people"][0]
+        self.assertEqual((one["cover"], one["covers"]), (pool[0], pool))
+        self.assertEqual(P.get_person(self.db, 1, vec_dir=self.vd)["person"]["cover"], pool[0])
+        return pool
+
+    def test_covers_are_the_good_faces(self):
+        with self.db:
+            self.db.execute("UPDATE media SET taken_ms = id * 86400000")
+            self.db.execute("UPDATE face SET w = 0.6, h = 0.7 WHERE id = 1")        # the biggest, but turned away
+            self._measure(1, yaw=60)
+            self._measure(2, sharp=5)                                               # blurred
+            for f in (3, 4, 5):
+                self._measure(f)                                                    # 6 isn't measured
+        self.assertEqual(sorted(self._pool()), [3, 4, 5])
+        with self.db:                                                               # someone else beside face 3
+            self.db.execute("INSERT INTO face(id, media_id, x, y, w, h, score) VALUES (90, 3, 0.35, 0.2, 0.3, 0.4, 0.9)")
+            self.db.execute("UPDATE media SET rel_path = ? WHERE id = 4", (f"{HIDDEN}/4.jpg",))
+        self.assertEqual(self._pool(), [5])
+
+    def test_covers_without_measured_faces_are_the_biggest(self):
+        with self.db:
+            self.db.execute("UPDATE media SET taken_ms = id * 86400000")
+            self.db.execute("UPDATE face SET w = 0.6, h = 0.7 WHERE id = 2")
+        pool = self._pool()
+        self.assertEqual((pool[0], sorted(pool)), (2, [1, 2, 3, 4, 5, 6]))
+
+    def test_covers_take_one_face_per_burst(self):
+        self.assertEqual(len(self._pool()), 1)                                      # the photos are 1 s apart
 
     def test_face_crop(self):
         Image.new("RGB", (800, 600), (200, 50, 50)).save(self.dir / "p.webp")
