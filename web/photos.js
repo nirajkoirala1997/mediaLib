@@ -2424,6 +2424,7 @@ const searchForm = $("#searchform"), searchBox = $("#search"), searchModel = $("
 const sDates = $("#sdates"), sPanel = $("#spanel");
 const DATEF = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
 function syncDates() {
+  if ("all" in sDates.dataset) return barSync();          // desktop: one Filters button and chips (topbar.js)
   const f = d => d ? DATEF.format(new Date(d + "T00:00:00")) : "…";
   const on = Boolean(fFrom.value || fTo.value);
   sDates.innerHTML = icon("calendar");
@@ -2434,9 +2435,9 @@ function closeDates() { sPanel.hidden = true; sDates.setAttribute("aria-expanded
 sDates.addEventListener("click", () => {
   sPanel.hidden = !sPanel.hidden;
   sDates.setAttribute("aria-expanded", String(!sPanel.hidden));
-  if (!sPanel.hidden) fFrom.focus();
+  if (!sPanel.hidden) (sPanel.querySelector(".sp-seg [aria-pressed=true]") || fFrom).focus({ preventScroll: true });
 });
-$("#sdclear").addEventListener("click", () => {
+$("#sdclear")?.addEventListener("click", () => {
   fFrom.value = fTo.value = "";
   S.view === "search" ? (syncDates(), load()) : applyFilters();
   closeDates(); sDates.focus();

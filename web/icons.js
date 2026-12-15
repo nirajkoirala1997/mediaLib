@@ -57,6 +57,7 @@ const ICONS = {
   mute: '<path d="M4.5 9.5h3l4.5-4v13l-4.5-4h-3z"/><path d="m15.75 9.75 4.5 4.5M20.25 9.75l-4.5 4.5"/>',
   review: '<rect x="5" y="4.5" width="14" height="16" rx="2.5"/><path d="M9.25 4.5V3.25h5.5V4.5"/><path d="m9 12.75 2.1 2.1L15.25 10.5"/>',
   replay: '<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.2 3.8v4.6h4.6"/>',
+  sliders: '<path d="M4 7.5h8.5M17.5 7.5H20M4 16.5h2.5M11.5 16.5H20"/><circle cx="15" cy="7.5" r="2.5"/><circle cx="9" cy="16.5" r="2.5"/>',
   sidebar: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.25 4.5v15"/>',
   people: '<circle cx="9" cy="8.5" r="3.25"/><path d="M3.5 19.25a5.5 5.5 0 0 1 11 0"/><circle cx="16.75" cy="9.25" r="2.5"/><path d="M16 14.3a4.5 4.5 0 0 1 4.75 4.95"/>',
 };

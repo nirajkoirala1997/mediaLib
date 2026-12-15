@@ -51,44 +51,45 @@
   </div>
 </aside>
 <header class="topbar">
-  <div class="tb-left">
-    <span class="mx-pill" id="count">Loading…</span>
-    <button class="mx-btn small trash-only" id="empty-trash" title="Delete everything in the Trash for good">Empty Trash…</button>
-    <button class="mx-btn small trash-only" id="empty-old" title="Delete what was put in the Trash more than 30 days ago, for good">Empty older than 30 days…</button>
-    <span class="filters" id="filters">
-      <select class="mx-sel" id="ftype" aria-label="Filter by type" title="Filter photos / videos">
-        <option value="all">All</option>
-        <option value="photo">Photos</option>
-        <option value="video">Videos</option>
-      </select>
-      <select class="mx-sel" id="fstars" aria-label="Filter by star rating" title="Filter by star rating">
-        <option value="0">Any rating</option>
-        <option value="1">1+ stars</option>
-        <option value="2">2+ stars</option>
-        <option value="3">3+ stars</option>
-        <option value="4">4+ stars</option>
-        <option value="5">5 stars</option>
-      </select>
-      <button class="mx-icon" id="fclear" hidden title="Clear filters" aria-label="Clear filters"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg></button>
-    </span>
-  </div>
-  <form id="searchform" role="search">
-    <input type="search" id="search" placeholder="Search photos (/)" aria-label="Search photos by what is in them"
-           autocomplete="off" spellcheck="false" hidden>
-    <button type="button" class="mx-btn small" id="sdates" aria-expanded="false" aria-controls="spanel"
-            title="Filter by date range"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-calendar"/></svg><span>Dates</span></button>
-    <select class="mx-sel" id="smodel" aria-label="Search model" title="Which CLIP model to search with" hidden></select>
-    <div id="spanel" role="group" aria-label="Date range" hidden>
-      <label>From <input type="date" id="ffrom"></label>
-      <label>To <input type="date" id="fto"></label>
-      <button type="button" class="mx-btn small" id="sdclear">Clear dates</button>
+  <!-- Search rests as an icon and opens over the count and chips (topbar.js). #ftype / #fstars hold the filter
+       values photos.js reads; the panel's buttons drive them. -->
+  <div class="tb-main">
+    <form id="searchform" role="search">
+      <div class="sf-box">
+        <button type="button" class="sf-ic" id="sopen" tabindex="-1" aria-label="Search and filter" title="Search and filter (/)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search"/></svg></button>
+        <input type="search" id="search" placeholder="Search photos" aria-label="Search photos by what is in them"
+               autocomplete="off" spellcheck="false" hidden>
+        <kbd class="sf-key" aria-hidden="true">/</kbd>
+        <select class="mx-sel" id="smodel" aria-label="Search model" title="Which CLIP model to search with" hidden></select>
+        <button type="button" class="sf-filters" id="sdates" data-all aria-expanded="false" aria-controls="spanel"
+                title="Filter by type, rating and date"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sliders"/></svg><span>Filters</span></button>
+      </div>
+      <div id="spanel" role="group" aria-label="Filters" hidden>
+        <div id="filters">
+          <select id="ftype" hidden><option value="all">All</option><option value="photo">Photos</option><option value="video">Videos</option></select>
+          <select id="fstars" hidden><option value="0">Any</option><option value="1">1+</option><option value="2">2+</option><option value="3">3+</option><option value="4">4+</option><option value="5">5</option></select>
+          <div class="sp-row"><span class="sp-h">Type</span><div class="sp-seg" data-for="ftype" role="group" aria-label="Type"></div></div>
+          <div class="sp-row"><span class="sp-h">Stars</span><div class="sp-seg" data-for="fstars" role="group" aria-label="Star rating"></div></div>
+        </div>
+        <div class="sp-row"><span class="sp-h">Dates</span><div class="sp-dates">
+          <input type="date" id="ffrom" aria-label="From date"><i aria-hidden="true">–</i><input type="date" id="fto" aria-label="To date"></div></div>
+        <button class="mx-btn small" id="fclear" type="button" hidden>Clear all</button>
+      </div>
+    </form>
+    <div class="tb-rest">
+      <div class="tb-chips" id="fchips" role="group" aria-label="Active search and filters"></div>
+      <span class="mx-pill" id="count">Loading…</span>
+      <button class="mx-btn small trash-only" id="empty-trash" title="Delete everything in the Trash for good">Empty Trash…</button>
+      <button class="mx-btn small trash-only" id="empty-old" title="Delete what was put in the Trash more than 30 days ago, for good">Empty older than 30 days…</button>
     </div>
-  </form>
+  </div>
   <div class="tb-right">
-    <button class="mx-icon" id="upload" aria-label="Upload photos" title="Upload photos and videos into the library"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-upload"/></svg></button>
-    <button class="mx-icon" id="zout" aria-label="Smaller thumbnails" title="Smaller (−)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-minus"/></svg></button>
-    <button class="mx-icon" id="zin" aria-label="Larger thumbnails" title="Larger (+)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plus"/></svg></button>
+    <div class="tb-zoom" role="group" aria-label="Thumbnail size">
+      <button class="mx-icon" id="zout" aria-label="Smaller thumbnails" title="Smaller (−)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-minus"/></svg></button>
+      <button class="mx-icon" id="zin" aria-label="Larger thumbnails" title="Larger (+)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plus"/></svg></button>
+    </div>
     <button class="mx-icon" id="daynight" type="button" aria-label="Switch to daylight" title="Daylight"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sun"/></svg></button>
+    <button class="mx-icon" id="upload" aria-label="Upload photos" title="Upload photos and videos into the library"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-upload"/></svg><span class="ub-lbl">Upload</span></button>
   </div>
 </header>
 <!-- Quit: photos.js fills this in live from GET /api/shutdown/status, and says "safe to close" only when the
@@ -389,6 +390,7 @@
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script src="/web/photos.js"></script>
+<script src="/web/topbar.js"></script>
 <script src="/web/organize.js"></script>
 <script src="/web/personal.js"></script>
 <script src="/web/hidden.js"></script>
