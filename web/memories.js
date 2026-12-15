@@ -1,6 +1,6 @@
 "use strict";
 /* Memories view: read-only "On this day" photos and past events/trips.
-   Uses globals from photos.js: S, $, el, fmtN, MONTH, DAYF (organised.js); stMemoriesStrip (stories.js). */
+   Uses globals from photos.js: S, $, el, fmtN, MONTH, DAYF (organised.js); stUse (stories.js). */
 
 const MEM_DAYF = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long" });
 const memHref = id => `#memories/${id}`;
@@ -35,7 +35,6 @@ function memCard(ev, isOtd) {
 function drawMemories(r, D) {
   const crumbs = $("#fold .crumbs"), bar = $("#fold .orgbar"), info = $("#fold .pinfo"), cards = $("#fold .cards");
   $("#fold").querySelector(".here")?.remove();
-  $("#fold").querySelector(".st-mem")?.remove();
   crumbs.replaceChildren();
   bar.hidden = true;
   info.hidden = true;
@@ -75,8 +74,7 @@ function drawMemories(r, D) {
   );
   bar.hidden = false;
 
-  const strip = stMemoriesStrip(D);                     // today's stories first (stories.js)
-  if (strip) cards.before(strip);
+  stUse(D);                                             // same data as today's stories; those show on Photos, not here
 
   const otd = D.on_this_day || [];
   const otdIds = new Set(otd.map(c => c.id));

@@ -569,7 +569,6 @@ async function load() {
     if (sDates.hidden) closeDates();
     syncDates();
     if (fClear) fClear.hidden = !hasFilter();
-    fold.querySelector(".st-mem")?.remove();            // the Memories story strip belongs to that view only
     if (r.view === "folders") drawFolder(r.folder, D.id.length);
     if (r.view === "organised") drawOrg(r, D);
     if (r.view === "memories") drawMemories(r, D);
