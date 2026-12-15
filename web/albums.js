@@ -195,7 +195,7 @@ function albCoverPaint(i) {
   if (!b || !albOwn()) return;
   const on = S.D.album.cover_set && S.D.h[i] === S.D.album.cover;
   b.classList.toggle("on", !!on);
-  b.textContent = on ? "Cover ✓" : "Cover";
+  $("span", b).textContent = on ? "Album cover ✓" : "Use as album cover";
   b.title = on ? "This is the album's cover. Click to go back to the newest photo" : "Use this photo as the album's cover";
 }
 

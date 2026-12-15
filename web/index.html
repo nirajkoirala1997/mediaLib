@@ -157,36 +157,52 @@
   <div class="media"></div>
   <div class="lb-strip" role="group" aria-label="Nearby photos" hidden></div>
   <div class="bar">
-    <b class="name"></b>
-    <small class="meta"></small>
-    <span class="spacer"></span>
-    <button class="mx-btn small icon-only" data-act="fav" title="Favourite (f)" aria-label="Favourite" aria-pressed="false"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-heart"/></svg></button>
+    <div class="lb-who"><b class="name"></b><small class="meta"></small></div>
+    <div class="lb-rate">
+      <button class="mx-btn small icon-only" data-act="fav" title="Favourite (f)" aria-label="Favourite" aria-pressed="false"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-heart"/></svg></button>
     <span class="stars" role="group" aria-label="Rating">
       <button type="button" data-star="1" title="1 star (1)" aria-label="1 star"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-star"/></svg></button><button type="button" data-star="2" title="2 stars (2)" aria-label="2 stars"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-star"/></svg></button><button type="button" data-star="3" title="3 stars (3)" aria-label="3 stars"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-star"/></svg></button><button type="button" data-star="4" title="4 stars (4)" aria-label="4 stars"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-star"/></svg></button><button type="button" data-star="5" title="5 stars (5)" aria-label="5 stars"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-star"/></svg></button>
     </span>
-    <button class="mx-btn small" data-act="move" title="Move to folder (M)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-move"/></svg>Move</button>
-    <button class="mx-btn small icon-only" data-act="hide" title="Hide (H)" aria-label="Hide"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eyeoff"/></svg></button>
-    <button class="mx-btn small" data-act="unhide" title="Put back where it was (H)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eye"/></svg>Un-hide</button>
-    <button class="mx-btn small icon-only" data-act="topersonal" title="Move to Personal" aria-label="Move to Personal"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-lock"/></svg></button>
-    <button class="mx-btn small icon-only" data-act="tohidden" title="Move to Hidden" aria-label="Move to Hidden"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eyeoff"/></svg></button>
-    <button class="mx-btn small icon-only" data-act="delete" title="Move to Trash (⌘⌫)" aria-label="Delete"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg></button>
-    <button class="mx-btn small" data-act="restore" title="Put back where it was"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-restore"/></svg>Restore</button>
-    <button class="mx-btn small icon-only" data-act="info" title="Info (i)" aria-label="Info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg></button>
-    <button class="mx-btn small icon-only" data-act="zoom" title="Zoom 100% (z)" aria-label="Zoom 100%"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-zoom"/></svg></button>
-    <button class="mx-btn small icon-only" data-act="rotate" data-delta="-90" title="Rotate left 90° (⇧R)" aria-label="Rotate left"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rotate-left"/></svg></button>
-    <button class="mx-btn small icon-only" data-act="rotate" data-delta="90" title="Rotate right 90° (r)" aria-label="Rotate right"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rotate-right"/></svg></button>
-    <button class="mx-btn small" data-act="datefix" title="Fix the date: set it, or shift it (+5h30m)">Date…</button>
-    <button class="mx-btn small own-album-only" data-act="albumcover" title="Use this photo as the album's cover">Cover</button>
-    <button class="mx-btn small icon-only" data-act="albumadd" title="Add to album" aria-label="Add to album"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-album"/></svg></button>
-    <button class="mx-btn small icon-only" data-act="faces" title="Who is this? Name the faces in this photo (w)" aria-label="Who is this?"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-face"/></svg></button>
-    <button class="mx-btn small icon-only" data-act="slide" title="Slideshow (s)" aria-label="Slideshow"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-play"/></svg></button>
-    <button class="mx-btn small" data-act="live" title="Play Live Photo" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-live"/></svg>Live</button>
-    <button class="mx-btn small org-only" data-act="split" title="This photo and every later one become a new event"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-scissors"/></svg>Split here</button>
-    <button class="mx-btn small org-only" data-act="orgout" title="Not part of organised/: it stays where it is">Leave out</button>
-    <button class="mx-btn small icon-only" data-act="reveal" title="Show in Finder" aria-label="Show in Finder"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-finder"/></svg></button>
-    <a class="mx-btn small icon-only" data-act="download" download title="Download the original file" aria-label="Download"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-download"/></svg></a>
-    <a class="mx-btn small" data-act="sharejpg" download title="Download a JPEG copy that any phone or app can open (HEIC too), turned as shown here, without its location">JPEG</a>
-    <a class="mx-btn small" data-act="original" target="_blank" rel="noopener" title="Open the original file in a new tab"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-external"/></svg>Original</a>
+    </div>
+    <div class="lb-acts">
+      <!-- only where they apply: Trash, Hidden, Personal, Live Photos, Organised -->
+      <button class="mx-btn small" data-act="live" title="Play Live Photo" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-live"/></svg>Live</button>
+      <button class="mx-btn small org-only" data-act="split" title="This photo and every later one become a new event"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-scissors"/></svg>Split here</button>
+      <button class="mx-btn small org-only" data-act="orgout" title="Not part of organised/: it stays where it is">Leave out</button>
+      <button class="mx-btn small" data-act="unhide" title="Put back where it was (H)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eye"/></svg>Un-hide</button>
+      <button class="mx-btn small" data-act="restore" title="Put back where it was"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-restore"/></svg>Restore</button>
+      <!-- everyday actions; a new feature goes into one of the groups in .lb-more below, not here -->
+      <button class="mx-btn small" data-act="move" title="Move to folder (M)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-move"/></svg>Move</button>
+      <button class="mx-btn small icon-only" data-act="delete" title="Move to Trash (⌘⌫)" aria-label="Delete"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg></button>
+      <i class="lb-sep" aria-hidden="true"></i>
+      <button class="mx-btn small icon-only" data-act="info" title="Info (i)" aria-label="Info" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg></button>
+      <button type="button" class="mx-btn small" data-act="more" aria-expanded="false" aria-controls="lb-more" title="More actions"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-more"/></svg>More</button>
+    </div>
+  </div>
+  <div class="lb-more" id="lb-more" role="group" aria-label="More actions" hidden>
+      <section><h3>View</h3>
+        <button type="button" class="lb-mi" data-act="zoom" title="Zoom 100% (z)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-zoom"/></svg><span>Zoom to 100%</span><kbd>Z</kbd></button>
+        <button type="button" class="lb-mi" data-act="slide" title="Slideshow (s)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-play"/></svg><span>Slideshow</span><kbd>S</kbd></button>
+        <button type="button" class="lb-mi" data-act="faces" title="Name the faces in this photo (w)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-face"/></svg><span>Who is this?</span><kbd>W</kbd></button>
+      </section>
+      <section><h3>Organise</h3>
+        <button type="button" class="lb-mi" data-act="albumadd" title="Add to album"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-album"/></svg><span>Add to album</span></button>
+        <button type="button" class="lb-mi own-album-only" data-act="albumcover" title="Use this photo as the album's cover"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-album"/></svg><span>Use as album cover</span></button>
+        <button type="button" class="lb-mi" data-act="hide" title="Hide (H)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eyeoff"/></svg><span>Hide</span><kbd>H</kbd></button>
+        <button type="button" class="lb-mi" data-act="topersonal" title="Move to Personal"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-lock"/></svg><span>Move to Personal</span></button>
+        <button type="button" class="lb-mi" data-act="tohidden" title="Move to Hidden"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eyeoff"/></svg><span>Move to Hidden</span></button>
+      </section>
+      <section><h3>Adjust</h3>
+        <button type="button" class="lb-mi" data-act="rotate" data-delta="-90" title="Rotate left 90° (⇧R)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rotate-left"/></svg><span>Rotate left</span><kbd>⇧R</kbd></button>
+        <button type="button" class="lb-mi" data-act="rotate" data-delta="90" title="Rotate right 90° (r)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rotate-right"/></svg><span>Rotate right</span><kbd>R</kbd></button>
+        <button type="button" class="lb-mi" data-act="datefix" title="Fix the date: set it, or shift it (+5h30m)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-calendar"/></svg><span>Fix date…</span></button>
+      </section>
+      <section><h3>Share</h3>
+        <a class="lb-mi" data-act="download" download title="Download the original file"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-download"/></svg><span>Download original</span></a>
+        <a class="lb-mi" data-act="sharejpg" download title="Download a JPEG copy that any phone or app can open (HEIC too), turned as shown here, without its location"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-download"/></svg><span>Download as JPEG</span></a>
+        <a class="lb-mi" data-act="original" target="_blank" rel="noopener" title="Open the original file in a new tab"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-external"/></svg><span>Open original</span></a>
+        <button type="button" class="lb-mi" data-act="reveal" title="Show in Finder"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-finder"/></svg><span>Show in Finder</span></button>
+      </section>
   </div>
   <aside class="info" hidden></aside>
   <button class="nav prev" data-act="prev" aria-label="Previous" title="Previous (←)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron-left"/></svg></button>
