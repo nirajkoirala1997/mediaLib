@@ -644,10 +644,9 @@ body.in-memories .lightbox .stars { display: none; }
 .st-card.seen img { filter: saturate(0.5) brightness(0.72); }       /* darker, not faded: white text keeps its contrast */
 .st-card.seen .st-ticks i { background: #fff; }
 .st-card.compact { --w: clamp(200px, 17vw, 260px); border-radius: 18px; }
-.st-card.compact .st-cap b, .st-card.large .st-cap b { font-size: 18px; }
-.st-card.compact .st-cap small, .st-card.large .st-cap small { font-size: 13px; }
-.st-card.compact .st-cap, .st-card.large .st-cap { left: 14px; right: 14px; bottom: 13px; }
-.st-card.large { --w: clamp(220px, 19vw, 290px); border-radius: 20px; }
+.st-card.compact .st-cap b { font-size: 18px; }
+.st-card.compact .st-cap small { font-size: 13px; }
+.st-card.compact .st-cap { left: 14px; right: 14px; bottom: 13px; }
 .st-caught { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 10px; text-align: center;
   background: var(--surface); color: var(--ink); cursor: default; outline: 1px dashed var(--chip-border); outline-offset: -1px; }
 .st-caught::after { content: none; }
@@ -655,8 +654,6 @@ body.in-memories .lightbox .stars { display: none; }
 .st-caught small { font-size: 12px; color: var(--faint); }
 .st-badge { display: grid; place-items: center; width: 34px; height: 34px; margin-bottom: 4px; border-radius: 50%; background: var(--accent-tint); color: var(--accent); }
 .st-badge .ic { width: 18px; height: 18px; stroke-width: 2.25; }
-.st-mem { margin-bottom: 26px; }
-.st-mem .st-head h2 { font-size: 17px; font-weight: 700; letter-spacing: -0.015em; }
 
 /* The player: dark and immersive whatever the theme (the photo is the page); its end card follows the theme. */
 .st-player { position: fixed; inset: 0; z-index: calc(var(--z-overlay) + 5); overflow: hidden; background: #000; color: #fff;

@@ -265,13 +265,11 @@ body.mobile .st-home { margin: 0 var(--edge); padding: 12px 0 0; }
 body.mobile .rc-home { margin: 0 2px; padding: 12px 0 14px; }        /* the grid's edges: tiles line up below */
 body.mobile .rc-head { padding: 0 calc(var(--edge) - 2px); }
 body.mobile .st-card.compact { --w: 44vw; border-radius: 16px; }
-body.mobile .st-card.compact .st-cap, body.mobile .st-card.large .st-cap { left: 12px; right: 12px; bottom: 11px; }
-body.mobile .st-card.compact .st-cap b, body.mobile .st-card.large .st-cap b { font-size: 16px; }
-body.mobile .st-card.compact .st-cap small, body.mobile .st-card.large .st-cap small { font-size: 12.5px; }
-body.mobile .st-card.large { --w: 46vw; }
-body.mobile .st-mem { margin-bottom: 20px; }
+body.mobile .st-card.compact .st-cap { left: 12px; right: 12px; bottom: 11px; }
+body.mobile .st-card.compact .st-cap b { font-size: 16px; }
+body.mobile .st-card.compact .st-cap small { font-size: 12.5px; }
 body.mobile .st-still { animation-name: st-drift; }                   /* push-in: fine on a phone */
-body.mobile .st-mem .st-row, body.mobile .st-home .st-row { margin: -4px calc(-1 * var(--edge)) 0; padding: 4px var(--edge) 6px; scroll-padding: 0 var(--edge); }
+body.mobile .st-home .st-row { margin: -4px calc(-1 * var(--edge)) 0; padding: 4px var(--edge) 6px; scroll-padding: 0 var(--edge); }
 
 /* ---------- Library hub (#library): quick tiles, then rows that scroll sideways (mobile.js) ---------- */
 .m-hub { padding: 14px var(--edge) 32px; }

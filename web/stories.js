@@ -1,16 +1,15 @@
 "use strict";
 /* Stories: today's curated slideshows from /api/memories → stories (photolib/stories.py).
-   - a strip of story cards: compact at the top of #photos (dismissible for the day), full at the top of #memories;
+   - a strip of story cards at the top of #photos (dismissible for the day), and in the phone's Library;
    - a full-screen player: segmented progress, tap left/right, hold to pause, swipe between stories, swipe down
      or Esc to close, muted video and Live Photo playback, Favourite, "See all", and an "All caught up" card.
-   Which stories were watched is kept per day in localStorage, shared by both strips and the phone's Library.
+   Which stories were watched is kept per day in localStorage, shared by the strip and the phone's Library.
    Uses globals from photos.js / organize.js: $, el, fmtN, S, space, scroller, route, hasFilter, render, drawMarks,
    reduceMotion, icon, toast. Top-level names here start with st / ST. */
 
 const ST = { data: null, loading: null, list: [], k: 0, i: 0, t0: 0, elapsed: 0, dur: 4500, raf: 0,
              paused: false, hold: false, waiting: true, muted: true, ptr: null, holdTimer: 0, slides: 0 };
 const ST_SLIDE_MS = 4500, ST_VIDEO_MAX_MS = 15000;
-const ST_DAYF = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long" });
 const ST_WHEN = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long", year: "numeric" });
 
 /* ---------- data and "watched" state ---------- */
@@ -124,14 +123,6 @@ function storiesSync(fromLoad) {
   const delta = space.offsetTop - before;
   if (delta && top0 > 0) scroller.scrollTop = top0 + delta;
   if (delta && S.D) { render(); drawMarks(); }
-}
-function stMemoriesStrip(D) {                          // memories.js: the strip at the top of #memories
-  stUse(D);
-  if (!ST.data?.stories?.length) return null;
-  const s = stStrip(`Stories for ${ST_DAYF.format(new Date(`${stRef()}T12:00:00`))}`, { size: "large" });
-  s.classList.add("st-mem");
-  setTimeout(stPaintSeen);
-  return s;
 }
 
 /* ---------- player ---------- */
