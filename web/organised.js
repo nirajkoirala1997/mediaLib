@@ -1,7 +1,10 @@
 "use strict";
-/* The "Organised" view: the proposed organised/ tree, read only.
-   Nothing is on disk yet, so every folder here is drawn as "proposed" (dimmed, with a badge).
-   Three modes, all on the shared #fold + windowed grid from photos.js:
+/* "Clean up" (it was called Organised; the hashes and names in the code still are): similar photos to compare one set
+   after another, occasions to confirm, and leftovers (spare copies, undated files, empty folders) while there are any.
+   With automatic organising off it is also where the proposed organised/ tree is approved: those tabs show only while
+   something is proposed. Nothing proposed is on disk yet, so those folders are drawn dimmed, with a badge.
+   The modes, all on the shared #fold + windowed grid from photos.js:
+     #cleanup                     no page of its own: goes on to what waits (orgNormalise)
      #organised[/path]            folder tree: cards for what's inside, files of an event/category/trip below
      #organised-check             "Needs a look": only files whose reason carries a check flag, by folder
      #organised-day/YYYY-MM-DD    one day's events, for checking the grouping (1.3) by eye
@@ -64,11 +67,34 @@ async function loadOrg(force) {
   const days = [...new Set(T.p.filter(p => p.kind === "event").map(p => p.key.split(":")[1]))].sort();
   const kinds = {};
   for (const p of T.p) if (!p.container) kinds[p.kind] = (kinds[p.kind] || 0) + 1;
-  ORG = { nodes, byId, days, kinds, n: T.n, check: T.check, approved: T.approved || 0, dupes: T.dupes || { n: 0, bytes: 0, held: 0 }, sim: T.similar || {}, empty: T.empty || 0, at: performance.now() };
+  ORG = { nodes, byId, days, kinds, n: T.n, check: T.check, approved: T.approved || 0, dupes: T.dupes || { n: 0, bytes: 0, held: 0 }, sim: T.similar || {}, empty: T.empty || 0,
+          simAll: T.similar_all || 0, occ: T.occasions || 0, undated: nodes.get("Undated")?.n || 0, at: performance.now() };
+  orgBadge(T);
+}
+
+/* The sidebar's number: the quick jobs only (the similar sets are a long list, not something due). */
+function orgBadge(T) {
+  const a = document.querySelector('#views a[data-view="organised"]');
+  if (!a) return;
+  const undated = T.p.filter(p => p.path === "Undated" || p.path.startsWith("Undated/")).reduce((n, p) => n + p.n, 0);
+  const n = (T.occasions || 0) + (T.dupes?.n || 0) + (T.empty || 0) + undated;
+  a.querySelector(".sb-n")?.remove();
+  if (n) a.append(el("span", "sb-n", fmtN(n)));
 }
 
 /* Fix up a route that names no specific day, or a day without events. True if it redirected. */
-function orgNormalise(r) {
+async function orgNormalise(r) {
+  if (r.mode === "start") {                                // Clean up: folders to approve, else similar sets, else occasions
+    let hash = "#organised";
+    if (!ORG.n) {
+      const gid = await cmpNext(null).catch(() => null);
+      hash = gid ? cmpHref(gid) : ORG.occ && !ORG.simAll ? "#organised-occasions" : "#organised-similar-all";
+    }
+    if (route().mode !== "start") return true;              // clicked elsewhere meanwhile: that load is on its way
+    history.replaceState(null, "", hash);
+    load();
+    return true;
+  }
   if (r.mode !== "day" || !ORG.days.length) return false;
   if (r.day && ORG.days.includes(r.day)) return false;
   history.replaceState(null, "", dayHref(nearestDay(r.day)));
@@ -99,7 +125,7 @@ function orgCountLabel(r, D) {
   if (r.mode === "check") return `${fmtN(D.id.length)} to look at`;
   if (r.mode === "empty") return `${fmtN(ORG.empty)} empty folder${ORG.empty === 1 ? "" : "s"}`;
   if (r.mode === "undated") return `${fmtN(D.id.length)} file${D.id.length === 1 ? "" : "s"}`;
-  if (r.mode === "similar") return D.sets.length ? `${fmtN(D.sets.length)} sets · ${fmtN(D.id.length)} photos` : "No similar shots";
+  if (r.mode === "similar") return D.sets.length ? `${fmtN(D.sets.length)} set${D.sets.length === 1 ? "" : "s"} · ${fmtN(D.id.length)} photos` : "No similar shots";
   if (r.mode === "dupes") return D.id.length ? `${fmtN(D.id.length)} spare copies · ${fmtBytes(D.bytes)}` : "No spare copies";
   if (r.mode === "occasions") return D.secs.length ? `${fmtN(D.secs.length)} folder${D.secs.length === 1 ? "" : "s"}` : "Nothing suggested yet";
   const n = r.mode === "day" ? D.id.length : ORG.nodes.get(r.opath)?.n ?? 0;
@@ -128,15 +154,16 @@ function drawOrg(r, D) {
   fold.querySelector(".here")?.remove();
   // Breadcrumb
   crumbs.replaceChildren();
-  const trail = [["Organised", ""]];
+  const trail = [["Clean up", "#cleanup"]];
+  if (r.mode === "tree") trail.push([ORG.n ? "To approve" : "Recent filing", ""]);
   if (r.mode === "tree" && r.opath) r.opath.split("/").forEach((s, k, a) => trail.push([s, a.slice(0, k + 1).join("/")]));
   if (r.mode === "check") trail.push(["Needs a look", null]);
-  if (r.mode === "dupes") trail.push(["Already in your folders", null]);
+  if (r.mode === "dupes") trail.push(["Spare copies", null]);
   if (r.mode === "occasions") trail.push(["Occasions", null]);
   if (r.mode === "undated") trail.push(["Undated", null]);
   if (r.mode === "empty") trail.push(["Empty folders", null]);
   if (r.mode === "similar" && r.all) {
-    trail.push(["Similar · whole library", "#organised-similar-all"]);
+    trail.push(["Similar photos", "#organised-similar-all"]);
     if (r.gid) trail.push(["Compare", null]);
   } else if (r.mode === "similar") {                       // the last crumb is never a link
     trail.push(["Similar shots", "#organised-similar"]);
@@ -153,18 +180,21 @@ function drawOrg(r, D) {
   // Mode switch + the "nothing on disk yet" note
   bar.hidden = false;
   const chips = el("div", "mx-chips");
-  for (const [mode, label, n, href] of [["tree", "Folders", null, orgHref("")], ["check", "Needs a look", ORG.check, "#organised-check"],
-                                         ["day", "By day", null, "#organised-day"],
-                                         ["undated", "Undated", ORG.nodes.get("Undated")?.n || null, "#organised-undated"],
-                                         ["similar", "Similar shots", simCount(""), "#organised-similar"],
-                                         ["similarAll", "Similar · whole library", null, "#organised-similar-all"],
-                                         ...(ORG.empty || r.mode === "empty" ? [["empty", "Empty folders", ORG.empty, "#organised-empty"]] : []),
-                                         ["dupes", "Already in your folders", ORG.dupes.n, "#organised-dupes"],
-                                         ["occasions", "Occasions", null, "#organised-occasions"]]) {
+  const cur = r.all ? "similarAll" : r.mode;
+  // [mode, label, count, href, show]: a tab with nothing in it stays away (unless it is the page on screen).
+  for (const [mode, label, n, href, show] of [["tree", "To approve", ORG.n, orgHref(""), ORG.n],
+                                         ["check", "Needs a look", ORG.check, "#organised-check", ORG.check],
+                                         ["day", "By day", null, "#organised-day", ORG.days.length],
+                                         ["similar", "Similar shots", simCount(""), "#organised-similar", simCount("")],
+                                         ["similarAll", "Similar photos", ORG.simAll, r.gid ? "#organised-similar-all" : "#cleanup", true],
+                                         ["occasions", "Occasions", ORG.occ, "#organised-occasions", true],
+                                         ["dupes", "Spare copies", ORG.dupes.n, "#organised-dupes", ORG.dupes.n],
+                                         ["undated", "Undated", ORG.undated, "#organised-undated", ORG.undated],
+                                         ["empty", "Empty folders", ORG.empty, "#organised-empty", ORG.empty]]) {
+    if (!show && (cur !== mode || (mode === "tree" && !ORG.n))) continue;
     const b = el("button", null, label);
-    const cur = r.all ? "similarAll" : r.mode;
     b.setAttribute("aria-pressed", cur === mode);
-    if (n != null) b.append(el("em", null, fmtN(n)));
+    if (n) b.append(el("em", null, fmtN(n)));
     b.onclick = () => { if (cur !== mode || r.gid) location.hash = href; };
     chips.append(b);
   }
@@ -172,9 +202,16 @@ function drawOrg(r, D) {
   if (nApproved) {                                          // approved folders live in Folders › organised now
     const a = el("a", null, "Folders › organised");
     a.href = folderHref(`${ROOT_DIR}/organised`);
-    note.append(`Only what's still proposed · ${fmtN(nApproved)} approved folder${nApproved > 1 ? "s are" : " is"} in `, a);
-  } else note.append("Proposed · nothing has moved yet");
-  bar.replaceChildren(chips, el("span", "spacer"), note);
+    if (ORG.n) note.append(`Only what's still proposed · ${fmtN(nApproved)} approved folder${nApproved > 1 ? "s are" : " is"} in `, a);
+    else {                                                  // all filed: only the way to the folders, and to undo
+      const u = el("a", null, "Recent filing");
+      u.href = "#organised";
+      u.title = "What was filed into folders lately, with Undo";
+      note.classList.add("plain");
+      note.append(a, ...(r.mode === "tree" ? [] : [u]));
+    }
+  } else if (ORG.n) note.append("Proposed · nothing has moved yet");
+  bar.replaceChildren(chips, el("span", "spacer"), ...(note.childNodes.length ? [note] : []));
   if (r.mode === "day") drawDayNav(r, D, info);
   else if (r.mode === "check") {
     info.hidden = false;
@@ -272,6 +309,12 @@ function drawNodeInfo(n, box) {
   const link = (text, href, ext) => { const a = el("a", null, text); a.href = href; if (ext) a.target = "_blank", a.rel = "noopener"; return a; };
   const p = n.prop;
   if (!p) {                                                   // the root, a year, or a category root
+    if (!n.path && !ORG.n) {                                  // nothing proposed: this page is the filing log
+      box.replaceChildren(el("p", "pi-lead", "Nothing is waiting for your approval. What was filed into folders lately is " +
+        "listed here: Undo puts those files back where they came from."));
+      addRecentApprovals(box);
+      return;
+    }
     if (!n.path) {
       const k = ORG.kinds;
       box.replaceChildren(el("p", "pi-lead", `Folders the app proposes for organised/. Nothing here has moved yet: ` +
@@ -413,8 +456,8 @@ function orgUp() {
   const r = route();
   if (r.mode === "similar" && r.all && r.gid) { location.hash = "#organised-similar-all"; return true; }   // back to the list
   if (r.mode === "similar" && r.spath) { location.hash = orgHref(r.spath); return true; }   // back to that event
+  if (r.mode === "tree" ? !r.opath : !(ORG?.n && ["check", "day", "similar"].includes(r.mode) && !r.all)) return false;   // a top page
   if (r.mode !== "tree") { location.hash = "#organised"; return true; }
-  if (!r.opath) return false;
   location.hash = orgHref(r.opath.includes("/") ? r.opath.slice(0, r.opath.lastIndexOf("/")) : "");
   return true;
 }
@@ -441,7 +484,12 @@ async function orgAfterEdit(newPath) {
   let target = r.mode === "tree" ? (newPath ?? r.opath) : null;
   // The folder being looked at may be gone (merged, emptied): go to the nearest one that still exists.
   while (target && !ORG.nodes.has(target)) target = target.includes("/") ? target.slice(0, target.lastIndexOf("/")) : "";
-  const hash = target != null ? orgHref(target) : location.hash;
+  let hash = target != null ? orgHref(target) : location.hash;
+  if (r.gid && CMP.leaving === r.gid) {                  // Compare: that set is sorted, on to the next one
+    CMP.done.set(r.gid, "trashed");
+    const next = await cmpNext(r.gid).catch(() => null);
+    hash = next ? cmpHref(next) : "#organised-similar-all";
+  }
   await goHash(hash);                                   // resolves once the view is redrawn (no hashchange race)
 }
 
@@ -756,7 +804,8 @@ async function addRecentApprovals(box) {
     const open = approvals.filter(a => a.state === "done").slice(0, 5);
     if (!open.length || route().mode !== "tree" || route().opath) return;
     const det = el("details", "recent-approvals");
-    det.append(el("summary", null, `Recent approvals · ${open.length}`));
+    det.append(el("summary", null, `${ORG.n ? "Recent approvals" : "Recent filing"} · ${open.length}`));
+    det.open = !ORG.n;
     for (const a of open) {
       const row = el("div", "ra-row"), names = a.paths.map(p => p.split("/").pop());
       const what = names.slice(0, 3).join(", ") + (names.length > 3 ? ` and ${fmtN(names.length - 3)} more` : "");
@@ -893,6 +942,49 @@ async function orgSimilarTrash(ids) {
 }
 
 /* ---------- Compare (P2.2): one similar set side by side, synced zoom, "Keep this, trash the others" ---------- */
+/* Clean up goes through the sets one after another. CMP.gids: the open sets' ids as they were at the start, newest
+   first; done: sorted, kept or skipped since (gid → what). Group ids change when the sets are worked out anew, so the
+   list is fetched again once it is used up, or when a set turns out to be gone. */
+const CMP = { gids: null, done: new Map(), leaving: null };
+const cmpHref = gid => `#organised-similar-all/${gid}`;
+async function cmpLoad() {
+  const res = await fetch("/api/similar?gids=1");
+  if (!res.ok) throw new Error("no answer");
+  CMP.gids = (await res.json()).gids;
+  CMP.done.clear();
+}
+/* The set after `gid` that still waits, going round to the start; null when there is none. */
+async function cmpNext(gid) {
+  if (!CMP.gids) await cmpLoad();
+  const at = CMP.gids.indexOf(gid), L = CMP.gids;
+  for (let k = 1; k <= L.length; k++) {
+    const g = L[(at + k) % L.length];
+    if (g !== gid && !CMP.done.has(g)) return g;
+  }
+  CMP.gids = null;                                          // all seen: a later visit starts over with what is left
+  return null;
+}
+async function cmpGo(gid, what) {
+  if (what) CMP.done.set(gid, what);
+  let next;
+  try { next = await cmpNext(gid); } catch (e) { return toast(`Couldn't load the next set: ${e.message}`); }
+  if (route().gid !== gid) return;
+  location.hash = next ? cmpHref(next) : "#organised-similar-all";
+  if (!next) toast("That was the last set. Skipped ones are still in the list.");
+}
+async function cmpKeepAll(gid, items) {
+  let r;
+  try { r = await post("/api/similar/keep", { ids: items.map(i => i.id) }); }
+  catch (e) { return toast(`Couldn't save that: ${e.message}`); }
+  if (ORG) ORG.simAll = Math.max(0, ORG.simAll - 1);
+  await cmpGo(gid, "kept");
+  toast(`Kept all ${fmtN(items.length)}`, "Undo", async () => {
+    try { await post("/api/similar/keep", { undo: r.keep }); } catch (e) { return toast(`Couldn't undo: ${e.message}`); }
+    if (ORG) ORG.simAll++;
+    CMP.done.delete(gid);
+    location.hash = cmpHref(gid);
+  });
+}
 const CMP_MAX = 4;                                          // more than four side by side is too small to judge
 async function drawCompare(r, box) {
   box.replaceChildren(el("p", "pi-lead", "Loading…"));
@@ -900,11 +992,26 @@ async function drawCompare(r, box) {
   try { const res = await fetch(`/api/similar/${r.gid}`); C = res.ok ? await res.json() : null; } catch { C = null; }
   if (route().gid !== r.gid) return;                        // moved on while loading
   if (!C) {
-    const a = el("a", null, "Back to all similar sets");
-    a.href = "#organised-similar-all";
-    return box.replaceChildren(el("p", "pi-lead", "This set is sorted: fewer than two of its photos are left. "), a);
+    const b = el("button", "mx-btn small primary", "Next set"), act = el("div", "actions");
+    b.onclick = () => { CMP.gids = null; cmpGo(r.gid); };   // the list is out of date: fetch it again
+    act.append(b);
+    return box.replaceChildren(el("p", "pi-lead", "This set is sorted: fewer than two of its photos are left."), act);
   }
   const items = C.items.slice(0, CMP_MAX), best = C.items[0];
+  if (!CMP.gids) await cmpLoad().catch(() => {});
+  if (route().gid !== r.gid) return;
+  const pos = CMP.gids?.indexOf(r.gid) ?? -1, top = el("div", "cmp-bar");
+  const btn = (label, title, fn) => {
+    const b = el("button", "mx-btn small", label);
+    b.title = title;
+    b.onclick = async () => { b.disabled = true; try { await fn(); } finally { b.disabled = false; } };
+    return b;
+  };
+  const list = el("a", null, "See all sets");
+  list.href = "#organised-similar-all";
+  top.append(el("b", null, pos < 0 ? "Similar photos" : `Set ${fmtN(pos + 1)} of ${fmtN(CMP.gids.length)}`), list, el("span", "spacer"),
+    btn("Keep all", "They only look alike: keep every photo, and don't show this set again", () => cmpKeepAll(r.gid, C.items)),
+    btn("Skip", "Decide later: go to the next set", () => cmpGo(r.gid, "skipped")));
   const lead = el("p", "pi-lead", `${C.items.length} photos that look almost the same. Sharpest first. ` +
     `Scroll or pinch to zoom (all of them follow), drag to look around, double-click to zoom to that spot.`);
   if (C.items.length > CMP_MAX) lead.append(` Showing the ${CMP_MAX} sharpest of ${C.items.length}: the rest are in the grid below.`);
@@ -966,7 +1073,7 @@ async function drawCompare(r, box) {
     const fdd = el("dd"); fdd.append(fa, el("span", "cmp-name", ` · ${it.name}`));
     dl.append(el("dt", null, "Folder"), fdd);
     const keep = el("button", "mx-btn small" + (it.best ? " primary" : ""), "Keep this, trash the others");
-    keep.onclick = () => cmpKeep(it, C.items);
+    keep.onclick = () => cmpKeep(it, C.items, r.gid);
     const head = el("div", "cmp-head");
     head.append(el("b", null, it.best ? "Sharpest" : it.fav ? "★ Favourite" : ""), keep);
     card.append(view, head, dl);
@@ -976,10 +1083,10 @@ async function drawCompare(r, box) {
   reset.onclick = () => { z.s = 1; z.x = z.y = .5; apply(); };
   const act = el("div", "actions");
   act.append(reset);
-  box.replaceChildren(lead, row, act);
+  box.replaceChildren(top, lead, row, act);
 }
 
-async function cmpKeep(it, all) {
+async function cmpKeep(it, all, gid) {
   const others = all.filter(o => o.id !== it.id), n = others.length;
   const favs = others.filter(o => o.fav || o.rating).length;
   const ok = await ask(`Keep “${it.name}” and move ${n} to Trash?`,
@@ -987,12 +1094,14 @@ async function cmpKeep(it, all) {
     (favs ? `<p><b>${fmtN(favs)} of them ${favs > 1 ? "are" : "is"} a favourite or rated.</b></p>` : "") +
     `<p>Nothing is deleted: the Trash view can restore them.</p>`, "Move to Trash");
   if (!ok) return;
-  return orgTrash(others.map(o => o.id), [], true);         // asks again only if some are in your own folders
+  CMP.leaving = gid;                                        // orgAfterEdit goes on to the next set
+  try { await orgTrash(others.map(o => o.id), [], true); }  // asks again only if some are in your own folders
+  finally { CMP.leaving = null; }
 }
 
 /* Delete from any organised view: to the Trash (journaled, restorable), and out of organised/ with it. */
 async function orgTrash(ids, confirm = [], asked = false) {
-  const n = ids.length;
+  const n = ids.length, from = CMP.leaving;
   if (!confirm.length && !asked) {
     const ok = await ask(`Move ${fmtN(n)} item${n > 1 ? "s" : ""} to Trash?`,
       `${n > 1 ? "They go" : "It goes"} to the Trash with ${n > 1 ? "their" : "its"} Live Photo and .xmp companions, and drop out of organised/.` +
@@ -1016,7 +1125,7 @@ async function orgTrash(ids, confirm = [], asked = false) {
   let msg = `Moved ${fmtN(r.trashed)} to Trash`;
   if (r.failed.length) msg += ` · ${r.failed.length} couldn't be moved`;
   toast(msg + goneNote(gone), "Undo", async () => {
-    try { const u = await post("/api/undo", { batch: r.batch }); FOLDERS = null; await orgAfterEdit(); toast(`Restored ${fmtN(u.undone)}`); }
+    try { const u = await post("/api/undo", { batch: r.batch }); FOLDERS = null; CMP.done.delete(from); await orgAfterEdit(); if (from) location.hash = cmpHref(from); toast(`Restored ${fmtN(u.undone)}`); }
     catch (e) { toast(`Couldn't undo: ${e.message}`); }
   });
 }

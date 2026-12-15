@@ -113,11 +113,35 @@ class LibraryWide(Similar):
         self.assertIsNone(SIM.one_set(self.db, 3))                   # one photo and a video: nothing to compare
         self.assertIsNone(SIM.one_set(self.db, 99))
 
+    def test_keep_all_settles_a_set_until_a_new_lookalike_joins(self):
+        self.assertEqual(SIM.open_gids(self.db), [4, 2, 1])
+        k = SIM.keep(self.db, [6, 7])["keep"]
+        self.assertEqual(SIM.open_gids(self.db), [4, 1])
+        self.assertEqual([s["gid"] for s in SIM.all_sets(self.db)["sets"]], [4, 1])
+        self.assertEqual(SIM.all_sets(self.db, 2)["id"], [7, 6])     # asked for by id: still there (Undo goes back to it)
+        with self.db:                                                # a new run: other group ids, the decision holds
+            self.db.execute("INSERT INTO near_dupe_group(id, kind, created_at) VALUES (9, 'image', 0)")
+            self.db.execute("UPDATE near_dupe_item SET group_id = 9 WHERE group_id = 2")
+        self.assertEqual(SIM.open_gids(self.db), [4, 1])
+        with self.db:                                                # 8 looks like them too: a set to look at again
+            self.db.execute("UPDATE near_dupe_item SET group_id = 9 WHERE content_hash = ?", (f"{8:064x}",))
+        self.assertEqual(SIM.open_gids(self.db), [4, 9, 1])
+        SIM.keep(self.db, [1, 2])                                    # two decisions that only cover it together don't settle it
+        SIM.keep(self.db, [2, 3])
+        self.assertIn(1, SIM.open_gids(self.db))
+        with self.db:
+            self.db.execute("UPDATE near_dupe_item SET group_id = 3 WHERE content_hash = ?", (f"{8:064x}",))
+        SIM.unkeep(self.db, k)
+        self.assertEqual(SIM.open_gids(self.db), [4, 9, 1])
+        with self.assertRaises(ValueError):
+            SIM.keep(self.db, [1])
+
     def test_phone_guest_cannot_list(self):
         from photolib import server
         for p in ("/api/similar", "/api/similar/4"):
             self.assertIsNone(server.PHONE_GET.match(p))
             self.assertIsNotNone(server.PHONE_GET_ADMIN.match(p))
+        self.assertNotIn("/api/similar/keep", server.PHONE_POST_GUEST)
 
 
 if __name__ == "__main__":

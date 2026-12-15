@@ -1,7 +1,7 @@
 "use strict";
 /* Smart Albums: the albums mediaLib makes by itself (API field `auto: true`). One config map drives how each kind
    looks (label, icon, accent, cover strategy) and, for kinds the server doesn't make yet, a clean place to add a
-   generator. Globals: SMART_TYPES, smartType, smartCard, smartSection. Uses el, fmtN, span (photos.js). */
+   generator. Globals: SMART_TYPES, smartType, smartCard, smartSection, albSection. Uses el, fmtN, span (photos.js), icon (icons.js). */
 
 // path data for 24×24 line icons (1.75 stroke, currentColor), like icons.js
 const SMART_ICON = {
@@ -28,7 +28,7 @@ function smartIcon(name) {
   return s;
 }
 
-/* type → how it looks. group: which filter chip it lives under. match(a): does a card from /api/albums belong.
+/* type → how it looks. group: which section (and filter chip) it lives in. match(a): does a card from /api/albums belong.
    cover: "stack" (fanned 3 photos) | "single" (utility, muted).
    generator: null = made by the server today; a string names the server module a future one would live in. */
 const SMART_TYPES = {
@@ -40,7 +40,7 @@ const SMART_TYPES = {
               match: a => a.id === "gems", generator: null },
   festival: { label: "Festival",    group: "moments", icon: "lamp",     accent: "#ff9157", cover: "stack",
               match: a => a.occasion === "festival", generator: null },
-  trip:     { label: "Trip",        group: "trips",   icon: "mountain", accent: "#5bc0ff", cover: "stack",
+  trip:     { label: "Outing",      group: "outings",  icon: "mountain", accent: "#5bc0ff", cover: "stack",
               match: a => a.occasion === "outing", generator: null },
   life:     { label: "Celebration", group: "moments", icon: "cake",     accent: "#c084fc", cover: "stack",
               match: a => a.occasion === "life", generator: null },
@@ -53,7 +53,18 @@ const SMART_TYPES = {
   utility:  { label: "Library",     group: "utility", icon: "stack",    accent: "#9aa0ab", cover: "single", generator: null },
   other:    { label: "Smart",       group: "moments", icon: "sparkle",  accent: "#82a9ff", cover: "stack",  match: () => true, generator: null },
 };
-const SMART_GROUPS = [["all", "All"], ["years", "Years"], ["people", "People"], ["places", "Places"], ["trips", "Trips"], ["moments", "Moments"], ["utility", "Library"]];
+// filter chip, then (for the page) section heading, icon, accent and order; a section without `sort` keeps the server's order
+const smartNewest = (a, b) => (b.t1 || 0) - (a.t1 || 0);
+const SMART_MOMENTS = ["moment", "festival", "life", "onthisday", "season", "night", "other"];      // order of the kinds in Moments
+const SMART_GROUPS = [
+  { id: "years",   chip: "Years",   title: "Best of years", icon: "sun",      accent: "#f5b942" },
+  { id: "people",  chip: "People",  title: "People",        icon: "heart",    accent: "#ff7a9c" },
+  { id: "outings", chip: "Outings", title: "Outings",       icon: "mountain", accent: "#5bc0ff", sort: smartNewest },
+  { id: "places",  chip: "Places",  title: "Places",        icon: "pin",      accent: "#2dd4bf", sort: (a, b) => b.n - a.n },
+  { id: "moments", chip: "Moments", title: "Moments",       icon: "gem",      accent: "#a78bfa", kinds: true,      // mixed: cards say which
+    sort: (a, b) => SMART_MOMENTS.indexOf(smartType(a)) - SMART_MOMENTS.indexOf(smartType(b)) || smartNewest(a, b) },
+  { id: "utility", chip: "Library", title: "Library",       icon: "stack",    accent: "#9aa0ab" },
+];
 
 function smartType(a) {
   if (a.smart && SMART_TYPES[a.smart]) return a.smart;
@@ -63,16 +74,15 @@ function smartType(a) {
 const smartReduce = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const smartThumb = h => `/thumb/${h}.webp`;
 
+// Picked sets (Best of, the people albums) hold highlights; the rest hold everything that fits, videos too.
 function smartMeta(a) {
-  const p = [`${fmtN(a.n)} highlight${a.n === 1 ? "" : "s"}`];
-  if (a.n_people) p.push(`${fmtN(a.n_people)} ${a.n_people === 1 ? "person" : "people"}`);
-  if (a.n_places) p.push(`${fmtN(a.n_places)} place${a.n_places === 1 ? "" : "s"}`);
-  return p.join(" · ");
+  const one = a.best || a.people ? "highlight" : a.id === "lib-videos" ? "video" : "item";
+  return `${fmtN(a.n)} ${one}${a.n === 1 ? "" : "s"}`;
 }
 
-function smartCard(a, hero) {
+function smartCard(a) {
   const k = smartType(a), T = SMART_TYPES[k];
-  const card = el("a", `scard t-${k}${hero ? " hero" : ""}${T.cover === "single" ? " muted" : ""}`);
+  const card = el("a", `scard t-${k}${T.cover === "single" ? " muted" : ""}`);
   card.href = albHref(a.id);
   card.style.setProperty("--acc", T.accent);
   const when = span(a);
@@ -98,8 +108,8 @@ function smartCard(a, hero) {
   const cap = el("div", "scap");
   const kind = el("span", "skind");
   kind.append(smartIcon(T.icon), el("span", null, T.label));
-  cap.append(kind, el("b", null, a.name), el("small", null, smartMeta(a) + (when && !hero ? "" : when ? ` · ${when}` : "")));
-  if (!hero && when) cap.append(el("small", "swhen", when));
+  cap.append(kind, el("b", null, a.name), el("small", null, smartMeta(a)));
+  if (when) cap.append(el("small", "swhen", when));
   card.append(cap);
 
   // hover: Ken Burns through the album's covers on the top layer
@@ -137,7 +147,58 @@ function smartCard(a, hero) {
   return card;
 }
 
-/* The section: heading, filter chips (only groups that have albums), bento grid / phone carousel. */
+/* One section of the Albums page: a heading with a count, then one row that scrolls sideways (arrows on a computer),
+   or the full grid. `all`: the See all / Show less button's action; it hides while the whole row already fits.
+   Where a row was scrolled to is kept (ALB_SCROLL), so coming back from an album finds it again. */
+const ALB_SCROLL = {};
+function albSection({ id, title, tag = "h3", ic, accent, kinds, cards, grid, all, extra }) {
+  const sec = el("section", `asec${kinds ? " kinds" : ""}`);
+  sec.dataset.sec = id;
+  if (accent) sec.style.setProperty("--acc", accent);
+  const head = el("div", "asec-head"), h = el(tag, "asec-h", title);
+  h.id = `asec-${id}`;
+  if (ic) h.prepend(smartIcon(ic));
+  sec.setAttribute("aria-labelledby", h.id);
+  const acts = el("div", "asec-acts"), box = el("div", grid ? "smart-grid" : "asec-row");
+  box.append(...cards);
+  head.append(h, el("span", "asec-n", fmtN(cards.length)), acts);
+  sec.append(head, box);
+  const more = el("button", "asec-all", grid ? "Show less" : "See all");
+  more.type = "button";
+  more.setAttribute("aria-label", `${more.textContent}: ${title}`);
+  more.onclick = all;
+  acts.append(more);
+  if (!grid) {
+    const arrow = (name, label, dir) => {
+      const b = el("button", "asec-arr");
+      b.type = "button";
+      b.innerHTML = icon(name);
+      b.setAttribute("aria-label", `${label}: ${title}`);
+      b.onclick = () => box.scrollBy({ left: dir * box.clientWidth * 0.85, behavior: smartReduce() ? "auto" : "smooth" });
+      return b;
+    };
+    const prev = arrow("chevron-left", "Scroll back", -1), next = arrow("chevron-right", "Scroll forward", 1);
+    acts.append(prev, next);
+    const sync = () => {
+      const room = box.scrollWidth - box.clientWidth;
+      more.hidden = prev.hidden = next.hidden = room < 4;
+      prev.disabled = box.scrollLeft < 4;
+      next.disabled = box.scrollLeft > room - 4;
+    };
+    box.addEventListener("scroll", () => { if (box.isConnected) ALB_SCROLL[id] = box.scrollLeft; sync(); }, { passive: true });
+    let first = true;
+    new ResizeObserver(() => {
+      if (first && box.clientWidth) { first = false; if (ALB_SCROLL[id]) box.scrollLeft = ALB_SCROLL[id]; }
+      sync();
+    }).observe(box);
+  }
+  if (extra) acts.append(extra);
+  return sec;
+}
+
+/* Smart Albums: heading, filter chips (only groups that have albums), then a section per group.
+   All shows each group as a row; a chip, or See all, shows that group alone as a grid. */
+let SMART_SHOWN = "all";                                // kept, so coming back from an album finds the same group
 function smartSection(list) {
   const sec = el("section", "smart");
   sec.setAttribute("aria-labelledby", "smart-h");
@@ -146,32 +207,40 @@ function smartSection(list) {
   h.id = "smart-h";
   h.prepend(smartIcon("sparkle"));
   head.append(h, el("p", "smart-sub", "Made for you from your photos, and they keep up as new ones arrive."));
-  const have = new Set(list.map(a => SMART_TYPES[smartType(a)].group));
-  const groups = SMART_GROUPS.filter(([g]) => g === "all" || have.has(g));
-  const chips = el("div", "smart-chips");
+  const groups = SMART_GROUPS.map(g => {
+    const albums = list.filter(a => SMART_TYPES[smartType(a)].group === g.id);
+    return { ...g, albums: g.sort ? albums.sort(g.sort) : albums };
+  }).filter(g => g.albums.length);
+  const chips = el("div", "smart-chips"), body = el("div", "smart-body");
   chips.setAttribute("role", "toolbar");
   chips.setAttribute("aria-label", "Filter smart albums");
-  const grid = el("div", "smart-grid");
-  const draw = g => {
-    const shown = g === "all" ? list : list.filter(a => SMART_TYPES[smartType(a)].group === g);
-    // hero: the newest year album, else the first
-    const hi = Math.max(0, shown.findIndex(a => a.best));
-    grid.replaceChildren(...shown.map((a, i) => smartCard(a, i === hi && shown.length > 2)));
-    if (shown[hi] && shown.length > 2) grid.prepend(grid.children[hi]);
-    for (const c of chips.children) c.setAttribute("aria-pressed", String(c.dataset.g === g));
+  const draw = id => {
+    SMART_SHOWN = groups.some(g => g.id === id) ? id : "all";
+    const one = SMART_SHOWN !== "all";
+    body.replaceChildren(...groups.filter(g => !one || g.id === SMART_SHOWN).map(g => albSection({
+      id: g.id, title: g.title, ic: g.icon, accent: g.accent, kinds: g.kinds, grid: one,
+      cards: g.albums.map(smartCard),
+      all: () => {
+        draw(one ? "all" : g.id);
+        const s = body.querySelector(`[data-sec="${g.id}"]`);      // the section keeps its place on screen, and the keyboard its spot
+        (one ? s : sec).scrollIntoView({ block: "start" });
+        s.querySelector(".asec-all").focus({ preventScroll: true });
+      },
+    })));
+    for (const c of chips.querySelectorAll(".smart-chip")) c.setAttribute("aria-pressed", String(c.dataset.g === SMART_SHOWN));
   };
-  if (groups.length > 2) {
-    for (const [g, label] of groups) {
-      const b = el("button", "smart-chip", label);
+  if (groups.length > 1) {
+    for (const g of [{ id: "all", chip: "All" }, ...groups]) {
+      const b = el("button", "smart-chip", g.chip);
       b.type = "button";
-      b.dataset.g = g;
-      b.onclick = () => draw(g);
+      b.dataset.g = g.id;
+      b.onclick = () => draw(g.id);
       chips.append(b);
     }
     head.append(chips);
     if (typeof liquidPill === "function") liquidPill(chips, '[aria-pressed="true"]');   // photos.js
   }
-  sec.append(head, grid);
-  draw("all");
+  sec.append(head, body);
+  draw(SMART_SHOWN);
   return sec;
 }

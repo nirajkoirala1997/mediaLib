@@ -426,6 +426,8 @@ body.in-org .lightbox [data-act=move] { display: none; }
 .org-note { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; color: var(--faint); }
 .org-note::before { content: ""; width: 10px; height: 10px; border-radius: 3px; border: 1.5px dashed var(--faint); }
 .org-note a { color: inherit; text-decoration: underline; }
+.org-note.plain { gap: 14px; }
+.org-note.plain::before { content: none; }
 .recent-approvals { margin-top: 12px; font-size: 13px; }
 .recent-approvals summary { cursor: pointer; color: var(--faint); font-weight: 600; }
 .recent-approvals .ra-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
@@ -971,6 +973,10 @@ body.desk .sb-views a:focus-visible, body.desk .sb-item:focus-visible { outline-
 body.desk .sb-views a.on, body.desk .sb-views a.on:hover { background: var(--accent-tint); color: var(--ink); font-weight: 600; box-shadow: none; }
 body.desk .sb-views a.on .ic { color: var(--accent); }
 /* P3.5: a backup is overdue (vaults.js vltDue) */
+/* Clean up: how many quick jobs wait (organised.js orgBadge); a dot's worth of room when the sidebar is closed */
+.sb-views .sb-n { margin-left: auto; min-width: 20px; padding: 1px 7px; box-sizing: border-box; border-radius: 999px; background: var(--hover); color: inherit;
+  font-size: 11.5px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
+body.desk:not(.side-open) .sb-views .sb-n { display: none; }
 .sb-views a.due::after { content: ""; position: absolute; left: 22px; top: 7px; width: 8px; height: 8px; border-radius: 50%;
   background: var(--warn, #f5a524); box-shadow: 0 0 0 2px var(--surface, #fff); }
 body.desk .sb-views a.on::before { content: ""; position: absolute; right: -10px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--accent); }
@@ -1281,6 +1287,10 @@ body.mobile .pl-tools { top: 8px; right: 8px; }
 .pl-trip-list { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; padding-left: 18px; font-size: 12px; color: var(--ink-3); }
 
 /* ---------- Compare similar photos (P2.2, organised.js drawCompare) ---------- */
+.cmp-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 10px; }
+.cmp-bar b { font-size: 15px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.cmp-bar a { font-size: 12.5px; color: var(--ink-3); }
+.cmp-bar .spacer { flex: 1; }
 .cmp-row { display: grid; grid-template-columns: repeat(var(--cmp-n, 2), minmax(0, 1fr)); gap: 12px; margin: 10px 0; }
 .cmp-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 8px; border-radius: 12px;
   border: 1px solid var(--border); background: var(--raised); }

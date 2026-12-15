@@ -32,6 +32,7 @@
   POST /api/organised/undated  {op: accept|set|reset, ids, day?}  then regroup, so dated files join their events
   GET  /api/organised/similar ?under=PATH   sets of similar photos inside one proposal, sharpest first
   GET  /api/similar ?gid=N    similar photo sets across the whole library, sharpest first (similar.py)
+                              (?gids=1: only the sets' ids); POST /api/similar/keep {ids} | {undo}   "Keep all"
   GET  /api/similar/<group>   one set for the compare view: size, resolution, sharpness, face score, folder
   GET  /api/organised/dupes   dump copies already kept in a hand-made folder or organised/, columnar
   POST /api/organised/dupes/trash {ids?}   move those spare copies (all, or ids) to Trash; re-checked server side
@@ -304,8 +305,11 @@ def places_page():
 def organised_page():
     """/api/organised, cached by cached_page() (0.25 s per visit, 1.5 s cold). The empty-folder count is looked up
     every time: it depends on folders on disk."""
+    from . import occasion_score, similar
+
     def build():
-        return {**review.tree(db()), "dupes": dupes.summary(db()), "similar": review.similar_counts(db())}
+        return {**review.tree(db()), "dupes": dupes.summary(db()), "similar": review.similar_counts(db()),
+                "similar_all": len(similar.open_sets(db())), "occasions": occasion_score.open_count(db())}
     return {**cached_page("organised", build), "empty": len(cleanup.empty_folders(db()))}
 
 
@@ -1749,6 +1753,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/similar":
                 from . import similar
                 q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                if q.get("gids"):
+                    return self.send_json({"gids": similar.open_gids(db())})
                 g = q.get("gid", "")
                 return self.send_json(similar.all_sets(db(), int(g) if g.isdigit() else None))
             if m := re.fullmatch(r"/api/similar/(\d+)", path):
@@ -2064,6 +2070,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(approve.preview(db(), pids) if body.get("preview") else approve.approve(db(), pids))
             elif path == "/api/organised/unapprove":
                 self.send_json(approve.undo(db(), body.get("batch")))
+            elif path == "/api/similar/keep":
+                from . import similar
+                undo = body.get("undo")
+                if undo is not None and (not isinstance(undo, int) or isinstance(undo, bool)):
+                    raise ValueError("undo must be a keep id")
+                self.send_json(similar.keep(db(), _int_ids(body)) if undo is None else similar.unkeep(db(), undo))
             elif path == "/api/organised/dupes/trash":
                 ids = body.get("ids")
                 if ids is not None and not isinstance(ids, list):
@@ -2275,7 +2287,7 @@ PHONE_POST_ADMIN = PHONE_POST_GUEST | frozenset({
     "/api/hide", "/api/unhide", "/api/date/fix", "/api/date/undo",
     "/api/personal/setup", "/api/personal/unlock", "/api/personal/lock", "/api/personal/password",
     "/api/organised/approve", "/api/organised/unapprove", "/api/organised/edit", "/api/organised/undated",
-    "/api/organised/dupes/trash", "/api/organised/empty/remove", "/api/organised/empty/undo",
+    "/api/similar/keep", "/api/organised/dupes/trash", "/api/organised/empty/remove", "/api/organised/empty/undo",
     "/api/people/name", "/api/people/reject", "/api/people/restore", "/api/people/rename", "/api/people/merge", "/api/people/group", "/api/people/hide"})
 # Never from a phone, whatever the role: /api/shutdown, /api/shutdown/status, /api/client (+ /bye), /api/rescan,
 # /api/reveal, /api/export, /api/phone/*.

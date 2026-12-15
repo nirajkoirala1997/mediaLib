@@ -75,7 +75,7 @@ async function stgSave(form) {
   };
   if (body.auto_organise && !stgData.auto_organise && !(await ask("Organise automatically?",
     "<p>Files in the dumps and new uploads are moved into organised/ without asking first. Every step is " +
-    "journaled and can be undone from Organised.</p>", "Turn on"))) return;
+    "journaled and can be undone from Clean up › Recent filing.</p>", "Turn on"))) return;
   try {
     const r = await post("/api/settings", body);
     toast("Settings saved");
@@ -90,7 +90,7 @@ function stgOfferRegroup(form) {
   form.querySelector(".stg-regroup")?.remove();
   const box = el("div", "vlt-prog stg-regroup");
   const go = el("button", "mx-btn small primary", "Update proposals now");
-  box.append(el("div", null, "The dumps or hand-made folders changed. Update the proposals in Organised to match? " +
+  box.append(el("div", null, "The dumps or hand-made folders changed. Update the proposals in Clean up to match? " +
     "This only plans; nothing moves until you approve."), go);
   go.onclick = async () => {
     go.disabled = true;
@@ -98,7 +98,7 @@ function stgOfferRegroup(form) {
     try {
       const r = await post("/api/settings/regroup", {});
       box.replaceChildren(el("div", null, `Proposals updated: ${fmtN(r.files || 0)} files in ${fmtN(r.events || 0)} events. ` +
-        "Review them in Organised."));
+        "Review them in Clean up."));
     } catch (e) { go.disabled = false; go.textContent = "Update proposals now"; toast(e.message); }
   };
   form.append(box);

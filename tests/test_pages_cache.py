@@ -80,19 +80,22 @@ class PagesCacheTest(unittest.TestCase):
 
     def test_places_and_organised_cached_but_disk_parts_fresh(self):
         """Places: the "place names installed" flag is asked each time. Organised: so is the empty-folder count."""
-        from photolib import cleanup, dupes, geo, places, review
+        from photolib import cleanup, dupes, geo, occasion_score, places, review, similar
         geo_on, empties = [False], [[]]
         with mock.patch.object(places, "summary", lambda db: (self.build(), {"count": 5, "geo": "stale"})[1]), \
                 mock.patch.object(geo, "available", lambda: geo_on[0]), \
                 mock.patch.object(review, "tree", lambda db: (self.build(), {"p": [], "n": 0})[1]), \
                 mock.patch.object(dupes, "summary", lambda db: {}), \
                 mock.patch.object(review, "similar_counts", lambda db: {}), \
+                mock.patch.object(similar, "open_sets", lambda db: [[], []]), \
+                mock.patch.object(occasion_score, "open_count", lambda db: 3), \
                 mock.patch.object(cleanup, "empty_folders", lambda db: empties[0]):
             self.assertEqual(server.places_page(), {"count": 5, "geo": False})
             self.assertEqual(server.organised_page()["empty"], 0)
             geo_on[0], empties[0] = True, [{"path": "Photos/x", "litter": 0}]
             self.assertEqual(server.places_page(), {"count": 5, "geo": True})
-            self.assertEqual(server.organised_page(), {"p": [], "n": 0, "dupes": {}, "similar": {}, "empty": 1})
+            self.assertEqual(server.organised_page(), {"p": [], "n": 0, "dupes": {}, "similar": {},
+                                                       "similar_all": 2, "occasions": 3, "empty": 1})
             self.assertEqual(self.builds, 2)                      # each built once
 
 

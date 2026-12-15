@@ -279,6 +279,15 @@ CREATE TABLE IF NOT EXISTS near_dupe_item (
 );
 CREATE INDEX IF NOT EXISTS near_dupe_item_group ON near_dupe_item(group_id);
 
+-- "Keep all" in Clean up: photos that look alike and all stay. By content, not group id: every near_dupes run makes
+-- new groups. A set is settled while one decision covers all of its photos; a new lookalike brings it back.
+CREATE TABLE IF NOT EXISTS similar_keep (
+  keep_id      INTEGER NOT NULL,          -- one decision
+  content_hash TEXT NOT NULL,
+  at           INTEGER NOT NULL,
+  PRIMARY KEY (keep_id, content_hash)
+);
+
 -- XMP sidecars written by the app: old bytes kept so undo restores them exactly.
 CREATE TABLE IF NOT EXISTS xmp_log (
   id        INTEGER PRIMARY KEY,
