@@ -2189,7 +2189,40 @@ function lbInfoHead() {
   x.setAttribute("aria-label", "Close Info");
   x.innerHTML = icon("x");
   h.append(el("h2", null, "Info"), x);
+  h.title = "Drag to move, double-click to put back";
   return h;
+}
+/* Desktop: hold Info by its title bar to move it off the photo. It stays there for the next photos (until the page
+   reloads) and always inside the window, above the filmstrip. Double-click the bar: back to its corner. */
+const INF = { x: 0, y: 0, drag: null };
+function lbInfoPlace() {
+  if (!lbMore || lbInfo.hidden) return;
+  const left = lbInfo.offsetLeft, top = lbInfo.offsetTop, m = 8;       // offset*: where it sits without the move
+  const bar = parseFloat(LB.el.style.getPropertyValue("--lbbar")) || 64;
+  INF.x = Math.max(m - left, Math.min(innerWidth - m - left - lbInfo.offsetWidth, INF.x));
+  INF.y = Math.max(m - top, Math.min(innerHeight - bar - m - top - lbInfo.offsetHeight, INF.y));
+  lbInfo.style.translate = `${INF.x}px ${INF.y}px`;
+}
+if (lbMore) {
+  const head = e => e.target.closest(".lb-info-head") && !e.target.closest("button");
+  lbInfo.addEventListener("pointerdown", e => {
+    if (e.button || !head(e)) return;
+    e.preventDefault();                                     // no text selection
+    INF.drag = { id: e.pointerId, x: e.clientX - INF.x, y: e.clientY - INF.y };
+    lbInfo.setPointerCapture(e.pointerId);
+    lbInfo.classList.add("moving");
+  });
+  lbInfo.addEventListener("pointermove", e => {
+    if (INF.drag?.id !== e.pointerId) return;
+    INF.x = e.clientX - INF.drag.x;
+    INF.y = e.clientY - INF.drag.y;
+    lbInfoPlace();
+  });
+  for (const t of ["pointerup", "pointercancel", "lostpointercapture"])
+    lbInfo.addEventListener(t, () => { INF.drag = null; lbInfo.classList.remove("moving"); });
+  lbInfo.addEventListener("dblclick", e => { if (head(e)) { INF.x = INF.y = 0; lbInfoPlace(); } });
+  new ResizeObserver(() => { if (!INF.drag) lbInfoPlace(); }).observe(lbInfo);   // opened, or another photo's details
+  addEventListener("resize", lbInfoPlace);
 }
 
 function toggleInfo() {

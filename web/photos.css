@@ -364,7 +364,8 @@ body.desk .lightbox { --lb-pad: clamp(76px, 11vw, 200px); }   /* room for a neig
 body.desk .lightbox .media { padding-inline: var(--lb-pad); }
 body.desk .lightbox .info { position: absolute; top: 16px; right: 76px; grid-area: auto; width: 304px; max-height: calc(100% - var(--lbbar, 64px) - 32px);
   padding: 16px 18px 18px; border: 1px solid var(--lb-border); border-radius: 20px; box-shadow: var(--shadow-lift); z-index: 2; }
-.lb-info-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.lb-info-head { display: flex; align-items: center; justify-content: space-between; margin: -16px -18px 0; padding: 16px 18px 12px; cursor: grab; user-select: none; -webkit-user-select: none; touch-action: none; }
+.lightbox .info.moving, .info.moving .lb-info-head { cursor: grabbing; }
 .lb-info-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
 .lb-info-head button { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--lb-surface); color: var(--lb-fg); cursor: pointer; }
 .lb-info-head button:hover { background: var(--lb-surface-hover); }
