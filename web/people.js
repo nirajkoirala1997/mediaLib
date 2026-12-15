@@ -225,7 +225,7 @@ async function pplPickMerge(p) {
   head.append(el("h2", null, `Merge ${p.name} into…`));
   q.type = "search"; q.placeholder = "Find a person"; q.autocomplete = "off"; q.spellcheck = false;
   const close = () => { scrim.remove(); document.removeEventListener("keydown", key, true); };
-  const key = e => { if (e.key === "Escape") { e.stopImmediatePropagation(); close(); } };
+  const key = e => { if (e.key === "Escape" && !scrim.hidden) { e.stopImmediatePropagation(); close(); } };
   const draw = () => {
     const t = q.value.trim().toLowerCase();
     list.replaceChildren(...people.filter(x => !t || x.name.toLowerCase().includes(t)).slice(0, 200).map(x => {
@@ -235,9 +235,10 @@ async function pplPickMerge(p) {
       if (x.cover) cv.append(pplFaceImg(x.cover));
       b.append(cv, el("b", null, x.name), el("small", null, `${fmtN(x.photos)} photo${x.photos === 1 ? "" : "s"}${x.hidden ? " · hidden" : ""}`));
       b.onclick = async () => {
+        scrim.hidden = true;                           // the list would cover the question (same layer)
         const ok = await ask(`Merge ${p.name} into ${x.name}?`,
           `All of ${esc(p.name)}'s faces become ${esc(x.name)}'s, and “${esc(p.name)}” goes away. Photos are not touched.`, "Merge");
-        if (!ok) return;
+        if (!ok) { scrim.hidden = false; b.focus(); return; }          // back to the list, search kept
         close();
         try {
           const res = await post("/api/people/merge", { from: p.id, into: x.id });
