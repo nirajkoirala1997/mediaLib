@@ -4,6 +4,7 @@
    clearSel, load, route, askText (organised.js). */
 
 let ALB_LIST = null;
+let ALB_MINE_ALL = false;                               // My albums shown as a full grid (See all)
 // Smart Albums (API: auto: true) of photos, not folders (Best of, the people albums): Remove takes out the photo only.
 const albByPhoto = id => typeof id === "string" && !id.startsWith("occ-") && !id.startsWith("place-")
   && !/^(lib-[a-z]+|season-[a-z]+|night)$/.test(id);          // these follow a rule (library_albums.py): no Remove
@@ -92,7 +93,7 @@ function drawAlbums(r, D) {
   ALB_LIST = albs;
   const createBtn = el("button", "mx-btn small primary crumb-act", "+ New album");
   createBtn.onclick = () => albCreatePrompt(null);
-  crumbs.append(el("span", null, "Albums"), createBtn);
+  crumbs.append(el("span", null, "Albums"));
   if (D.quality_missing?.length) {                     // otherwise Best of and the people albums just never appear
     info.hidden = false;
     info.replaceChildren(el("p", "pi-lead", "Best of and the people albums need two face quality models that " +
@@ -100,12 +101,7 @@ function drawAlbums(r, D) {
   }
 
   const smart = albs.filter(a => a.auto), mine = albs.filter(a => !a.auto);
-  const rows = [];
-  if (smart.length) rows.push(smartSection(smart));
-  const yh = el("h2", "albums-h", "Your Albums");
-  rows.push(yh);
-  if (!mine.length) rows.push(el("p", "albums-empty", "Albums you make show up here. Select photos and choose Add to album, or use + New album."));
-  rows.push(...mine.map(a => {
+  const mineCards = () => mine.map(a => {
     const cardEl = el("a", "fcard"), cv = el("div", "cv");
     cardEl.href = albHref(a.id);
     if (a.cover) {
@@ -119,8 +115,20 @@ function drawAlbums(r, D) {
     const meta = a.n ? [`${fmtN(a.n)} item${a.n === 1 ? "" : "s"}`, span(a)].filter(Boolean).join(" · ") : "Empty album";
     cardEl.append(cv, el("b", null, a.name), el("small", null, meta));
     return cardEl;
-  }));
-  cards.replaceChildren(...rows);
+  });
+  // Your own albums first (smart_albums.js draws both parts).
+  const mineSection = grid => {
+    const s = albSection({ id: "mine", title: "My albums", tag: "h2", cards: mineCards(), grid, extra: createBtn, all: () => {
+      ALB_MINE_ALL = !grid;
+      const n = mineSection(!grid);
+      s.replaceWith(n);
+      n.querySelector(".asec-all").focus({ preventScroll: true });
+    } });
+    s.classList.add("mine");
+    if (!mine.length) s.append(el("p", "albums-empty", "Albums you make show up here. Select photos and choose Add to album, or use + New album."));
+    return s;
+  };
+  cards.replaceChildren(mineSection(ALB_MINE_ALL && mine.length > 0), ...(smart.length ? [smartSection(smart)] : []));
 }
 
 function albCreatePrompt(seedIds) {
