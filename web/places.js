@@ -211,7 +211,7 @@ function plFit(r, sum, cities) {
   const w = M.cv.clientWidth || 600, h = M.cv.clientHeight || 360;
   const span = Math.max((x1 - x0) / (w / PL_TILE), (y1 - y0) / (h / PL_TILE), 1e-6);
   // world size in px = PL_TILE * 2^z; fit the box with a margin, never past city level for a single spot
-  M.z = Math.max(0, Math.min(r.city || cities?.size === 1 ? 11 : 14, Math.log2(0.7 / span)));
+  M.z = Math.max(0, Math.min(r.area ? 16 : r.city || cities?.size === 1 ? 11 : 14, Math.log2(0.7 / span)));
 }
 
 const plScale = () => PL_TILE * 2 ** PL.map.z;     // world (0..1) → CSS px
@@ -302,22 +302,12 @@ function plGestures(cv) {
 }
 
 function plClick(px, py) {
+  // Opens the pin's own area: its photos in the grid, and the map closer in, where the pin splits into smaller ones.
   const M = PL.map;
-  const c = M.clusters.find(c => Math.hypot(c.sx - px, c.sy - py) <= c.r);
+  const c = [...M.clusters].reverse().find(c => Math.hypot(c.sx - px, c.sy - py) <= c.r);   // the pin drawn on top
   if (!c) return;
-  // Several spots in one pin and room to zoom: zoom to them. One spot (or the deepest zoom): open its photos.
-  const spread = (c.x1 - c.x0) * plScale() > 4 || (c.y1 - c.y0) * plScale() > 4;
-  if (spread && M.z < PL_MAX_Z - 1) {
-    M.cx = (c.x0 + c.x1) / 2;
-    M.cy = (c.y0 + c.y1) / 2;
-    const w = M.cv.clientWidth, h = M.cv.clientHeight;
-    const need = Math.max((c.x1 - c.x0) / (w * 0.6), (c.y1 - c.y0) / (h * 0.6), 1e-9);
-    M.z = Math.max(M.z + 1, Math.min(PL_MAX_Z, Math.log2(1 / (need * PL_TILE))));
-    plDraw();
-    return;
-  }
-  const pad = 0.0005;
-  const b = [plLat(c.y1 + pad), plLat(c.y0 - pad), plWrap(plLon(c.x0 - pad)), plWrap(plLon(c.x1 + pad))];
+  const pad = 0.00001;                               // degrees (~1 m): points are rounded to 5 decimals
+  const b = [plLat(c.y1) - pad, plLat(c.y0) + pad, plWrap(plLon(c.x0) - pad), plWrap(plLon(c.x1) + pad)];
   location.hash = `#places/@${b.map(x => x.toFixed(5)).join(",")}`;
 }
 
