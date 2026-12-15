@@ -34,6 +34,7 @@ if (topHeader) new ResizeObserver(() => {
 }).observe(topHeader);
 
 /* ---------- routing: #  = all photos, #folders[/path] = folder browser, #trash,
+   #cleanup = "Clean up": goes to the first similar set, or whatever waits (the #organised… pages below are its parts)
    #organised[/path] | #organised-check | #organised-day[/YYYY-MM-DD] | #organised-dupes | #organised-similar[/path] | #organised-similar-all[/group] | #organised-undated | #organised-empty = proposed organised/ (organised.js) ---------- */
 // Library root and upload folder: the server writes them into the page (config.json "lib_dir", "inbox_dir"),
 // so they are known before the first route().
@@ -79,6 +80,7 @@ function route(hash = location.hash) {           // a link's hash too: the hover
   if (h === "personal") return { view: "personal" };                   // password-locked (personal.js), Mac + Admin
   if (h === "vaults") return { view: "vaults", folder: "VLT" };        // Vaults & Mirrors (vaults.js, desktop only)
   if (h === "settings") return { view: "settings", folder: "STG" };    // Settings (settings.js, desktop only)
+  if (h === "cleanup") return { view: "organised", mode: "start", folder: ORG_ROOT + ":start" };   // goes on to what waits (orgNormalise)
   if (h === "organised" || h.startsWith("organised/")) return { view: "organised", mode: "tree", opath: h.slice(10), folder: ORG_ROOT + (h.length > 10 ? h.slice(9) : "") };
   if (h === "organised-check") return { view: "organised", mode: "check", folder: ORG_ROOT + ":check" };
   if (h === "organised-empty") return { view: "organised", mode: "empty", folder: ORG_ROOT + ":empty" };
@@ -196,7 +198,8 @@ function vcWarm() {
       // Places and Organised the same way, one after another so they don't crowd out a click. Desktop only:
       // the phone would download the map data for nothing.
       if (!document.hidden && document.body.classList.contains("desk")) ["/api/folders", "/api/places", "/api/organised"].reduce(
-        (p, u) => p.then(() => (u !== "/api/folders" || !FOLDERS) && fetch(u)).catch(() => {}), Promise.resolve());
+        (p, u) => p.then(() => (u !== "/api/folders" || !FOLDERS) && fetch(u))
+          .then(res => u === "/api/organised" && res?.ok ? res.json().then(orgBadge) : 0).catch(() => {}), Promise.resolve());
       return;
     }
     if (document.hidden) return;
@@ -546,7 +549,7 @@ async function load() {
     if (r.view === "folders" && !FOLDERS) FOLDERS = await (await fetch("/api/folders")).json();
     if (r.view === "organised") {
       await loadOrg(curKey === null || !String(curKey).startsWith("#organised"));   // fresh on entering the tab
-      if (orgNormalise(r)) return;                                                   // e.g. #organised-day → latest day
+      if (await orgNormalise(r)) return;                                                   // e.g. #organised-day → latest day
     }
     D = await vcData(r, !moving);                      // reloading the view on screen always asks the server
   } finally {

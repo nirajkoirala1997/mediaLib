@@ -657,6 +657,14 @@ def for_review(db, keys):
     return out
 
 
+def open_count(db):
+    """How many folders wait for a yes or no in Clean up › Occasions."""
+    if not _has(db, "event_occasion"):
+        return 0
+    return db.execute("""SELECT count(*) FROM event_occasion e WHERE e.state = 'suggested' AND e.status = 'labelled'
+                         AND EXISTS (SELECT 1 FROM proposal p WHERE p.key = e.key)""").fetchone()[0]
+
+
 def listing(db, per_folder=24):
     """Every folder with something to show (a suggestion, or a label you accepted or edited), approved folders too,
     columnar like /api/organised/dupes: p = section index into `secs`, up to `per_folder` photos each."""

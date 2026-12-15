@@ -2,14 +2,17 @@
 not just the ones in an Organise proposal (review.similar), and a compare view for one set.
 
   GET /api/similar[?gid=N]     sets (or the one set N), newest first, each set's sharpest photo first (b = 1),
-                               columnar like review.similar
+                               columnar like review.similar; sets you chose to keep whole are left out (unless asked for by id)
+  GET /api/similar?gids=1      only the group ids of those sets, in the same order: Clean up steps through them
   GET /api/similar/<group id>  one set with what the compare view shows: size, resolution, sharpness, face score, folder
+  POST /api/similar/keep       {ids} "Keep all": these photos are no set to sort; {undo: keep id} takes it back
 
 Photos only: a video's thumbnail is one frame, too weak to call two clips alike. Nothing here deletes anything:
 the page sends the ones you don't keep to POST /api/trash (organize.trash: companions ride along, hand-made folders
 need confirming).
 """
 import posixpath
+import time
 
 from . import face_quality
 from .organize import VISIBLE, live_paired
@@ -43,10 +46,45 @@ def _sets(rows):
     return sets
 
 
+def _settled(db):
+    """is_settled(set): one "Keep all" decision covers every photo of it."""
+    by = {}
+    for k, h in db.execute("SELECT keep_id, content_hash FROM similar_keep"):
+        by.setdefault(h, set()).add(k)
+    return lambda v: bool(by) and bool(set.intersection(*(by.get(r["content_hash"], set()) for r in v)))
+
+
+def open_sets(db):
+    done = _settled(db)
+    return [v for v in _sets(_rows(db)) if not done(v)]
+
+
+def open_gids(db):
+    return [v[0]["group_id"] for v in open_sets(db)]
+
+
+def keep(db, ids):
+    """Remember that these photos (a whole set, as the page showed it) all stay."""
+    hashes = {r[0] for i in set(ids) for r in db.execute(
+        f"SELECT content_hash FROM media WHERE id = ? AND content_hash IS NOT NULL AND {VISIBLE}", (i,))}
+    if len(set(ids)) < 2 or not hashes:
+        raise ValueError("ids: the photos of one set")
+    with db:
+        k = db.execute("SELECT coalesce(max(keep_id), 0) + 1 FROM similar_keep").fetchone()[0]
+        db.executemany("INSERT INTO similar_keep(keep_id, content_hash, at) VALUES (?, ?, ?)",
+                       [(k, h, int(time.time() * 1000)) for h in hashes])
+    return {"keep": k}
+
+
+def unkeep(db, keep_id):
+    with db:
+        return {"undone": db.execute("DELETE FROM similar_keep WHERE keep_id = ?", (keep_id,)).rowcount}
+
+
 def all_sets(db, gid=None):
     """Every similar set the library holds (or only set `gid`). Columnar like review.similar(): p = set index into
     `sets`."""
-    sets = _sets(_rows(db, gid))
+    sets = _sets(_rows(db, gid)) if gid is not None else open_sets(db)
     out = {k: [] for k in ("id", "h", "t", "v", "d", "ok", "l", "p", "b")}
     for k, v in enumerate(sets):
         for j, r in enumerate(v):

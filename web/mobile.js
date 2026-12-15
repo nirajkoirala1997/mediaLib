@@ -48,7 +48,7 @@ const mIsExpired = (status, header) => status === 401 && header === "expired";
 }
 const M_COLS = [2, 7];                                   // pinch range (2.7b steps through it)
 const M_TITLES = { photos: "Photos", search: "Search", favourites: "Favourites", albums: "Albums", people: "People", places: "Places",
-                   memories: "Memories", folders: "Folders", organised: "Organised", trash: "Trash", hidden: "Hidden", personal: "Personal", library: "More", pp: "Places & People", unreadable: "Can't be read" };
+                   memories: "Memories", folders: "Folders", organised: "Clean up", trash: "Trash", hidden: "Hidden", personal: "Personal", library: "More", pp: "Places & People", unreadable: "Can't be read" };
 // Bottom tabs (P4.A1): Photos · Albums · Places & People · Favourites · More. More holds the #library hub and
 // every view it opens (photos.js HUB_KIDS, Folders too).
 const M_PP = new Set(["pp", "people", "places"]);
@@ -152,7 +152,7 @@ searchBox.addEventListener("keydown", e => {
 searchForm.addEventListener("submit", () => mSearch(false));         // close the sheet; photos.js routes the query
 
 /* ---------- the phone's hub pages, both in #m-hub ----------
-   More (#library): quick tiles (Folders, Memories, Organised, Hidden, Personal, Trash, Theme), then Memories & trips.
+   More (#library): quick tiles (Folders, Memories, Hidden, Personal, Trash, Theme), then Memories & trips.
    Places & People (#pp): a People row and a Places row, each with View all. */
 const mHub = $("#m-hub");
 const mJSON = u => fetch(u).then(r => r.ok ? r.json() : null).catch(() => null);
@@ -200,7 +200,7 @@ async function mHubDraw() {
   const themeTile = mHubTile("#", "theme", "Theme", THEMES.find(t => t[0] === document.documentElement.dataset.theme)?.[1] || "Colours");
   themeTile.setAttribute("aria-haspopup", "menu");
   themeTile.onclick = e => { e.preventDefault(); themeMenu(themeTile); };
-  // P4.A3: no Organised tile: sorting folders, duplicates and Inbox review are computer work.
+  // P4.A3: no Clean up tile: sorting folders, duplicates and Inbox review are computer work.
   quick.append(mHubTile("#folders", "folder", "Folders", "As on the disk"), memTile, hidTile, perTile, trashTile, themeTile);
   const [memSec, memRow] = mHubSection("Memories & trips", "#memories", "hub-mem");
   mHub.replaceChildren(quick, memSec);
