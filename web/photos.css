@@ -235,9 +235,9 @@ body.dragging .crumbs a { outline: 1px dashed var(--chip-border); outline-offset
 /* ---------- date scrubber ---------- */
 #scrub { position: fixed; top: calc(var(--top) + 8px); bottom: 8px; right: 0; width: 44px; z-index: var(--z-sticky);
   cursor: ns-resize; touch-action: none; user-select: none; }
-#scrub .marks span { position: absolute; right: 8px; font-size: 10.5px; font-weight: 600; color: var(--faint);
+#scrub .marks span { position: absolute; right: 19px; font-size: 10.5px; font-weight: 600; color: var(--faint);
   transform: translateY(-50%); font-variant-numeric: tabular-nums; }
-#scrub .pos { position: absolute; right: 4px; width: 20px; height: 2px; border-radius: 1px; background: var(--accent); top: 0; }
+#scrub .pos { position: absolute; right: 3px; width: 12px; height: 2px; border-radius: 1px; background: var(--accent); top: 0; }
 #scrub .tip { position: absolute; right: 48px; padding: 5px 10px; border-radius: 999px; white-space: nowrap; font-size: 12.5px;
   font-weight: 600; background: var(--toast-bg); color: var(--toast-fg); transform: translateY(-50%); pointer-events: none; }
 
@@ -998,14 +998,80 @@ body.desk:not(.side-open) .sb-lib #rescan .ic { margin: 0; }
 body.desk header.topbar { left: var(--side); right: 0; height: var(--top-h, 56px); min-height: 0; padding: 0 16px 0 14px; gap: 14px;
   flex-wrap: nowrap; align-items: center; }
 body.desk header.topbar::after { display: none; }
-body.desk .tb-left, body.desk .tb-right { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; }
+body.desk .tb-right { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; }
 body.desk .tb-right { gap: 6px; margin-left: auto; }   /* pinned to the right edge whatever the search's max-width leaves */
-body.desk .filters { flex-wrap: nowrap; gap: 6px; }
 body.desk #count { flex: none; }
-body.desk header.topbar > #searchform { order: 0; flex: 1 1 0; min-width: 150px; max-width: 520px; margin: 0; justify-content: flex-end; flex-wrap: nowrap; }
-body.desk #search { flex: 1 1 0; min-width: 60px; max-width: none; }
 body.desk #smodel { max-width: 130px; min-width: 0; }
-body.desk #sdates { flex: none; }
+
+/* Search: a 36px icon at rest; .open grows it over .tb-rest (count, chips) up to the right-hand buttons.
+   The closed box clips its field but keeps it focusable, so "/" and Tab open it (topbar.js). */
+body.desk header.topbar { --tb: 36px; --tb-r: 12px; }
+body.desk .tb-main { position: relative; flex: 1 1 0; min-width: 0; height: var(--tb); }
+body.desk #searchform { position: absolute; inset: 0 auto 0 0; z-index: 2; display: block; width: var(--tb); min-width: 0; margin: 0;
+  transition: width var(--dur-4) cubic-bezier(0.16, 1, 0.3, 1); }
+body.desk #searchform.open { width: 100%; }
+body.desk .sf-box { display: flex; align-items: center; gap: 6px; height: 100%; box-sizing: border-box; overflow: clip; border-radius: var(--tb-r);
+  border: 1px solid var(--chip-border); background: var(--surface); transition: border-color var(--dur-2) ease; }
+body.desk #searchform:not(.open) .sf-box:hover, body.desk #searchform.open:focus-within .sf-box { border-color: var(--faint); }
+body.desk .sf-ic { display: grid; place-items: center; flex: none; width: 34px; height: 34px; padding: 0; border: 0; background: none; color: var(--ink-2); cursor: pointer; }
+body.desk .sf-ic .ic { width: 17px; height: 17px; }
+body.desk #search { flex: 1 1 0; min-width: 0; max-width: none; height: 100%; padding: 0; border: 0; border-radius: 0; background: none; outline: none; box-shadow: none; font-size: 14px; }
+body.desk .sf-key { flex: none; padding: 1px 7px; border-radius: 6px; border: 1px solid var(--chip-border); color: var(--faint); font: 11.5px var(--font); }
+body.desk #search:focus ~ .sf-key, body.desk #search[hidden] ~ .sf-key { display: none; }
+body.desk #search[hidden] ~ #sdates { margin-left: auto; }
+body.desk #searchform > .sf-box > :not(.sf-ic) { transition: opacity var(--dur-2) ease; }
+body.desk #searchform:not(.open) > .sf-box > :not(.sf-ic) { opacity: 0; pointer-events: none; }
+body.desk .sf-filters { display: inline-flex; align-items: center; gap: 6px; flex: none; max-width: none; height: 28px; margin-right: 3px; padding: 0 10px; border: 0; border-radius: 9px;
+  background: none; color: var(--ink-2); font: 500 13px var(--font); cursor: pointer; }
+body.desk .sf-filters[hidden] { display: none; }
+body.desk .sf-filters .ic { width: 16px; height: 16px; }
+body.desk .sf-filters:hover, body.desk .sf-filters[aria-expanded=true] { background: var(--hover); color: var(--ink); }
+
+body.desk .tb-rest { display: flex; align-items: center; gap: 8px; height: 100%; margin-left: calc(var(--tb) + 10px); min-width: 0; overflow: clip; overflow-clip-margin: 4px;
+  transition: opacity var(--dur-2) ease, visibility 0s; }
+body.desk #searchform.open + .tb-rest { opacity: 0; visibility: hidden; transition: opacity var(--dur-1) ease, visibility 0s var(--dur-1); }
+body.desk .tb-rest > * { flex: none; }
+body.desk .tb-chips { display: flex; gap: 6px; }
+body.desk .tb-chips:empty { display: none; }
+body.desk .tb-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 11px; border-radius: 9px; border: 1px solid var(--accent);
+  background: var(--accent-tint); color: var(--ink); font: 500 13px var(--font); white-space: nowrap; cursor: pointer; }
+body.desk .tb-chip span { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+body.desk .tb-chip .ic { width: 13px; height: 13px; opacity: .7; }
+body.desk .tb-chip:hover .ic { opacity: 1; }
+body.desk .tb-chips .few, body.desk .tb-chips.tight .one { display: none; }
+body.desk .tb-chips.tight .few { display: inline-flex; padding: 0 11px; }
+
+/* The Filters panel, under the right end of the open search field. */
+body.desk #spanel { min-width: 372px; gap: 12px; }
+body.desk #filters { display: grid; gap: 12px; }
+body.desk #filters[hidden] { display: none; }
+.sp-row { display: grid; grid-template-columns: 46px 1fr; align-items: center; }
+.sp-h { font-size: 12.5px; font-weight: 600; color: var(--ink-3); }
+.sp-seg { display: flex; gap: 4px; }
+.sp-seg button { flex: 1; height: 32px; padding: 0 8px; border-radius: 9px; border: 1px solid var(--chip-border); background: var(--surface); color: var(--ink-2);
+  font: 500 13px var(--font); cursor: pointer; }
+.sp-seg button:hover { color: var(--ink); border-color: var(--faint); }
+.sp-seg button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-tint); color: var(--ink); }
+.sp-dates { display: flex; align-items: center; gap: 6px; }
+.sp-dates input { flex: 1; min-width: 0; }
+.sp-dates i { color: var(--faint); font-style: normal; }
+body.desk #spanel #fclear { justify-self: end; }
+body.desk #spanel #fclear[hidden] { display: none; }
+
+/* Right side: one joined zoom control, the sun/moon, then Upload with its label. All 36px. */
+body.desk .tb-right .mx-icon { width: var(--tb); height: var(--tb); border-radius: var(--tb-r); }
+body.desk .tb-zoom { display: flex; }
+body.desk .tb-zoom #zout { border-radius: var(--tb-r) 0 0 var(--tb-r); }
+body.desk .tb-zoom #zin { border-radius: 0 var(--tb-r) var(--tb-r) 0; margin-left: -1px; }
+body.desk .tb-right #upload:not(.up-busy, .up-done, .up-warn) { display: inline-flex; align-items: center; justify-content: center; gap: 7px; width: auto; padding: 0 14px 0 11px; }
+body.desk .ub-lbl { font: 600 13.5px var(--font); }
+body.desk #upload:is(.up-busy, .up-done, .up-warn) .ub-lbl { display: none; }   /* in flight it is the round progress ring */
+@media (max-width: 1000px) {
+  body.desk .ub-lbl { display: none; }
+  body.desk .tb-right #upload:not(.up-busy, .up-done, .up-warn) { width: var(--tb); padding: 0; }
+}
+@media (max-width: 760px) { body.desk .tb-rest:has(.tb-chip) #count { display: none; } }
+@media (prefers-reduced-motion: reduce) { body.desk #searchform, body.desk #searchform * { transition: none; } }
 
 /* Selection bar: covers the top bar, never the sidebar. A narrow window scrolls it sideways instead of wrapping. */
 body.desk .selbar { left: var(--side); flex-wrap: nowrap; padding: 0 16px 0 14px; overflow-x: auto; scrollbar-width: none; }
@@ -1084,12 +1150,14 @@ body.desk .sb-views a { flex: none; }   /* rows keep their height; the list scro
 :root[data-surface="glass"] body.desk .sidebar .mx-logo { font-size: 17px; font-weight: 600; }
 
 /* Top bar controls: soft glass chips; the count reads as a quiet label; Upload is the one solid accent button. */
-:root[data-surface="glass"] body.desk header.topbar .mx-icon { border-radius: 12px; }
-:root[data-surface="glass"] body.desk #search { border-radius: 12px; background: var(--surface); border-color: var(--glass-edge); }
+:root[data-surface="glass"] body.desk .sf-box { border-color: var(--glass-edge); }
 :root[data-surface="glass"] body.desk #count { border: 0; padding: 0 4px; color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
-:root[data-surface="glass"] body.desk #upload { width: 38px; height: 38px; border-radius: 13px; background: var(--primary-bg); color: var(--primary-fg);
+:root[data-surface="glass"] body.desk #upload { background: var(--primary-bg); color: var(--primary-fg);
   border-color: transparent; box-shadow: inset 0 1px 0 #ffffff59; }
 :root[data-surface="glass"] body.desk #upload:hover { background: var(--primary-hover); }
+/* In flight: a round progress ring on a quiet ground, so the arrow and ring stay readable on every theme. */
+:root body.desk .tb-right #upload:is(.up-busy, .up-done, .up-warn) { border-radius: 50%; background: var(--surface); box-shadow: none; }
+:root body.desk .tb-right #upload.up-done { background: var(--accent-tint); }
 
 /* Cards that scroll: glass faked with a gradient and a lit rim, never a live blur. Photos stay untinted. */
 :root[data-surface="glass"] .fcard .cv { box-shadow: var(--shadow); }
