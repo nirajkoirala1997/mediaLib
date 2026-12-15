@@ -24,7 +24,6 @@ const SHORTCUTS = [
     ["0 – 5", "Star rating"],
     ["R", "Rotate right"],
     ["⇧R or L", "Rotate left"],
-    ["W", "Who is this?"],
     ["M", "Move to…"],
     ["TRASH", "Move to Trash"],
   ]],

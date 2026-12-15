@@ -2142,7 +2142,7 @@ async function faceSave(f, i, to, rethrow = false) {
   });
 }
 
-/* The viewer's "Who is this?" button: opens Info at the faces (or says there are none). */
+/* "Who is this?" in the phone's Options: opens Info at the faces (or says there are none). On the desktop Info is enough. */
 function showFaces() {
   if (LB.i < 0) return;
   if (!LB.faces?.length) return toast(S.D.v[LB.i] ? "Faces are found in photos only" : "No faces found in this photo");
@@ -2498,7 +2498,6 @@ document.addEventListener("keydown", e => {
     else if (e.key.toLowerCase() === "z") setLBZoom(!LB.zoom);
     else if (e.key === "r" && !S.D.v[LB.i]) rotateCurrent(90);                       // r: Rotate Right
     else if ((e.key === "R" || e.key === "l") && !S.D.v[LB.i]) rotateCurrent(-90);  // ⇧R or l: Rotate Left
-    else if (e.key === "w") showFaces();                                             // w: Who is this?
     else if (e.key.toLowerCase() === "s") toggleSlideshow();
     else if (e.key.toLowerCase() === "f") setRate({ favourite: S.D.f?.[LB.i] ? 0 : 1 });
     else if (e.key >= "0" && e.key <= "5") setRate({ rating: +e.key });

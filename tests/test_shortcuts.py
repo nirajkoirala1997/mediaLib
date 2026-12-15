@@ -28,7 +28,6 @@ HANDLED = {
     ("Viewer", "0 – 5"): ("photos.js", 'e.key >= "0" && e.key <= "5"'),
     ("Viewer", "R"): ("photos.js", 'e.key === "r" && !S.D.v[LB.i]) rotateCurrent(90)'),
     ("Viewer", "⇧R or L"): ("photos.js", '(e.key === "R" || e.key === "l")'),
-    ("Viewer", "W"): ("photos.js", 'e.key === "w") showFaces()'),
     ("Viewer", "M"): ("organize.js", 'e.key.toLowerCase() === "m" && !mod && !readOnly()) { e.preventDefault(); e.stopImmediatePropagation(); openPicker([S.D.id[LB.i]])'),
     ("Viewer", "TRASH"): ("organize.js", "!LB.el.hidden ? [S.D.id[LB.i]]"),
     ("Videos in the viewer", "Space"): ("photos.js", 'if (vid) vid.paused ? vid.play()'),
