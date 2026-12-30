@@ -198,6 +198,7 @@ async function mHubDraw() {
   const perTile = mHubTile("#personal", "lock", "Personal", pst?.unlocked ? mCount(pst.count, "Unlocked") : "Locked", "admin-only");
   // Theme: the full list (the top bar's ☀/🌙 only flips day and night).
   const themeTile = mHubTile("#", "theme", "Theme", THEMES.find(t => t[0] === document.documentElement.dataset.theme)?.[1] || "Colours");
+  themeTile.classList.add("hub-theme");
   themeTile.setAttribute("aria-haspopup", "menu");
   themeTile.onclick = e => { e.preventDefault(); themeMenu(themeTile); };
   // P4.A3: no Clean up tile: sorting folders, duplicates and Inbox review are computer work.

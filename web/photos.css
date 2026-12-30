@@ -1338,3 +1338,37 @@ body.mobile .pl-tools { top: 8px; right: 8px; }
 .lb-face.hot { outline: 2px solid var(--accent); outline-offset: 1px; }
 .lightbox .media.zoomed .lb-box span { display: none; }   /* labels would scale up with the zoom */
 @media (prefers-reduced-motion: reduce) { .lb-box span { transition: none; } }
+
+/* Display typography stays out of controls, metadata and the photo viewer. */
+:root:is([data-theme^="analog-"], [data-theme^="cafe-"]) :is(#fold .crumbs, #fold .fcard b, .sidebar .mx-logo) {
+  font-family: var(--display-font); font-weight: 700; letter-spacing: -.018em;
+}
+:root:is([data-theme^="analog-"], [data-theme^="cafe-"]) body.desk #fold .crumbs { font-size: 32px; margin-bottom: 9px; }
+:root:is([data-theme^="analog-"], [data-theme^="cafe-"]) body.desk .sidebar .mx-logo { font-size: 21px; }
+:root:is([data-theme^="analog-"], [data-theme^="cafe-"]) #fold .fcard b { font-size: var(--album-size); }
+:root[data-theme^="analog-"][data-surface="glass"] body.desk :is(.sidebar, header.topbar, .sb-views a, #upload, .mx-logo i) {
+  border-radius: 6px;
+}
+:root[data-theme^="analog-"] #fold .fcard .cv {
+  border: 6px solid var(--print-edge); border-radius: 2px; box-shadow: 0 2px 5px #29191140;
+}
+:root[data-theme^="analog-"] #fold .fcard .cv .badge {
+  background: var(--print-label); color: var(--print-ink); border: 0; border-radius: 1px;
+  font: 600 10px Menlo, monospace; letter-spacing: .04em; text-transform: uppercase; padding: 4px 6px;
+}
+:root[data-theme^="analog-"] #fold .mem-note {
+  font: 11px Menlo, monospace; text-transform: uppercase; letter-spacing: .08em; color: var(--accent);
+}
+:root[data-theme^="cafe-"] #fold .fcard .cv .badge { background: #762020; color: white; border: none; }
+.th-pop button.th-flip { color: var(--accent); font-weight: 600; border-top: 1px solid var(--border); }
+.th-pop button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* Keep the image dominant on narrow cards and the date stamp inside the print. */
+:root[data-theme^="analog-"] body.mobile #fold .fcard .cv { border-width: 3px; }
+:root[data-theme^="analog-"] body.mobile #fold .fcard .cv .badge {
+  top: 5px; right: 5px; max-width: calc(100% - 10px); padding: 3px 4px;
+  font-size: 10px; letter-spacing: 0; text-transform: none;
+}
+:root:is([data-theme^="analog-"], [data-theme^="cafe-"]) body.mobile #fold .fcard b {
+  font-size: min(var(--album-size), 15px);
+}

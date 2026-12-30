@@ -1,9 +1,9 @@
-/* Themes. Five photo-first canvases, picked from the theme menu and kept in localStorage.theme:
-   dark (Midnight), oled (Obsidian), light (Daylight), warm (Warm Paper), slate (Nordic Slate).
+/* Themes. Photo-first canvases, picked from the theme menu and kept in localStorage.theme:
+   See themeboot.js for light/dark pairs.
    Every coloured fill comes with its own text colour (…-bg / …-fg); never paint text with --paper. */
 
-/* ---------- Midnight (default) ---------- */
-:root, :root[data-theme="dark"] {
+/* ---------- Shared fallback tokens ---------- */
+:root {
   color-scheme: dark;
   --paper: #121215;
   --surface: #1b1b20;
@@ -95,8 +95,9 @@
   --swatch: #000000;
   --swatch-2: #f4f4f6;
 }
-/* ---------- Daylight: gallery white ---------- */
-:root[data-theme="light"] {
+/* ---------- Shared light controls for Obsidian and Nordic Slate ---------- */
+:root[data-theme="oled-day"],
+:root[data-theme="slate-day"] {
   color-scheme: light;
   --paper: #ffffff;
   --surface: #ffffff;
@@ -142,54 +143,6 @@
   --shadow-lift: 0 2px 4px #1414140f, 0 10px 26px #1414141a;
   --swatch: #ffffff;
   --swatch-2: #1a5fd0;
-}
-/* ---------- Warm Paper: archival stone, print-like ---------- */
-:root[data-theme="warm"] {
-  color-scheme: light;
-  --paper: #efe9de;
-  --surface: #f8f4ec;
-  --raised: #faf7f1;
-  --hover: #e5ddce;
-  --hair: #ddd4c3;
-  --border: #d2c7b2;
-  --chip-border: #c6b9a1;
-  --track: #e4dccc;
-  --ink: #29241c;
-  --ink-2: #463e32;
-  --ink-3: #5a5142;
-  --faint: #6a604e;
-  --accent: #4a5d24;
-  --accent-tint: #e1e3cc;
-  --primary-bg: #4a5d24;
-  --primary-fg: #fbf8f1;
-  --primary-hover: #3f501e;
-  --sel-bg: #4a5d24;
-  --sel-fg: #fbf8f1;
-  --sel-tint: #e3e2cd;
-  --danger: #a5301f;
-  --danger-bg: #a5301f;
-  --danger-fg: #fbf8f1;
-  --danger-hover: #902718;
-  --chip-on-bg: #29241c;
-  --chip-on-fg: #f8f4ec;
-  --toast-bg: #29241c;
-  --toast-fg: #f8f4ec;
-  --lb-bg: #e9e2d5;
-  --lb-surface: #faf7f1d9;
-  --lb-surface-hover: #faf7f1;
-  --lb-border: #29241c24;
-  --lb-fg: #29241c;
-  --lb-muted: #5f5545;
-  --lb-panel: #f8f4ec;
-  --lb-on-bg: #29241c;
-  --lb-on-fg: #f8f4ec;
-  --fav: #c2304a;
-  --star: #b7790a;
-  --scrim: #29241c66;
-  --shadow: 0 1px 2px #29241c0d, 0 4px 14px #29241c14;
-  --shadow-lift: 0 2px 4px #29241c12, 0 10px 26px #29241c1f;
-  --swatch: #efe9de;
-  --swatch-2: #4a5d24;
 }
 /* ---------- Nordic Slate: cool blue-grey dark ---------- */
 :root[data-theme="slate"] {
@@ -241,7 +194,9 @@
    colours are judged against nothing tinted. Glass tokens: --glass-bg (the pane), --glass-hi (the sheen at the
    top-left), --glass-top (the lit top edge), --glass-rim (the inner rim), --glass-edge (the outer hairline). */
 @font-face { font-family: "Outfit"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("/web/outfit.woff2") format("woff2"); }
-:root[data-theme="oasis-dusk"] {
+:root[data-theme="oasis-dusk"],
+:root[data-theme="analog-dusk"],
+:root[data-theme="cafe-dusk"] {
   color-scheme: dark;
   --paper: #1c1b15;
   --surface: #ffffff0f;
@@ -308,7 +263,9 @@
     radial-gradient(120% 90% at 50% 50%, #2e2b1f 0%, #14130d 100%);
   --font: "Outfit", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
 }
-:root[data-theme="oasis-day"] {
+:root[data-theme="oasis-day"],
+:root[data-theme="analog-day"],
+:root[data-theme="cafe-day"] {
   color-scheme: light;
   --paper: #ece7db;
   --surface: #ffffff8c;
@@ -438,3 +395,62 @@ button, a { transition: background-color var(--dur-1) ease, color var(--dur-1) e
 @keyframes mx-fade { from { opacity: 0; } }
 @keyframes mx-draw { to { stroke-dashoffset: 0; } }
 .mx-rise { animation: mx-rise var(--dur-4) var(--ease) backwards; animation-delay: calc(min(var(--i, 0), 12) * var(--stagger)); }
+
+/* Companion palettes inherit the neutral day or night controls. */
+:root[data-theme="oled-day"] {
+  --accent: #111; --primary-fg: #fff; --primary-hover: #333;
+}
+:root[data-theme="slate-day"] {
+  --paper: #e8f0f5; --surface: #f5faff; --ink: #142a38; --ink-2: #294450;
+  --accent: #21627a; --primary-fg: #fff; --primary-hover: #174d62;
+}
+/* Analog and Café share the glass layout. Only the display type changes. */
+:root[data-theme="analog-day"] {
+  --paper: #efe1ca; --raised: #fff7e9; --ink: #39241c; --ink-2: #533526;
+  --ink-3: #674634; --faint: #745442; --accent: #94351f; --primary-fg: #fff8eb;
+  --primary-hover: #772817; --glass-bg: #f8efdf; --glass-edge: #7c402333;
+  --backdrop: linear-gradient(106deg,#e8d6b9,#f6eddb 46%,#ebd9bf);
+  --glass-shadow: 0 5px 14px #633e1712;
+  --print-edge: #fffaf0; --print-label: #fff6dfed; --print-ink: #732715;
+}
+:root[data-theme="analog-dusk"] {
+  --paper: #1c1512; --raised: #32241e; --ink: #fff1d8; --ink-2: #ecd2b6;
+  --ink-3: #e4c6a7; --faint: #d6bb9e; --accent: #ffab75; --primary-fg: #31170d;
+  --primary-hover: #ffc599; --glass-bg: #34241edb; --glass-edge: #efb37836;
+  --backdrop: radial-gradient(ellipse 85% 85% at 8% 0%,#553226,transparent), linear-gradient(120deg,#2b1c17,#16100f);
+  --glass-shadow: 0 6px 16px #12070259;
+  --print-edge: #594338; --print-label: #28170feb; --print-ink: #ffca94;
+}
+:root[data-theme="cafe-day"] {
+  --paper: #f6dada; --raised: #fffafa; --ink: #11252c; --ink-2: #263c44;
+  --ink-3: #304651; --faint: #375057; --accent: #762020; --primary-fg: #fff;
+  --primary-hover: #611717; --glass-bg: #ffffffe0; --glass-edge: #54242b29;
+  --backdrop: radial-gradient(ellipse 85% 87% at 5% 0%,#eaa0a0,transparent),
+              radial-gradient(ellipse 70% 78% at 99% 56%,#eaa0a0,transparent),#f7f9f6;
+  --glass-shadow: 0 14px 36px -20px #36121a4d;
+}
+:root[data-theme="cafe-dusk"] {
+  --paper: #271415; --raised: #331d20; --ink: #fffcfa; --ink-2: #f8dedd;
+  --ink-3: #e9cccc; --faint: #dfbdbd; --accent: #f69a9a; --primary-fg: #141517;
+  --primary-hover: #ffbaba; --glass-bg: #281515cf; --glass-edge: #fff2;
+  --backdrop: radial-gradient(ellipse 78% 95% at 0% 0%,#792020,transparent),
+              radial-gradient(ellipse 55% 95% at 100% 54%,#551b1b,transparent),#101115;
+}
+:root[data-theme^="analog-"] {
+  --display-font: Baskerville, "Baskerville Old Face", Georgia, serif;
+  --album-size: 17px;
+}
+:root[data-theme^="cafe-"] {
+  --display-font: "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif;
+  --album-size: 15px;
+}
+:root:is([data-theme^="analog-"], [data-theme^="cafe-"],
+         [data-theme="oled-day"], [data-theme="slate-day"]) {
+  --primary-bg: var(--accent); --sel-bg: var(--accent); --sel-fg: var(--primary-fg);
+  --chip-on-bg: var(--accent); --chip-on-fg: var(--primary-fg);
+  --pill-bg: var(--accent); --pill-fg: var(--primary-fg);
+  --tip-bg: var(--accent); --tip-fg: var(--primary-fg);
+  --accent-tint: color-mix(in srgb, var(--accent) 15%, transparent);
+  --sel-tint: var(--accent-tint); --swatch: var(--paper); --swatch-2: var(--accent);
+  --toast-bg: var(--ink); --toast-fg: var(--paper);
+}

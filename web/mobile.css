@@ -380,3 +380,13 @@ body.mobile .picker .pk-hint { display: none; }                      /* keyboard
 /* iOS zooms the whole page into a focused field under 16 px and stays zoomed: the Move sheet then looked wider than
    the screen (P4.A2, iPhone). Every field on the phone is 16 px. */
 body.mobile :is(input:not([type=checkbox]):not([type=radio]), select, textarea) { font-size: 16px !important; }
+
+/* Preserve the title alongside the count and the three 44px actions. */
+:root:is([data-theme^="analog-"], [data-theme^="cafe-"]) .m-title {
+  font-family: var(--display-font);
+  font-size: clamp(18px, 4.9vw, 22px);
+  flex-shrink: 0; max-width: calc(100% - 244px);
+}
+@media (max-width: 420px) {
+  :root:is([data-theme^="analog-"], [data-theme^="cafe-"]) .m-row { gap: 5px; }
+}
