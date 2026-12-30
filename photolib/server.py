@@ -343,11 +343,12 @@ def backup_watch():
 
 
 def warm_pages():
-    """Server start, in the background: build the Albums page (scores, face grouping and all), the Folders list,
+    """Server start, in the background: build the Albums page (scores, face grouping and all), People, the Folders list,
     Places and Organised once, so their first visits are served from the cache. Best effort: a failure only means that visit is slow."""
     def run():
         try:
-            for build in (albums_page, lambda: cached_page("folders", _folders_from_db), places_page, organised_page):
+            for build in (albums_page, lambda: cached_page("people", lambda: people.list_people(db())),
+                          lambda: cached_page("folders", _folders_from_db), places_page, organised_page):
                 try:
                     build()
                 except Exception:
@@ -1592,6 +1593,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(mirror.progress_state())
             if path == "/api/vaults/browse":
                 return self.send_json(browse_folders((parse_qs(urlparse(self.path).query).get("path") or [""])[0]))
+            if path == "/api/upload/progress":
+                # The uploader only needs the in-memory queue, not library-wide counts every 800 ms.
+                return self.send_json({"import": IMPORTER.state.copy() if IMPORTER else None})
             if path == "/api/state":
                 q = lambda s: db().execute(s).fetchone()[0]
                 p_owner = self._personal_owner()
@@ -2272,7 +2276,7 @@ def people_albums_id(album_id):
 
 # What each phone role may do. Anything not listed is a 403. GETs are read only.
 # People, search and face crops were added for the mobile UI's tabs.
-PHONE_GET = re.compile(r"^/(|index\.html|web/[^/.][^/]*|api/(state|timeline|places|places/items|recent|folders|memories|albums|people|search)"
+PHONE_GET = re.compile(r"^/(|index\.html|web/[^/.][^/]*|api/(state|upload/progress|timeline|places|places/items|recent|folders|memories|albums|people|search)"
                        r"|api/(item|albums|people)/\d+|api/albums/(best-\d{4}|occ-[a-z_]+|place-[a-z0-9-]+|lib-[a-z]+|season-[a-z]+|night|family|portraits|gems|grow-\d+|pair-\d+-\d+)|face/\d+\.webp|(thumb|prev)/[0-9a-f]{64}(\.webp)?|original/\d+|video/\d+\.mp4|share/\d+\.jpg)$")
 PHONE_GET_ADMIN = re.compile(r"^/api/(trash|hidden|personal|personal/status|unreadable|similar|similar/\d+|organised|organised/(items|empty|undated|similar|dupes|approvals|tags))$")
 # Database only (ratings, rotation overrides, virtual albums): no file changes.

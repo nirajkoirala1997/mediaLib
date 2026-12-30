@@ -38,9 +38,10 @@ async function upOpen() {
   UP.el.classList.remove("up-pop");
   if (!UP.active && UP.items.length && UP.items.every(it => it.state !== "queued")) upReset();
   if (!upDestIn.value) upDestIn.value = upShort(UP_INBOX);
+  if (UP.phone) return upDraw();
   try {
     await upFolders();
-    const s = await (await fetch("/api/state")).json();
+    const s = await (await fetch("/api/state", { signal: vcTimeout(20000) })).json();
     UP.handmade = s.handmade || [];
   } catch { /* server stopped: the uploads will say so */ }
   const dl = $("#up-dests");
@@ -83,6 +84,8 @@ const upBtn = $("#upload");
 function upMode(m) {
   UP.mode = m;
   UP.el.dataset.mode = m;
+  const body = UP.el.querySelector(".up-progress-body");
+  if (body) body.scrollTop = 0;
   if (m === "setup") { UP.el.classList.remove("up-pop"); if (UP.title) $("#up-title").textContent = UP.title; }
   upRing();
 }
@@ -169,10 +172,11 @@ function upFracs() {                                 // {step: 0..1} across the 
 
 function upSteps() {
   const I = UP.imp, f = upFracs();
-  const n = s => UP.items.filter(it => s.includes(it.state)).length;
-  const sentN = n(["uploaded", "duplicate", "trash", "restored", "refused", "error"]), notSent = n(["cancelled"]);
   const w = Object.keys(f).reduce((a, k) => a + UP_WEIGHT[k], 0);
   UP.pct = Math.max(UP.pct, 100 * Object.keys(f).reduce((a, k) => a + UP_WEIGHT[k] * f[k], 0) / w);
+  if (UP.el.hidden) return upRing();
+  const n = s => UP.items.filter(it => s.includes(it.state)).length;
+  const sentN = n(["uploaded", "duplicate", "trash", "restored", "refused", "error"]), notSent = n(["cancelled"]);
   $("#up-steps").replaceChildren(...Object.keys(f).map(k => {
     const li = el("li", "up-step"), p = f[k];
     const stopped = k === "upload" && UP.cancelled && !UP.active;
@@ -372,6 +376,7 @@ const UP_LABEL = { queued: "Waiting", unpacking: "Unpacking…", uploading: "", 
                    cancelled: "Not sent" };
 
 function upRow(it) {
+  if (UP.mode === "run" && it.state === "uploading") return;   // per-file rows are hidden during the run
   const r = it.row, name = it.sub ? `${it.sub}/${it.file.name}` : it.file.name;
   r.className = `up-row ${it.state}`;
   const state = el("span", "up-state", it.state === "uploading" ? `${Math.round(100 * it.loaded / (it.file.size || 1))}%` : UP_LABEL[it.state]);
@@ -400,6 +405,7 @@ function upRow(it) {
 }
 
 function upDraw() {
+  if (UP.mode === "run" && UP.el.hidden && UP.imp) return upSteps();
   const n = s => UP.items.filter(it => it.state === s).length;
   const total = UP.items.reduce((a, it) => a + it.file.size, 0);
   const sent = UP.items.reduce((a, it) => a + upSent(it), 0);
@@ -448,17 +454,24 @@ function upSend(it, dir, body = it.file, meta = {}, offset = 0) {   // resumable
     if (UP.confirm) q.set("confirm", UP.confirm);
     const x = new XMLHttpRequest();
     UP.xhrs.add(x);
-    const done = r => { UP.xhrs.delete(x); resolve(r); };
+    // Inactivity, not total transfer duration: a large video may legitimately take minutes.
+    let timer, stalled = false;
+    const watch = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => { stalled = true; x.abort(); }, 90000);
+    };
+    const done = r => { clearTimeout(timer); UP.xhrs.delete(x); resolve(r); };
     x.open("POST", `/api/upload?${q}`);
     x.setRequestHeader("X-Photolib-Upload", "1");
-    x.upload.onprogress = e => { it.loaded = offset + e.loaded; upSoon(it); };
+    x.upload.onprogress = e => { watch(); it.loaded = offset + e.loaded; upSoon(it); };
     x.onload = () => {
       let j;
       try { j = JSON.parse(x.responseText); } catch { j = { error: x.responseText || `HTTP ${x.status}` }; }
       done({ status: x.status, j });
     };
     x.onerror = () => done({ status: 0, j: { error: "the connection to the app was lost" } });
-    x.onabort = () => done({ status: 0, aborted: true, j: { error: "cancelled" } });
+    x.onabort = () => done({ status: 0, aborted: !stalled, j: { error: stalled ? "upload stalled" : "cancelled" } });
+    watch();
     x.send(offset ? body.slice(offset) : body);
   });
 }
@@ -466,7 +479,7 @@ function upSend(it, dir, body = it.file, meta = {}, offset = 0) {   // resumable
 async function upResume(it, dir) {                   // bytes of it.uid already on the app, or null if it can't say
   try {
     const r = await fetch(`/api/upload/status?${new URLSearchParams({ dest: dir, upload_id: it.uid })}`,
-      { method: "POST", headers: { "X-Photolib-Upload": "1" } });
+      { method: "POST", headers: { "X-Photolib-Upload": "1" }, signal: vcTimeout(12000) });
     const j = await r.json();
     return r.ok && typeof j.offset === "number" ? j.offset : null;
   } catch { return null; }
@@ -505,13 +518,16 @@ function upDir(dest, sub) {                          // make dest/sub (one level
 }
 
 async function upFolders() {                         // the folder list, fetched again after it was cleared
-  if (!FOLDERS) FOLDERS = await (await fetch("/api/folders")).json();
+  if (!FOLDERS) FOLDERS = await (await fetch("/api/folders", { signal: vcTimeout(30000) })).json();
   return FOLDERS;
 }
 
 async function upStart() {
   const dest = UP.phone ? UP_INBOX : upFull(upDestIn.value);
-  await upFolders();
+  if (dest !== UP_INBOX) {
+    try { await upFolders(); }
+    catch { return toast("Couldn't check the destination. Try Upload again."); }
+  }
   if (!(dest === UP_INBOX || FOLDERS?.[dest] || dest === ROOT_DIR))
     return toast(`There is no folder “${upShort(dest)}”. Pick one from the list, or make it with New folder…`);
   const top = dest.split("/")[1];
@@ -522,7 +538,7 @@ async function upStart() {
     UP.confirm = top;
   }
   let st = null;
-  try { st = (await (await fetch("/api/state")).json()).import; } catch { /* the uploads will say so */ }
+  try { st = (await (await fetch("/api/upload/progress", { signal: vcTimeout(12000) })).json()).import; } catch { /* the uploads will say so */ }
   UP.imp = { base: st?.batches || 0, seen: st?.batches || 0, stages: st?.stages?.length ? st.stages : ["optimise"], stage: "", sd: 0, st: 0, max: {},
              live: 0, events: 0, organised: 0, auto: false, error: "", lost: false, detail: "",
              settledBase: st?.settled || 0, settled: 0, finishedBase: st?.finished || 0, finished: 0,
@@ -531,6 +547,7 @@ async function upStart() {
   UP.title = UP.title || $("#up-title").textContent;
   $("#up-title").textContent = "Uploading";
   upMode("run");
+  if (UP.handheld) vcWarmLists();
   UP.el.hidden = true;                               // fold away: keep browsing while it runs
   upRing();
   upDraw();
@@ -578,13 +595,13 @@ async function upStart() {
   $("#up-title").textContent = stopped ? "Upload stopped" : "Upload finished";
   upMode("done");
   upDraw();
-  if (done) { load(); pollStatus(); }
+  if (done) { vcClear(); load(); pollStatus(); }
   const tap = document.body.classList.contains("mobile") ? "Tap" : "Click";
   if (stopped) toast(`Upload stopped · ${fmtN(done)} uploaded, ${fmtN(UP.items.filter(it => it.state === "cancelled").length)} not sent. ${tap} ! for the summary`);
   else if (UP.el.hidden) toast(done ? `Uploaded ${fmtN(done)}. ${tap} ✓ for the summary` : `Upload finished. ${tap} ✓ for the summary`);
 }
 
-async function upTrack(sending) {                    // follow /api/state "import" until every file sent here is processed
+async function upTrack(sending) {                    // follow the import queue until every file sent here is processed
   const I = UP.imp;
   let sent = false, fails = 0, wait = 800;
   sending.then(() => { sent = true; });
@@ -593,7 +610,7 @@ async function upTrack(sending) {                    // follow /api/state "impor
     await new Promise(r => setTimeout(r, wait));
     let s;
     try {
-      const r = await fetch("/api/state");
+      const r = await fetch("/api/upload/progress", { signal: vcTimeout(12000) });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       s = (await r.json()).import;
     } catch {                                        // one missed poll is not the end: back off and try again
@@ -633,7 +650,10 @@ UP.el.addEventListener("click", async e => {
   const act = e.target.closest("[data-act]")?.dataset.act;
   if (act === "files") $("#up-files").click();
   else if (act === "folder") $("#up-folder").click();
-  else if (act === "go") upStart();
+  else if (act === "go" && !UP.starting && UP.mode === "setup") {
+    UP.starting = true;
+    upStart().finally(() => { UP.starting = false; });
+  }
   else if (act === "min") upHide();
   else if (act === "dismiss") upDismiss();
   else if (act === "stop") {

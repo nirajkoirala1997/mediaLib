@@ -75,13 +75,14 @@ function drawPeople(r, D) {
       : ""));                       // none yet: the empty state below explains why
 
   const out = [], shown = PPL_LIST.filter(p => !p.hidden), hidden = PPL_LIST.filter(p => p.hidden);
-  let unnamedHead = false;
-  if (shown.length > 6) crumbs.append(pplSearch(cards));
-  for (const p of shown) {
-    if (p.auto && !unnamedHead) {
-      unnamedHead = true;
-      out.push(pplHead(`Who is this? ${fmtN(PPL_LIST.filter(q => q.auto).length)} groups of faces, saved once: open one and Rename it`));
-    }
+  const search = shown.length > 6 ? pplSearch(cards) : null;
+  const mobile = document.body.classList.contains("mobile");
+  if (search && mobile) {
+    bar.replaceChildren(search);
+    bar.hidden = false;
+  } else if (search) crumbs.append(search);
+  const unnamed = shown.filter(p => p.auto).length;
+  function personCard(p) {
     const c = el("a", "fcard ppl-card"), cv = el("div", "cv");
     c.href = pplHref(p.id);
     if (p.cover) cv.append(pplFaceImg(pickCover(`person:${p.id}`, p.covers, p.cover)));   // a fresh one per visit
@@ -89,7 +90,34 @@ function drawPeople(r, D) {
       p.suggested ? `${fmtN(p.suggested)} to check` : ""].filter(Boolean).join(" · ");
     c.append(cv, el("b", null, p.name), el("small", null, meta));
     c.dataset.name = p.name.toLowerCase();
-    out.push(c);
+    return c;
+  }
+  // A phone may have thousands of unnamed groups. Search the full list, but only
+  // create the cards needed for the current page. Desktop keeps its existing grid.
+  const more = el("button", "mx-btn small");
+  more.style.gridColumn = "1 / -1";
+  function showPeople(query = "") {
+    const matches = query ? shown.filter(p => p.name.toLowerCase().includes(query)) : shown;
+    let index = 0, unnamedHead = false;
+    function appendPage() {
+      const end = mobile ? Math.min(index + 60, matches.length) : matches.length;
+      const batch = document.createDocumentFragment();
+      for (; index < end; index++) {
+        const p = matches[index];
+        if (p.auto && !unnamedHead && !query) {
+          unnamedHead = true;
+          batch.append(pplHead(`Who is this? ${fmtN(unnamed)} groups of faces, saved once: open one and Rename it`));
+        }
+        batch.append(personCard(p));
+      }
+      more.before(batch);
+      more.hidden = index >= matches.length;
+      more.textContent = `Show more people (${fmtN(matches.length - index)} left)`;
+    }
+    cards.replaceChildren(more, ...out);
+    for (const node of out) node.hidden = !!query;
+    more.onclick = appendPage;
+    appendPage();
   }
   if (hidden.length) {                    // folded away at the end; each one's own page has Unhide
     const d = el("details", "ppl-hidden"), list = el("div", "ppl-hidden-list");
@@ -131,7 +159,8 @@ function drawPeople(r, D) {
       out.push(c);
     }
   }
-  cards.replaceChildren(...out);
+  showPeople();
+  if (mobile && search) search.oninput = () => showPeople(search.value.trim().toLowerCase());
 }
 
 function drawPerson(p, crumbs, cards) {
