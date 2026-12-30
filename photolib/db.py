@@ -260,9 +260,14 @@ def _migrate(con):
     con.execute("CREATE INDEX IF NOT EXISTS media_added ON media(added_ms)")
     if "score" not in {r[1] for r in con.execute("PRAGMA table_info(face)")}:
         con.execute("ALTER TABLE face ADD COLUMN score REAL")
-    if "auto" not in {r[1] for r in con.execute("PRAGMA table_info(person)")}:     # "Unnamed N": a saved group
+    person_cols = {r[1] for r in con.execute("PRAGMA table_info(person)")}
+    # NULL means unset. Explicit Normal and unmuted choices survive a merge.
+    for field, kind in (("relation", "TEXT"), ("closeness", "TEXT"), ("mute_memories", "INTEGER")):
+        if field not in person_cols:
+            con.execute(f"ALTER TABLE person ADD COLUMN {field} {kind}")
+    if "auto" not in person_cols:     # "Unnamed N": a saved group
         con.execute("ALTER TABLE person ADD COLUMN auto INTEGER NOT NULL DEFAULT 0")
-    if "hidden" not in {r[1] for r in con.execute("PRAGMA table_info(person)")}:   # kept off People, its albums, stories
+    if "hidden" not in person_cols:   # kept off People, its albums, stories
         con.execute("ALTER TABLE person ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
     ccols = {r[1] for r in con.execute("PRAGMA table_info(collection)")}
     if "cover_hash" not in ccols:     # P3.2: the album's chosen cover (NULL: the newest photo, as before)

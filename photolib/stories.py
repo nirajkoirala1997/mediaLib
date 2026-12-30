@@ -3,7 +3,7 @@
 Recipes, each skipped cleanly when what it needs isn't there (no CLIP index, no faces, no named people):
   on_this_day  "N years ago": today's date in earlier years (falls back to the same week)
   trip         a past trip or event with a place, highlights spread over its days
-  together     two named people in the same frame ("With Mira & Arjun", or "Family moments")
+  together     two named people in the same frame ("With Mira & Arjun")
   person       one named person through the years
   smiles       CLIP: happy, smiling portraits and selfies, boosted by detected faces
   theme        CLIP: a mood that rotates daily (golden hour, mountains, food, celebrations, night, pets)
@@ -22,7 +22,7 @@ import threading
 
 import numpy as np
 
-from . import categories
+from . import categories, memory_rank, memory_titles
 from .group import MIN_YEAR_MS
 from .organize import VISIBLE, live_paired
 
@@ -80,6 +80,13 @@ def _ago(n):
 
 # ---------- the pool: every photo a story may use ----------
 
+# Exclude every copy of a muted photo, even when only one copy has a face assignment.
+MUTED_HASHES = """(
+    SELECT mm.content_hash FROM person mp JOIN face mf ON mf.person_id = mp.id
+    JOIN media mm ON mm.id = mf.media_id
+    WHERE mp.mute_memories = 1 AND mm.content_hash IS NOT NULL)"""
+
+
 def _pool(db):
     rows = db.execute(f"""
         SELECT id, content_hash, taken_ms, kind, format, width, height, duration_s, camera_make, camera_model,
@@ -87,7 +94,7 @@ def _pool(db):
           SELECT *, {live_paired()} AS paired,
                  row_number() OVER (PARTITION BY content_hash ORDER BY rel_path) AS rn
           FROM media
-          WHERE content_hash IS NOT NULL AND taken_ms IS NOT NULL AND taken_ms >= ? AND {VISIBLE}
+          WHERE content_hash IS NOT NULL AND taken_ms IS NOT NULL AND taken_ms >= ? AND {VISIBLE} AND content_hash NOT IN {MUTED_HASHES}
         ) WHERE rn = 1 AND NOT (kind = 'video' AND paired) AND thumb_ok = 1 AND error IS NULL""",
                       (MIN_YEAR_MS,)).fetchall()
     cat_hashes = {r[0] for r in db.execute("""
@@ -144,7 +151,7 @@ class _Clip:
 
     def __init__(self, ix):
         self.ix = ix
-        self._junk = None
+        self._scores = None
 
     def hits(self, prompt, within, k=800):
         """{hash: z} for photos in `within` that match `prompt` clearly better than the library's average."""
@@ -165,8 +172,12 @@ class _Clip:
 
     def junk(self):
         """Hashes CLIP sees as a meme, document or screenshot (rules in categories.py miss some)."""
-        if self._junk is None:
-            self._junk = set()
+        return set(self.junk_scores())
+
+    def junk_scores(self):
+        """{hash: how sure CLIP is, 0.5..1} for what it sees as a meme, document or screenshot."""
+        if self._scores is None:
+            self._scores = {}
             ix = self.ix
             if ix is not None and ix.vecs is not None and len(ix.ids):
                 from .clip import FLAG_PROMPTS
@@ -179,9 +190,10 @@ class _Clip:
                 p /= p.sum(1, keepdims=True)
                 best = p.argmax(1)
                 bad = [labels.index(label) for label in JUNK_LABELS if label in labels]
-                for i in np.nonzero(np.isin(best, bad) & (p.max(1) >= 0.5))[0]:
-                    self._junk.add(ix.ids[i])
-        return self._junk
+                top = p.max(1)
+                for i in np.nonzero(np.isin(best, bad) & (top >= 0.5))[0]:
+                    self._scores[ix.ids[i]] = float(top[i])
+        return self._scores
 
 
 # ---------- picking slides ----------
@@ -225,10 +237,10 @@ def _pick(ranked, used, per_day=None, min_n=MIN_SLIDES):
     return sorted(got, key=lambda p: (p["s"], p["h"]))
 
 
-def _story(kind, key, title, subtitle, link, slides, score):
+def _story(kind, key, title, subtitle, link, slides, score, *, subjects=()):
     cover = max(slides, key=lambda p: (score(p), p["h"]))
     return {"id": f"{kind}:{key}", "kind": kind, "title": title, "subtitle": subtitle, "link": link,
-            "cover": cover["h"], "ids": [p["id"] for p in slides]}
+            "cover": cover["h"], "ids": [p["id"] for p in slides], "subjects": subjects}
 
 
 # ---------- recipes ----------
@@ -250,8 +262,14 @@ def _on_this_day(C):
         elif delta <= 3:
             week.setdefault(d.year, []).append(p)
     rank = lambda ps: sorted(ps, key=lambda p: -C["q"](p))
+    def years(groups):
+        ordered = sorted(groups, reverse=True)
+        if C["people"]:
+            ordered.sort(key=lambda y: -_event_score(C, groups[y]))
+        return ordered
+
     leftovers = []
-    for y in sorted(by_year, reverse=True):
+    for y in years(by_year):
         slides = _pick(rank(by_year[y]), C["used"])
         if slides and len(out) < 2:
             C["used"].update(p["h"] for p in slides)
@@ -268,7 +286,7 @@ def _on_this_day(C):
             out.append(_story("on_this_day", "years", "On this day", _span(p["day"].year for p in slides),
                               "#memories", slides, C["q"]))
     if not out:                                            # nothing on the day itself: the same week
-        for y in sorted(week, reverse=True):
+        for y in years(week):
             slides = _pick(rank(week[y]), C["used"])
             if slides:
                 C["used"].update(p["h"] for p in slides)
@@ -276,6 +294,17 @@ def _on_this_day(C):
                                   " · ".join(filter(None, [str(y), C["place_of"](slides)])), "#memories", slides, C["q"]))
                 break
     return out
+
+
+def _rotation(C, kind, items, score):
+    if C["people"]:
+        return memory_rank.rotate(items, C["iso"], kind, score)
+    start = int(_h(C["iso"], kind) * len(items))
+    return items[start:] + items[:start]
+
+
+def _event_score(C, photos):
+    return memory_rank.event(C["scores"], [p["h"] for p in photos], sum(p["fav"] for p in photos))
 
 
 def _trip(C):
@@ -305,8 +334,9 @@ def _trip(C):
     # Trips first (several days away beat an afternoon out), then a daily rotation among them.
     trips = [c for c in cands if c[0]["kind"] == "trip"] or cands
     trips.sort(key=lambda c: c[0]["id"])
-    for k in range(len(trips)):
-        p, ps = trips[(int(_h(C["iso"], "trip") * len(trips)) + k) % len(trips)]
+    choices = {p["id"]: (p, ps) for p, ps in trips}
+    for pid in _rotation(C, "trip", list(choices), lambda i: _event_score(C, choices[i][1])):
+        p, ps = choices[pid]
         ndays = len({x["day"] for x in ps})
         slides = _pick(sorted(ps, key=lambda x: -C["q"](x)), C["used"], per_day=max(2, -(-MAX_SLIDES // max(ndays, 1))))
         if not slides:
@@ -327,19 +357,17 @@ def _together(C):
         for i in range(len(ids)):
             for j in range(i + 1, len(ids)):
                 pairs.setdefault((ids[i], ids[j]), []).append(p)
-    good = sorted((k for k, v in pairs.items() if len(v) >= MIN_SLIDES), key=lambda k: (-len(pairs[k]), k))[:6]
-    for k in range(len(good)):
-        a, b = good[(int(_h(C["iso"], "together") * len(good)) + k) % len(good)]
+    good = sorted((k for k, v in pairs.items() if len(v) >= MIN_SLIDES), key=lambda k: (-len(pairs[k]), k))
+    if not C["people"]:
+        good = good[:6]
+    for a, b in _rotation(C, "together", good, lambda pair: _event_score(C, pairs[pair])):
         slides = _pick(sorted(pairs[(a, b)], key=lambda p: -C["q"](p)), C["used"], per_day=2)
         if not slides:
             continue
         C["used"].update(p["h"] for p in slides)
-        crowd = sum(1 for p in slides if len(named.get(p["h"], ())) >= 3)
-        if crowd * 2 >= len(slides):
-            title, sub = "Family moments", f"{_first(names[a])}, {_first(names[b])} and more · {_span(p['day'].year for p in slides)}"
-        else:
-            title, sub = f"With {_first(names[a])} & {_first(names[b])}", _span(p["day"].year for p in slides)
-        return [_story("together", f"{a}-{b}", title, sub, f"#search/{names[a]} and {names[b]}", slides, C["q"])]
+        title = f"With {_first(names[a])} & {_first(names[b])}"
+        sub = _span(p["day"].year for p in slides)
+        return [_story("together", f"{a}-{b}", title, sub, f"#search/{names[a]} and {names[b]}", slides, C["q"], subjects=(a, b))]
     return []
 
 
@@ -350,8 +378,7 @@ def _person(C):
         for pid in named.get(p["h"], ()):
             per.setdefault(pid, []).append(p)
     good = sorted(pid for pid, ps in per.items() if len(ps) >= MIN_SLIDES)
-    for k in range(len(good)):
-        pid = good[(int(_h(C["iso"], "person") * len(good)) + k) % len(good)]
+    for pid in _rotation(C, "person", good, lambda i: C["people"].get(i) or memory_rank.NORMAL):
         ps = [p for p in per[pid] if p["h"] not in C["used"]]
         # Round-robin over the years, best first in each, so the reel covers their whole time in the library.
         years = {}
@@ -368,7 +395,7 @@ def _person(C):
         C["used"].update(p["h"] for p in slides)
         span = _span(p["day"].year for p in slides)
         sub = f"Through the years · {span}" if "–" in span else span
-        return [_story("person", pid, names[pid], sub, f"#people/{pid}", slides, C["q"])]
+        return [_story("person", pid, names[pid], sub, f"#people/{pid}", slides, C["q"], subjects=(pid,))]
     return []
 
 
@@ -414,14 +441,16 @@ def _state_key(db, ix):
     # total(VISIBLE): hiding, un-hiding or trashing a photo changes the key, so a cached plan never shows it.
     m = db.execute(f"SELECT count(*), max(id), total(thumb_ok), total(taken_ms), total({VISIBLE}) FROM media").fetchone()
     f = db.execute("SELECT count(*), max(id), total(coalesce(person_id, 0)) FROM face").fetchone()
-    p = db.execute("SELECT count(*), max(id), group_concat(auto || hidden || name) FROM person").fetchone()
+    p = tuple(tuple(r) for r in db.execute("""
+        SELECT id, auto, hidden, mute_memories, name, relation, closeness FROM person
+        WHERE auto=0 OR mute_memories=1 ORDER BY id"""))
     q = db.execute("SELECT count(*), max(id), total(t0) FROM proposal").fetchone()
     path = db.execute("PRAGMA database_list").fetchone()[2]
     clip_key = (getattr(ix, "name", None), len(getattr(ix, "ids", ()) or ())) if ix is not None else None
-    return (path, tuple(m), tuple(f), tuple(p), tuple(q), clip_key)
+    return (path, tuple(m), tuple(f), p, tuple(q), clip_key)
 
 
-def build(db, ref, clip_index=None):
+def build(db, ref, clip_index=None, people=None, scores=None):
     """The day's story plans: [{id, kind, title, subtitle, link, cover, ids}] (no per-photo columns yet)."""
     iso = ref.isoformat()
     pool = [p for p in _pool(db)]
@@ -435,7 +464,17 @@ def build(db, ref, clip_index=None):
          "faces": faces, "named": named, "names": names,
          "by_id": {p["id"]: p for p in pool}, "by_hash": {p["h"]: p for p in pool},
          "hashes": {p["h"] for p in pool}}
-    C["q"] = lambda p: _quality(p, iso, faces, named)
+    if people is None:
+        people = memory_rank.preferences(db)
+    if scores is None:
+        scores = memory_rank.photo_scores(db, people)
+    C.update(people=people, scores=scores)
+    if people:
+        # Keep the old star-based heuristic only in libraries without personal preferences.
+        C["q"] = lambda p: (scores.get(p["h"], memory_rank.NORMAL) + 0.6 * p["fav"]
+                            - 0.15 * p["video"] + 0.25 * _h(iso, p["h"]))
+    else:
+        C["q"] = lambda p: _quality(p, iso, faces, named)
 
     def place_of(slides):
         got = [places[p["h"]] for p in slides if p["h"] in places]
@@ -447,6 +486,8 @@ def build(db, ref, clip_index=None):
         if len(out) >= MAX_STORIES:
             break
         out += recipe(C)[:MAX_STORIES - len(out)]
+    if people:
+        out.sort(key=lambda s: -_event_score(C, [C["by_id"][i] for i in s["ids"]]))
     return out
 
 
@@ -475,23 +516,27 @@ def _pack(db, ids, places):
     }
 
 
-def stories(db, ref, clip_index=None):
+def stories(db, ref, clip_index=None, people=None, scores=None, *, titles=None):
     """Today's stories with fresh per-photo columns. Plans are cached per (day, library state): favouriting a
     photo in a story updates its heart without reshuffling the day's stories."""
     key = (ref.isoformat(), _state_key(db, clip_index))
     with _CACHE_LOCK:
         plans = _CACHE.get(key)
     if plans is None:
-        plans = build(db, ref, clip_index)
+        plans = build(db, ref, clip_index, people, scores)
         with _CACHE_LOCK:
             if len(_CACHE) > 8:
                 _CACHE.clear()
             _CACHE[key] = plans
     places = _places(db)
     out = []
+    titles = titles or memory_titles.Titles(db, relations=True)
     for s in plans:
         slides = _pack(db, s["ids"], places)
         if not slides["id"]:
             continue
-        out.append({k: v for k, v in s.items() if k != "ids"} | {"n": len(slides["id"]), "slides": slides})
+        item = {k: v for k, v in s.items() if k not in ("ids", "subjects")}
+        years = len({_day(t * 1000).year for t in slides["t"] if t is not None})
+        titles.story(item, slides, s["subjects"], years > 1)
+        out.append(item | {"n": len(slides["id"]), "slides": slides})
     return out

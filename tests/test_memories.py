@@ -108,6 +108,9 @@ class MemoriesTests(unittest.TestCase):
         self.db_path = Path(self.td.name) / "test.db"
         self.con = pdb.connect(self.db_path)
         _seed_db(self.con)
+        small = mock.patch.object(memories, "MIN_MOMENTS", 1)   # the events here are tiny; MomentTests has the rule
+        small.start()
+        self.addCleanup(small.stop)
 
     def tearDown(self):
         self.con.close()
@@ -116,10 +119,10 @@ class MemoriesTests(unittest.TestCase):
     def test_on_this_day_photos_and_past_events_and_trips(self):
         res = memories.memories(self.con, today=datetime.date(2025, 5, 14))
         self.assertEqual(res["day"], "05-14")
-        # 2024 (ids 3, 5; 4 is paired .mov) before 2022 (id 1; 2 is dup; 6 is trashed; 7 is 2025; 8 is May 15)
-        self.assertEqual(res["id"], [3, 5, 11, 1])
-        self.assertEqual(res["l"], [1, 0, 0, 0])
-        self.assertEqual([y["year"] for y in res["years"]], [2024, 2023, 2022])
+        # 2024 (ids 3, 5; 4 is paired .mov) before 2022 (id 1; 2 is dup; 6 is trashed; 7 is 2025; 8 is May 15; 11 is a screenshot)
+        self.assertEqual(res["id"], [3, 5, 1])
+        self.assertEqual(res["l"], [1, 0, 0])
+        self.assertEqual([y["year"] for y in res["years"]], [2024, 2022])
         self.assertEqual(res["years"][0]["events"], ["Birthday"])
 
         # Both approved (Birthday) and proposed spanning trip (Goa) on May 14; not 2025 or May 15 or category.
@@ -163,7 +166,7 @@ class MemoriesTests(unittest.TestCase):
                         return json.load(r)
 
                 data = get("/api/memories?day=2025-05-14")
-                self.assertEqual(data["id"], [3, 5, 11, 1])
+                self.assertEqual(data["id"], [3, 5, 1])
                 self.assertEqual([e["id"] for e in data["on_this_day"]], [100, 101, 102])
 
                 detail = get("/api/memories?event=100")
@@ -189,6 +192,73 @@ class MemoriesTests(unittest.TestCase):
         org_js = (server.WEB / "organize.js").read_text()
         self.assertIn("body.in-memories", css)
         self.assertIn('S.view === "memories"', org_js)
+
+
+class MomentTests(unittest.TestCase):
+    """What counts as a memory: no forwards or documents, no copy dates, no one-picture events."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory(prefix="photolib-moments-", ignore_cleanup_errors=True)
+        self.con = pdb.connect(Path(self.td.name) / "test.db")
+        self.vec_of, self.n = {}, 0
+        with self.con:
+            for pid in (1, 2):
+                self.con.execute("""INSERT INTO proposal(id, key, kind, path, t0, t1, status, created)
+                                    VALUES (?, ?, 'event', '2017/2017-07 July', ?, ?, 'approved', 1)""",
+                                 (pid, f"ev:{pid}", _ms(2017, 7, 10 + pid), _ms(2026, 3, 22)))
+
+    def tearDown(self):
+        self.con.close()
+        self.td.cleanup()
+
+    def add(self, pid, ms, name=None, vec=None, camera="Lenovo", face=False, fav=0):
+        self.n += 1
+        mid = self.n
+        with self.con:
+            self.con.execute("""INSERT INTO media(id, rel_path, content_hash, kind, format, taken_ms, thumb_ok, width, height,
+                                camera_make, favourite) VALUES (?,?,?,'image','jpeg',?,1,4000,3000,?,?)""",
+                             (mid, f"Photos/x/{name or f'P{mid}.jpg'}", H(mid), ms, camera, fav))
+            self.con.execute("INSERT INTO proposal_item(media_id, proposal_id, status) VALUES (?, ?, 'approved')", (mid, pid))
+            if face:
+                self.con.execute("INSERT INTO face(media_id, x, y, w, h, source, score) VALUES (?, .1, .1, .2, .2, 'ours', .9)", (mid,))
+        self.vec_of[H(mid)] = PHOTO_V if vec is None else vec
+        return mid
+
+    def get(self, **kw):
+        return memories.memories(self.con, today=kw.pop("today", REF), clip_index=FakeClip(self.vec_of), **kw)
+
+    def test_a_quote_and_a_copied_forward_are_not_a_memory(self):
+        self.add(1, _ms(2017, 7, 11), vec=E[7], camera=None)
+        self.add(1, _ms(2026, 3, 22), name="IMG-20170801-WA0004.jpg", camera=None)
+        for _ in range(3):
+            self.add(2, _ms(2017, 7, 12))
+        self.assertEqual([c["id"] for c in self.get()["events"]], [2])
+
+    def test_dates_come_from_the_photos_shown(self):
+        ids = [self.add(1, _ms(2017, 7, 11, 9 + k)) for k in range(3)]
+        wa = self.add(1, _ms(2026, 3, 22), name="IMG-20170712-WA0001.jpg", camera=None)
+        self.add(1, _ms(2026, 3, 22))                                   # a camera photo of another year
+        self.add(1, _ms(2017, 7, 11), vec=E[6])                         # a document
+        card = self.get()["events"][0]
+        self.assertEqual((card["n"], datetime.date.fromtimestamp(card["t1"])), (4, datetime.date(2017, 7, 12)))
+        ev = self.get(event_id=1)
+        self.assertEqual(ev["id"], ids + [wa])
+        self.assertEqual(datetime.date.fromtimestamp(ev["t"][-1]), datetime.date(2017, 7, 12))
+        self.assertEqual(ev["event"]["left_out"], 2)
+
+    def test_on_this_day_uses_the_name_not_the_copy_date(self):
+        wa = self.add(1, _ms(2026, 3, 22), name="IMG-20170801-WA0004.jpg", camera=None)
+        self.assertEqual(self.get(today="2027-03-22")["id"], [])
+        self.assertEqual(self.get(today="2027-08-01")["id"], [wa])
+
+    def test_people_by_a_sign_stay_and_so_do_favourites(self):
+        half = _unit(E[7] + 0.97 * E[4])                                # a little more meme than photo: p about 0.89
+        sign, poster = self.add(1, _ms(2017, 7, 11), vec=half, face=True), self.add(1, _ms(2017, 7, 11), vec=half)
+        loved = self.add(1, _ms(2017, 7, 11), vec=E[7], fav=1)
+        ev = self.get(event_id=1)
+        self.assertEqual(set(ev["id"]), {sign, loved})
+        self.assertNotIn(poster, ev["id"])
+        self.assertEqual([c["id"] for c in self.get()["events"]], [1])  # only two, but one is a favourite
 
 
 # ---------- Stories ----------
@@ -317,6 +387,24 @@ class StoriesTests(unittest.TestCase):
 
     def get(self, day=REF, clip=True):
         return memories.memories(self.con, today=day, clip_index=self.clip if clip else None)["stories"]
+
+    def test_mute_excludes_person_from_cached_stories_and_memories(self):
+        hashes = {r[0] for r in self.con.execute(
+            "SELECT content_hash FROM media JOIN face ON face.media_id=media.id WHERE person_id=1")}
+        def shown():
+            return {h for s in self.get() for h in s["slides"]["h"]}
+        self.assertTrue(hashes & shown())
+        with self.con:
+            self.con.execute("UPDATE person SET mute_memories=1 WHERE id=1")
+        self.assertFalse(hashes & shown())
+        day = memories.memories(self.con, today=REF, clip_index=self.clip)
+        self.assertFalse(hashes.intersection(day["h"]))
+        for event in day["events"]:
+            self.assertNotIn(event["cover"], hashes)
+            self.assertFalse(hashes.intersection(memories.memories(self.con, event_id=event["id"])["h"]))
+        with self.con:
+            self.con.execute("UPDATE person SET mute_memories=0 WHERE id=1")
+        self.assertTrue(hashes & shown())
 
     def test_every_recipe_and_the_story_schema(self):
         st = self.get()

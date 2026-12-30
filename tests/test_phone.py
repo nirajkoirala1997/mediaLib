@@ -169,6 +169,27 @@ class Phone(unittest.TestCase):
         self.assertEqual(call(MAIN_PORT, "GET", "/api/state")[0], 200)            # the main server is fine
         self.assertEqual(json.loads(call(MAIN_PORT, "GET", "/api/state")[2])["session"], "local")
 
+    def test_memory_preferences_are_desktop_only(self):
+        db = P.db.connect()
+        try:
+            with db:
+                pid = db.execute("INSERT INTO person(name) VALUES ('Test person')").lastrowid
+            path = f"/api/people/{pid}"
+            url = "/api/people/preferences"
+            data = {"id": pid, "changes": {"relation": "Friend", "closeness": "Close"}}
+            self.assertEqual(call(MAIN_PORT, "POST", url, data)[0], 200)
+            guest = self.session()
+            self.assertEqual(call(PHONE_PORT, "POST", url, {"id": pid, "changes": {"relation": "Other"}}, headers=guest)[0], 403)
+            payload = json.loads(call(PHONE_PORT, "GET", path, headers=guest)[2])
+            self.assertNotIn("preferences", payload["person"])
+            self.assertNotIn("relations", payload)
+            local = json.loads(call(MAIN_PORT, "GET", path)[2])
+            self.assertEqual(local["person"]["preferences"]["relation"], "Friend")
+        finally:
+            with db:
+                db.execute("DELETE FROM person WHERE name='Test person'")
+            db.close()
+
     def test_phone_gets_the_mobile_shell(self):
         c = self.session()
         for path in ("/", "/index.html"):

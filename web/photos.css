@@ -69,6 +69,7 @@ body.nav-wait #scroller { opacity: 0.55; cursor: progress; }
 .fcard:hover .cv img { transform: scale(1.03); }
 .fcard .cv .sub { position: absolute; left: 8px; top: 8px; padding: 3px 9px; border-radius: 999px; background: #000000a6; color: #fff; font-size: 11px; font-weight: 600;
   backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.fcard b.mem-title { white-space: normal; overflow-wrap: anywhere; }
 .fcard b { display: block; margin-top: 9px; font-size: 14px; font-weight: 600; letter-spacing: -0.005em; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fcard small { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
 .here { margin: 26px 0 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); }
@@ -578,6 +579,11 @@ body.in-memories .lightbox .stars { display: none; }
 .up-dialog .mx-btn:disabled { opacity: .45; cursor: default; }
 
 /* ---------- People ---------- */
+.ppl-prefs { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 20px; font-size: 13px; }
+.ppl-prefs label { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
+.ppl-prefs select { font: inherit; color: inherit; border: 1px solid var(--hair); border-radius: 9px;
+  padding: 6px 9px; background: var(--bar-glass); cursor: pointer; }
+.ppl-prefs input { margin: 0; width: 16px; height: 16px; }
 .ppl-card .cv { border-radius: 50%; }
 .ppl-card b, .ppl-card small { text-align: center; }
 .ppl-sub { color: var(--faint); font-size: 12px; margin-left: 10px; }

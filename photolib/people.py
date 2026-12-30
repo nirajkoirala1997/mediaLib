@@ -413,6 +413,37 @@ def hide(db, pid, hidden=True):
     return {"ok": True, "id": p["id"], "name": p["name"], "hidden": bool(hidden)}
 
 
+RELATIONS = ("Me", "Partner", "Mother", "Father", "Brother", "Sister", "Child",
+             "Grandparent", "Relative", "Friend", "Colleague", "Other")
+CLOSENESS = ("Close", "Normal", "Show less")
+
+
+def preferences(db, pid):
+    row = db.execute("SELECT relation, closeness, mute_memories FROM person WHERE id = ?", (pid,)).fetchone()
+    if row is None:
+        raise LookupError("person not found")
+    return {"relation": row["relation"], "closeness": row["closeness"] or "Normal",
+            "mute_memories": bool(row["mute_memories"])}
+
+
+def set_preferences(db, pid, changes):
+    """Update just the choices made on the desktop, leaving unset fields available for merge."""
+    if type(pid) is not int or _person(db, pid)["auto"]:
+        raise PeopleError("Choose a named person")
+    if not isinstance(changes, dict) or not changes or changes.keys() - {"relation", "closeness", "mute_memories"}:
+        raise PeopleError("Invalid preferences")
+    if changes.get("relation") not in (None, *RELATIONS):
+        raise PeopleError("Invalid relation")
+    if "closeness" in changes and changes["closeness"] not in CLOSENESS:
+        raise PeopleError("Invalid closeness")
+    if "mute_memories" in changes and type(changes["mute_memories"]) is not bool:
+        raise PeopleError("Invalid Memories choice")
+    with db:
+        for field, value in changes.items():
+            db.execute(f"UPDATE person SET {field} = ? WHERE id = ?", (value, pid))
+    return {"ok": True, "preferences": preferences(db, pid)}
+
+
 def merge(db, src, into):
     """Every face of `src` goes to `into`; `src` is removed."""
     a, b = _person(db, src), _person(db, into)
@@ -420,6 +451,11 @@ def merge(db, src, into):
         raise PeopleError("can't merge a person into themselves")
     with db:
         n = db.execute("UPDATE face SET person_id = ? WHERE person_id = ?", (b["id"], a["id"])).rowcount
+        db.execute("""UPDATE person SET
+                       relation = coalesce(relation, (SELECT relation FROM person WHERE id = :src)),
+                       closeness = coalesce(closeness, (SELECT closeness FROM person WHERE id = :src)),
+                       mute_memories = coalesce(mute_memories, (SELECT mute_memories FROM person WHERE id = :src))
+                       WHERE id = :target""", {"src": a["id"], "target": b["id"]})
         db.execute("DELETE FROM person WHERE id = ?", (a["id"],))
     return {"ok": True, "id": b["id"], "name": b["name"], "moved": n}
 

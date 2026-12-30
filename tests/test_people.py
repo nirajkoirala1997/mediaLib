@@ -128,6 +128,48 @@ class People(unittest.TestCase):
         with self.assertRaises(P.PeopleError):
             P.merge(self.db, 1, 1)
 
+    def test_preferences_survive_rename_restart_and_merge(self):
+        P.set_preferences(self.db, 1, {"relation": "Mother", "closeness": "Close", "mute_memories": True})
+        P.rename(self.db, 1, "Renamed")
+        self.db.close()
+        self.db = pdb.connect(self.dir / "l.db")
+        self.assertEqual(P.preferences(self.db, 1), {"relation": "Mother", "closeness": "Close", "mute_memories": True})
+        b = P.name_faces(self.db, [13], name="B")["person"]["id"]
+        P.set_preferences(self.db, b, {"closeness": "Normal", "mute_memories": False})
+        P.merge(self.db, 1, b)
+        self.assertEqual(P.preferences(self.db, b), {"relation": "Mother", "closeness": "Normal", "mute_memories": False})
+        P.set_preferences(self.db, b, {"relation": None})
+        self.assertIsNone(P.preferences(self.db, b)["relation"])
+        self.assertFalse(P.get_person(self.db, b, vec_dir=self.vd)["person"]["hidden"])
+
+    def test_upgrade_old_person_table_and_fill_empty_preferences(self):
+        import sqlite3
+        path = self.dir / "old.db"
+        old = sqlite3.connect(path)
+        with old:
+            old.execute("CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+            old.execute("INSERT INTO person VALUES (1, 'A'), (2, 'B')")
+        old.close()
+        upgraded = pdb.connect(path)
+        self.addCleanup(upgraded.close)
+        self.assertEqual(P.preferences(upgraded, 2), {"relation": None, "closeness": "Normal", "mute_memories": False})
+        P.set_preferences(upgraded, 1, {"relation": "Partner", "closeness": "Show less", "mute_memories": True})
+        P.set_preferences(upgraded, 2, {"relation": "Friend"})
+        P.merge(upgraded, 1, 2)
+        self.assertEqual(P.preferences(upgraded, 2), {"relation": "Friend", "closeness": "Show less", "mute_memories": True})
+        upgraded.close()
+
+    def test_preferences_validate_and_sort_unnamed(self):
+        with self.db:
+            self.db.execute("INSERT INTO person(id, name, auto) VALUES (2, 'Unnamed 1', 1), (3, 'Unnamed 2', 1)")
+            self.db.execute("UPDATE face SET person_id=2 WHERE id=13")
+            self.db.execute("UPDATE face SET person_id=3 WHERE id BETWEEN 14 AND 22")
+        self.assertEqual([p["id"] for p in P.list_people(self.db, self.vd)["people"]], [1, 3, 2])
+        for pid, changes in [(2, {"relation": "Me"}), (1, {"relation": "Uncle"}), (1, {"closeness": 1}),
+                             (1, {"mute_memories": "false"}), (1, {"hidden": True})]:
+            with self.assertRaises(P.PeopleError):
+                P.set_preferences(self.db, pid, changes)
+
     def test_hide_and_unhide(self):
         r = P.hide(self.db, 1)
         self.assertEqual((r["hidden"], r["name"]), (True, "A"))

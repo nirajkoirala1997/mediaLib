@@ -28,7 +28,11 @@ function memCard(ev, isOtd) {
   const kind = ev.kind === "trip" ? "Trip" : "Event";
   cv.append(el("span", "badge", isOtd ? `On this day · ${kind}` : kind));
   const meta = [`${fmtN(ev.n)} items`, ev.place || null, memSpan(ev)].filter(Boolean).join(" · ");
-  a.append(cv, el("b", null, ev.name), el("small", null, meta));
+  const title = ev.title || ev.name;
+  a.append(cv, el("b", "mem-title", title));
+  if (title !== ev.name) a.append(el("small", null, ev.name));
+  a.append(el("small", null, meta));
+  a.title = [title, title !== ev.name && ev.name, meta].filter(Boolean).join(" · ");
   return a;
 }
 
@@ -44,7 +48,7 @@ function drawMemories(r, D) {
     const ev = D.event;
     const home = el("a", null, "Memories");
     home.href = "#memories";
-    crumbs.append(home, el("i", null, "›"), el("span", null, ev.name));
+    crumbs.append(home, el("i", null, "›"), el("span", null, ev.title || ev.name));
     bar.replaceChildren(el("span", "mem-note", "Read only"));
     bar.hidden = false;
 
@@ -54,12 +58,13 @@ function drawMemories(r, D) {
       wrap.append(el("dt", null, k), el("dd", null, v));
       return wrap;
     };
+    if (ev.title && ev.title !== ev.name) dl.append(row("Name", ev.name));
     dl.append(
       row("Type", ev.kind === "trip" ? "Trip" : "Event"),
       row("Status", ev.status === "approved" ? "Approved (in your folders)" : "Proposed (not yet approved)"),
       row("Dates", memSpan(ev) || "—"),
       row("Place", ev.place || "—"),
-      row("Items", `${fmtN(ev.n)}`)
+      row("Items", `${fmtN(ev.n)}` + (ev.left_out ? ` (${fmtN(ev.left_out)} left out: forwards, documents or other dates)` : ""))
     );
     info.replaceChildren(dl);
     if (ev.route?.length > 1 && typeof plTrip === "function") info.append(plTrip(ev.route));   // places.js
@@ -78,10 +83,29 @@ function drawMemories(r, D) {
 
   const otd = D.on_this_day || [];
   const otdIds = new Set(otd.map(c => c.id));
-  const rest = (D.events || []).filter(c => !otdIds.has(c.id)).slice(0, 48);
-  const allCards = [...otd.map(ev => memCard(ev, true)), ...rest.map(ev => memCard(ev, false))];
-  cards.replaceChildren(...allCards);
-  if (allCards.length && D.id?.length) {
+  const rest = (D.events || []).filter(c => !otdIds.has(c.id));
+  cards.replaceChildren(...otd.map(ev => memCard(ev, true)));
+  const more = el("button", "mx-btn small");
+  more.style.gridColumn = "1 / -1";
+  let shown = 0;
+  function nextPage() {
+    more.remove();
+    const batch = rest.slice(shown, shown + 48).map(ev => memCard(ev, false));
+    cards.append(...batch);
+    shown += batch.length;
+    if (shown < rest.length) {
+      more.textContent = `Show more memories (${fmtN(rest.length - shown)} left)`;
+      cards.append(more);
+    }
+  }
+  more.onclick = () => {
+    const first = shown;
+    nextPage();
+    relayout(true);
+    cards.children[otd.length + first]?.focus({ preventScroll: true });
+  };
+  nextPage();
+  if (cards.childElementCount && D.id?.length) {
     $("#fold").append(el("p", "here", `Photos on ${dayLabel} in earlier years · ${fmtN(D.id.length)}`));
   }
 }

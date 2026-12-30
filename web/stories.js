@@ -15,11 +15,17 @@ const ST_WHEN = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "lon
 /* ---------- data and "watched" state ---------- */
 function stLoad(force) {
   if (ST.loading && !force) return ST.loading;
-  ST.loading = fetch("/api/memories").then(r => r.ok ? r.json() : null).then(d => {
-    if (d) stUse(d);
+  const pending = fetch("/api/memories").then(r => r.ok ? r.json() : null).then(d => {
+    if (d && pending === ST.loading) stUse(d);
     return ST.data;
   }).catch(() => ST.data);
-  return ST.loading;
+  ST.loading = pending;
+  return pending;
+}
+function stRefreshPeople() {
+  ST.data = null;
+  storiesSync();
+  stLoad(true).then(() => storiesSync());
 }
 function stUse(D) {                                     // memories.js hands over what it fetched too
   if (!D || !Array.isArray(D.stories)) return;
@@ -417,7 +423,7 @@ async function stFav() {
   }
   if (stStory() === s && ST.i === i) stPaintFav();
 }
-/* P1.5: keep a story as an ordinary album (its photos, in story order; the title is the suggested name). */
+/* P1.5: keep a story as an ordinary album (its photos, in story order; prefer a suggestion without private relationship labels). */
 function stSaveAlbum() {
   const s = stStory(), ids = [...s.slides.id];
   if (!ids.length) return;
@@ -426,7 +432,7 @@ function stSaveAlbum() {
   askText({
     title: "Save story as album",
     label: `Album name (${fmtN(ids.length)} ${ids.length === 1 ? "item" : "items"})`,
-    value: [s.title, s.subtitle].filter(Boolean).join(" · "),
+    value: s.album_name || [s.title, s.subtitle].filter(Boolean).join(" · "),
     ok: "Save",
     run: async name => {
       const res = await post("/api/albums/create", { name, ids });

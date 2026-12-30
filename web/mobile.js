@@ -222,7 +222,7 @@ async function mHubDraw() {
       c.href = `#memories/${e.id}`;
       if (e.cover) { const img = el("img"); img.alt = ""; img.loading = "lazy"; img.decoding = "async"; img.src = `/thumb/${e.cover}.webp`; c.append(img); }
       const cap = el("span", "hub-cap");
-      cap.append(el("b", null, e.name), el("small", null, [e.year, e.place && !e.name.includes(e.place) ? e.place : null].filter(Boolean).join(" · ")));
+      cap.append(el("b", null, e.title || e.name), el("small", null, [e.title && e.name, e.year, e.place && !e.name.includes(e.place) ? e.place : null].filter(Boolean).join(" · ")));
       c.append(cap);
       return c;
     });

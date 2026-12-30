@@ -17,11 +17,11 @@ class StoryAlbum(unittest.TestCase):
         self.assertIn('data-st="album"', self.js)
         self.assertIn('a === "album") stSaveAlbum()', self.js)
 
-    def test_saves_the_story_photos_with_its_title_as_the_name(self):
+    def test_saves_photos_with_a_shareable_name_or_original_title(self):
         fn = self.js[self.js.index("function stSaveAlbum()"):self.js.index("function stPaintMute()")]
         self.assertIn("ids = [...s.slides.id]", fn)
         self.assertIn('post("/api/albums/create", { name, ids })', fn)
-        self.assertRegex(fn, r"value: \[s\.title, s\.subtitle\]")
+        self.assertIn("value: s.album_name || [s.title, s.subtitle]", fn)
 
     def test_player_keys_wait_while_the_name_is_typed(self):
         handler = self.js[self.js.rindex('document.addEventListener("keydown"'):]

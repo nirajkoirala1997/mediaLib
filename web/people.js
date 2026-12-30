@@ -65,9 +65,16 @@ function drawPeople(r, D) {
   $("#fold").querySelector(".here")?.remove();
   crumbs.replaceChildren();
   bar.hidden = true;
+  bar.replaceChildren();
   info.hidden = true;
   cards.replaceChildren();
-  if (r.personId && D.person) return drawPerson(D.person, crumbs, cards);
+  if (r.personId && D.person) {
+    if (!D.person.auto && D.person.preferences) {
+      bar.replaceChildren(pplPreferences(D));
+      bar.hidden = false;
+    }
+    return drawPerson(D.person, crumbs, cards);
+  }
 
   PPL_LIST = D.people || [];
   crumbs.append(el("span", null, "People"),
@@ -80,7 +87,7 @@ function drawPeople(r, D) {
   for (const p of shown) {
     if (p.auto && !unnamedHead) {
       unnamedHead = true;
-      out.push(pplHead(`Who is this? ${fmtN(PPL_LIST.filter(q => q.auto).length)} groups of faces, saved once: open one and Rename it`));
+      out.push(pplHead(`Who is this? ${fmtN(shown.filter(q => q.auto).length)} groups · Most photos first · Open a group to name it`));
     }
     const c = el("a", "fcard ppl-card"), cv = el("div", "cv");
     c.href = pplHref(p.id);
@@ -132,6 +139,51 @@ function drawPeople(r, D) {
     }
   }
   cards.replaceChildren(...out);
+}
+
+function pplPreferences({ person, relations, closeness }) {
+  const form = el("form", "ppl-prefs");
+  form.setAttribute("aria-label", "Memory preferences");
+  const pref = person.preferences;
+  function choice(label, values, current) {
+    const wrap = el("label", null, label), select = el("select");
+    for (const value of values) select.add(new Option(value || "Not set", value || ""));
+    select.value = current || "";
+    wrap.append(select);
+    form.append(wrap);
+    return select;
+  }
+  const relation = choice("Relation", [null, ...relations], pref.relation);
+  const level = choice("Closeness", closeness, pref.closeness);
+  const mute = el("input"), label = el("label"), save = el("button", "mx-btn small primary", "Save");
+  mute.type = "checkbox";
+  mute.checked = pref.mute_memories;
+  label.append(mute, "Don’t show in Memories");
+  label.title = "Exclude photos of this person from Memories and Stories. Keep them in People and albums.";
+  form.append(label, save);
+  const changes = () => {
+    const values = { relation: relation.value || null, closeness: level.value, mute_memories: mute.checked };
+    return Object.fromEntries(Object.entries(values).filter(([key, value]) => pref[key] !== value));
+  };
+  const sync = () => { save.disabled = !Object.keys(changes()).length; };
+  form.onchange = sync;
+  sync();
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const delta = changes();
+    if (save.disabled || !Object.keys(delta).length) return;
+    for (const control of form.elements) control.disabled = true;
+    try {
+      const result = await post("/api/people/preferences", { id: person.id, changes: delta });
+      Object.assign(pref, result.preferences);
+      toast("Memory preferences saved");
+    } catch (e) { toast(e.message); }
+    finally {
+      for (const control of form.elements) control.disabled = false;
+      sync();
+    }
+  };
+  return form;
 }
 
 function drawPerson(p, crumbs, cards) {

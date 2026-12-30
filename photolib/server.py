@@ -1694,7 +1694,13 @@ class Handler(BaseHTTPRequestHandler):
                                        "face_models": faces.has_models()})
             if parts[:2] == ["api", "people"] and len(parts) == 3 and parts[2].isdigit():
                 try:
-                    return self.send_json(people.get_person(db(), int(parts[2])))
+                    result = people.get_person(db(), int(parts[2]))
+                    if self.SESSION == "local" and not result["person"]["auto"]:
+                        self._nostore = True
+                        result["person"]["preferences"] = people.preferences(db(), int(parts[2]))
+                        result["relations"] = people.RELATIONS
+                        result["closeness"] = people.CLOSENESS
+                    return self.send_json(result)
                 except LookupError as e:
                     return self.send_err(404, str(e))
             if path == "/api/memories":
@@ -1704,7 +1710,10 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     return self.send_err(400, "bad event id")
                 try:
-                    return self.send_json(memories.memories(db(), today=q.get("day") or None, event_id=ev))
+                    relations = self.SESSION == "local" or self._role() == phone.ADMIN
+                    self._nostore = relations
+                    return self.send_json(memories.memories(db(), today=q.get("day") or None, event_id=ev,
+                                                            relations=relations))
                 except ValueError as e:
                     return self.send_err(400, str(e))
                 except LookupError as e:
@@ -2233,6 +2242,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(people.reject_faces(db(), body.get("faces")))
             elif path == "/api/people/restore":
                 self.send_json(people.restore_faces(db(), body.get("undo")))
+            elif path == "/api/people/preferences" and self.SESSION == "local":
+                self._nostore = True
+                self.send_json(people.set_preferences(db(), body.get("id"), body.get("changes")))
             elif path == "/api/people/rename":
                 self.send_json(people.rename(db(), body.get("id"), body.get("name")))
             elif path == "/api/people/hide":

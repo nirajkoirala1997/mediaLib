@@ -171,6 +171,7 @@ async function post(url, body) {
   const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
   if (!r.ok || j.error) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { body: j });
+  if (url.startsWith("/api/people/")) stRefreshPeople();
   return j;
 }
 
