@@ -30,7 +30,8 @@ const LEAVING = new Map();
 const topHeader = $("header.topbar");
 if (topHeader) new ResizeObserver(() => {
   const h = Math.round(topHeader.getBoundingClientRect().bottom);   // bottom, not height: a glass theme floats the bar
-  if (h > 0) document.documentElement.style.setProperty("--top", `${h}px`);
+  if (h > 0 && document.documentElement.style.getPropertyValue("--top") !== `${h}px`)
+    requestAnimationFrame(() => document.documentElement.style.setProperty("--top", `${h}px`));
 }).observe(topHeader);
 
 /* ---------- routing: #  = all photos, #folders[/path] = folder browser, #trash,
@@ -116,16 +117,24 @@ const imgQuery = i => {
 };
 const thumbURL = i => `/thumb/${S.D.h[i]}.webp${imgQuery(i)}`;
 const prevURL = i => `/prev/${S.D.h[i]}.webp${imgQuery(i)}`;
+// Older mobile Safari versions support AbortController but not AbortSignal.timeout.
+function vcTimeout(ms) {
+  if (AbortSignal.timeout) return AbortSignal.timeout(ms);
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), ms);
+  return controller.signal;
+}
 const fetchData = async r => {
   if (r.view === "places") return plFetch(r);
   const u = dataURL(r);
   if (!u) return NO_ITEMS();
-  const res = await fetch(u);
+  const res = await fetch(u, document.body.classList.contains("mobile") ? { signal: vcTimeout(30000) } : undefined);
   if (r.view === "personal" && !res.ok) return Object.assign(NO_ITEMS(), { locked: true });   // personal.js asks
   if (r.view === "search" && !res.ok) {
     const msg = res.status === 503 ? (await res.json()).error : await res.text();
     return Object.assign(NO_ITEMS(), { error: msg });
   }
+  if (!res.ok && document.body.classList.contains("mobile")) throw new Error(`HTTP ${res.status}`);
   const j = await res.json();
   return (r.view === "albums" && !r.albumId) || (r.view === "people" && !r.personId) || r.view === "vaults" || r.view === "settings"
     ? Object.assign(NO_ITEMS(), j) : j;
@@ -144,11 +153,15 @@ function vcData(r, fresh) {
   const k = vcKey(r);
   if (!k) return fetchData(r);
   const hit = VC.get(k);
-  if (!fresh && hit && performance.now() - hit.at < VC_TTL) return hit.p;
+  // While the phone is sending files, reuse only the two overview lists. The upload's
+  // completion clears them. A mutation such as Hide still invalidates them immediately.
+  const overview = k === "/api/albums" || k === "/api/people";
+  const ttl = overview && document.body.classList.contains("mobile") && UP.mode === "run" ? 120000 : VC_TTL;
+  if (!fresh && hit && performance.now() - hit.at < ttl) return hit.p;
   const p = fetchData(r);
   const e = { at: performance.now(), p };
   VC.set(k, e);
-  p.catch(() => { if (VC.get(k) === e) VC.delete(k); });   // a failed fetch isn't remembered
+  p.then(() => { e.at = performance.now(); }, () => { if (VC.get(k) === e) VC.delete(k); });   // a failed fetch isn't remembered
   return p;
 }
 function vcPrefetch(hash) {
@@ -162,7 +175,8 @@ function vcPrefetch(hash) {
   const vcFetch = window.fetch.bind(window);
   window.fetch = (input, init) => {
     const m = String(init?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
-    if (m === "GET" || m === "HEAD") return vcFetch(input, init);
+    if (m === "GET" || m === "HEAD" || (m === "POST" && typeof input === "string"
+        && input.startsWith("/api/upload/status?"))) return vcFetch(input, init);
     vcClear();                                             // a prefetch started while this runs could be stale:
     const p = vcFetch(input, init);
     p.finally(vcClear).catch(() => {});                    // so clear again once it's done
@@ -184,12 +198,23 @@ addEventListener("photolib:uploads", vcClear);
   document.addEventListener("pointerout", e => { if (e.target.closest?.("#views a[href]")) clearTimeout(t); });
 }
 // Once the first view is up and the page is idle, warm the main views one at a time.
+// The phone's two expensive lists should never queue behind Memories or each other.
+function vcWarmLists() {
+  if (document.hidden) return;
+  for (const view of ["albums", "people"]) vcData({ view }).catch(() => {});
+}
 let vcWarmed = false;
 function vcWarm() {
-  if (vcWarmed) return;
+  if (document.hidden) return;
+  if (vcWarmed) {
+    if (document.body.classList.contains("mobile")) vcWarmLists();
+    return;
+  }
   vcWarmed = true;
+  const mobile = document.body.classList.contains("mobile");
+  if (mobile) vcWarmLists();
   const idle = window.requestIdleCallback || (f => setTimeout(f, 200));
-  const todo = ["#", "#memories", "#albums", "#people", "#favourites"];
+  const todo = mobile ? ["#", "#favourites"] : ["#", "#memories", "#albums", "#people", "#favourites"];
   const next = () => {
     const h = todo.shift();
     if (h === undefined) {
@@ -202,7 +227,7 @@ function vcWarm() {
           .then(res => u === "/api/organised" && res?.ok ? res.json().then(orgBadge) : 0).catch(() => {}), Promise.resolve());
       return;
     }
-    if (document.hidden) return;
+    if (document.hidden) { vcWarmed = false; return; }
     const r = route(h), k = vcKey(r);
     const p = k && (location.hash || "#") !== h ? vcData(r) : null;
     Promise.resolve(p).catch(() => {}).then(() => idle(next, { timeout: 2000 }));
@@ -546,12 +571,20 @@ async function load() {
   }
   const settled = () => { if (seq === loadSeq) { clearTimeout(navWaitT); document.body.classList.remove("nav-wait"); } };
   try {
-    if (r.view === "folders" && !FOLDERS) FOLDERS = await (await fetch("/api/folders")).json();
+    if (r.view === "folders" && !FOLDERS) FOLDERS = await (await fetch("/api/folders", { signal: vcTimeout(30000) })).json();
     if (r.view === "organised") {
       await loadOrg(curKey === null || !String(curKey).startsWith("#organised"));   // fresh on entering the tab
       if (await orgNormalise(r)) return;                                                   // e.g. #organised-day → latest day
     }
     D = await vcData(r, !moving);                      // reloading the view on screen always asks the server
+  } catch (error) {
+    if (!document.body.classList.contains("mobile")) throw error;
+    if (seq === loadSeq && !document.body.classList.contains("m-is-expired")) {
+      toast("Couldn’t load this view. Check your connection.", "Retry", () => {
+        if (seq === loadSeq) load();
+      });
+    }
+    return;
   } finally {
     settled();
   }
@@ -560,6 +593,7 @@ async function load() {
   const dir = direction(r);
   const leaving = curFolder;
   const apply = () => {
+    if (seq !== loadSeq) return;
     if (!LB.el.hidden) closeLB(true);
     if (key !== curKey) { SEL.clear(); FSEL.clear(); selChanged(); }   // selection belongs to one view
     for (const a of document.querySelectorAll("#views a")) a.classList.toggle("on", a.dataset.view === r.view);

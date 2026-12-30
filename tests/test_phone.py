@@ -148,6 +148,16 @@ class Phone(unittest.TestCase):
         self.assertEqual(call(PHONE_PORT, "GET", "/api/timeline", headers={"Cookie": "photolib_phone=made-up"})[0], 401)
         self.assertEqual(call(PHONE_PORT, "POST", "/api/upload?name=a.jpg", jpeg_bytes(5), {"X-Photolib-Upload": "1"})[0], 401)
 
+    def test_upload_progress_is_lightweight_and_session_only(self):
+        path = "/api/upload/progress"
+        self.assertEqual(call(PHONE_PORT, "GET", path)[0], 401)
+        session = self.session()
+        queue = mock.Mock(state={"pending": 3, "stage": "optimise"})
+        with mock.patch.object(P.server, "IMPORTER", queue), mock.patch.object(P.server, "db", side_effect=AssertionError):
+            status, _, body = call(PHONE_PORT, "GET", path, headers=session)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body), {"import": queue.state})
+
     def test_allowlist(self):
         c = self.session()
         st, _, body = call(PHONE_PORT, "GET", "/api/state", headers=c)

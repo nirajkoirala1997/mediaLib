@@ -34,7 +34,7 @@ const plHref = (country, city) => "#places" + (country ? "/" + plEnc(country) : 
 async function plSummary() {
   // /api/places carries an ETag: asking again costs a 304 when nothing changed.
   if (!PL.sum || Date.now() - PL.sumAt > 60000) {
-    const res = await fetch("/api/places");
+    const res = await fetch("/api/places", { signal: vcTimeout(30000) });
     if (res.ok) { PL.sum = await res.json(); PL.sumAt = Date.now(); }
   }
   return PL.sum || { count: 0, countries: [], cities: [], points: { id: [], h: [], lat: [], lon: [], t: [] }, refs: [], geo: false };
@@ -45,7 +45,7 @@ async function plFetch(r) {
   let q = null;
   if (r.area) q = `min_lat=${r.area[0]}&max_lat=${r.area[1]}&min_lon=${r.area[2]}&max_lon=${r.area[3]}`;
   else if (r.country) q = `country=${plEnc(r.country)}` + (r.city ? `&city=${plEnc(r.city)}` : "");
-  const items = q ? await (await fetch(`/api/places/items?${q}`)).json() : NO_ITEMS();
+  const items = q ? await (await fetch(`/api/places/items?${q}`, { signal: vcTimeout(30000) })).json() : NO_ITEMS();
   return Object.assign(items, { places: sum });
 }
 

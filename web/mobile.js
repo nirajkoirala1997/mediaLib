@@ -155,7 +155,7 @@ searchForm.addEventListener("submit", () => mSearch(false));         // close th
    More (#library): quick tiles (Folders, Memories, Hidden, Personal, Trash, Theme), then Memories & trips.
    Places & People (#pp): a People row and a Places row, each with View all. */
 const mHub = $("#m-hub");
-const mJSON = u => fetch(u).then(r => r.ok ? r.json() : null).catch(() => null);
+const mJSON = u => fetch(u, { signal: vcTimeout(30000) }).then(r => r.ok ? r.json() : null).catch(() => null);
 let mHubSeq = 0;
 function mHubShow(view) {
   mHub.hidden = !view;
@@ -245,9 +245,9 @@ function mPPDraw() {
   const [pplSec, pplRow] = mHubSection("People", "#people", "hub-people");
   const [plSec, plRow] = mHubSection("Places", "#places", "hub-places");
   mHub.replaceChildren(pplSec, plSec);
-  mJSON("/api/people").then(d => {
+  vcData({ view: "people" }).then(d => {
     if (seq !== mHubSeq) return;
-    const named = (d?.people || []).filter(p => !p.auto);
+    const named = (d?.people || []).filter(p => !p.auto && !p.hidden);
     pplRow.replaceChildren(...named.slice(0, 16).map(p => {
       const c = el("a", "hub-person");
       c.href = `#people/${p.id}`;
@@ -264,6 +264,11 @@ function mPPDraw() {
                   el("small", null, d?.faces ? "Open People and give a group a name" : "The computer's face scan finds them"));
       pplRow.replaceChildren(hint);
     }
+  }).catch(() => {
+    if (seq !== mHubSeq) return;
+    const retry = el("button", "mx-btn", "Retry People");
+    retry.onclick = mPPDraw;
+    pplRow.replaceChildren(retry);
   });
   mJSON("/api/places").then(d => {
     if (seq !== mHubSeq) return;
@@ -681,7 +686,14 @@ scroller.addEventListener("contextmenu", e => { if (e.target.closest(".tile") ||
 /* ---------- what this session may do ---------- */
 async function mSession() {
   let s = {};
-  try { s = await (await fetch("/api/state")).json(); } catch { /* shown by load() */ }
+  try {
+    const res = await fetch("/api/state", { signal: vcTimeout(20000) });
+    if (!res.ok) throw new Error("Session unavailable");
+    s = await res.json();
+  } catch {
+    if (!document.body.classList.contains("m-is-expired")) toast("Couldn’t connect to the library.", "Retry", mStart);
+    return false;
+  }
   M.state = s;
   M.session = s.session || "local";
   // The server decides and enforces the role; the page only hides what it would refuse. The computer's own preview acts as Admin.
@@ -702,7 +714,16 @@ async function mSession() {
   if (UP.phone) $("#up-title").textContent = `Upload to ${INBOX_DIR}`;
 }
 
-mSession().then(() => { mSync(); load(); pollStatus(); });
+async function mStart() {
+  if (await mSession() === false) return;
+  mSync(); load(); pollStatus();
+}
+mStart();
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && M.session && !document.body.classList.contains("m-is-expired")) {
+    vcWarm();
+  }
+});
 
 /* ---------- no keyboard unless asked: scripts focus a field when a sheet opens (album name, search, rename…);
    on a phone that pops the keyboard over the sheet. Typing fields get focus only from the user's own tap. */
