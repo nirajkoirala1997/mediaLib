@@ -1284,8 +1284,13 @@ const THEMES = [
   // key, name, line, canvas, accent (the swatch)
   ["oasis-dusk", "Oasis Dusk", "Warm glass, lime accent", "#24231b", "#d4f34a"],
   ["oasis-day", "Oasis Daylight", "Cream glass, ink buttons", "#efebe1", "#1d1c17"],
-  ["dark", "Midnight", "Neutral charcoal", "#121215", "#2c66d6"], ["oled", "Obsidian", "True black for OLED", "#000", "#f4f4f6"],
-  ["light", "Daylight", "Gallery white", "#fff", "#1a5fd0"], ["warm", "Warm Paper", "Soft archival stone", "#efe9de", "#4a5d24"],
+  ["analog-day", "Analog", "Baskerville · Ivory prints", "#efe1ca", "#94351f"],
+  ["analog-dusk", "Analog", "Baskerville · Darkroom", "#1c1512", "#ffab75"],
+  ["cafe-day", "Chameleon Café", "Avenir Next · Rose", "#f6dada", "#762020"],
+  ["cafe-dusk", "Chameleon Café", "Avenir Next · Burgundy", "#271415", "#f69a9a"],
+  ["oled-day", "Obsidian", "Monochrome white", "#fff", "#111"],
+  ["slate-day", "Nordic Slate", "Pale blue-grey", "#e8f0f5", "#21627a"],
+  ["oled", "Obsidian", "True black for OLED", "#000", "#f4f4f6"],
   ["slate", "Nordic Slate", "Cool blue-grey", "#141a22", "#8ccbe0"],
 ];
 // `pick`: the user chose it (menu or sun/moon), so it is saved; otherwise (no choice yet) the Oasis family
@@ -1295,20 +1300,18 @@ function applyTheme(t, pick) {
   if (pick) localStorage.theme = t;
   const m = document.querySelector('meta[name="theme-color"]');
   if (m) m.content = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
-  const dn = document.getElementById("daynight");        // desktop top bar only (not $(): the phone has none)
+  const dn = document.getElementById("daynight");
+  const tile = document.querySelector(".hub-theme small");
+  if (tile) tile.textContent = THEMES.find(row => row[0] === t)[1];
   if (dn) {
-    const day = getComputedStyle(document.documentElement).colorScheme.includes("light");
+    const day = document.documentElement.dataset.mode === "light";
     dn.innerHTML = icon(day ? "moon" : "sun");
-    dn.setAttribute("aria-label", day ? "Switch to dusk" : "Switch to daylight");
-    dn.title = day ? "Dusk" : "Daylight";
+    dn.setAttribute("aria-label", day ? "Switch to dark mode" : "Switch to light mode");
+    dn.title = day ? "Dark mode" : "Light mode";
   }
 }
-// The sun/moon button: the other mode of this family; from a theme with no pair, the Oasis mode that flips the
-// current light/dark.
 function themeFlip(e) {
-  const cur = document.documentElement.dataset.theme;
-  const day = getComputedStyle(document.documentElement).colorScheme.includes("light");
-  themeReveal(THEME_PAIR[cur] || (day ? "oasis-dusk" : "oasis-day"), e?.currentTarget);
+  themeReveal(THEME_PAIR[document.documentElement.dataset.theme], e?.currentTarget);
 }
 // A picked theme spreads out from what was clicked: the new page is revealed through a growing circle
 // (a View Transition: the old page is a still underneath). Resolves when it's done.
@@ -1334,9 +1337,11 @@ function themeMenu(btn) {
   const pop = el("div", "th-pop");
   pop.setAttribute("role", "menu");
   pop.setAttribute("aria-label", "Theme");
-  pop.append(el("h3", null, "Theme"));
+  const light = document.documentElement.dataset.mode === "light";
+  pop.append(el("h3", null, light ? "Light themes" : "Dark themes"));
   const cur = document.documentElement.dataset.theme;
-  for (const [k, name, sub, bg, fg] of THEMES) {
+  for (const pair of THEME_FAMILIES) {
+    const [k, name, sub, bg, fg] = THEMES.find(row => row[0] === pair[light ? 0 : 1]);
     const b = el("button");
     b.type = "button";
     b.setAttribute("role", "menuitemradio");
@@ -1346,14 +1351,20 @@ function themeMenu(btn) {
     b.querySelector("span").append(name, el("small", null, sub));
     pop.append(b);
   }
+  const flip = el("button", "th-flip", light ? "Switch to dark mode" : "Switch to light mode");
+  flip.type = "button";
+  flip.setAttribute("role", "menuitem");
+  pop.append(flip);
   document.body.append(pop);
   // Open into the window: a button on the left (the sidebar) grows rightward; one near the bottom grows upward.
   const r = btn.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight, onLeft = r.left < innerWidth / 2;
   pop.style.left = `${Math.round(Math.max(8, Math.min(innerWidth - w - 8, onLeft ? r.left : r.right - w)))}px`;
   const below = r.bottom + 8 + h <= innerHeight - 8, above = r.top - 8 >= h;
-  if (!below && above) {
+  if (!below && (above || r.top > innerHeight - r.bottom)) {
     pop.style.top = "auto";
     pop.style.bottom = `${Math.round(innerHeight - r.top + 8)}px`;
+    pop.style.maxHeight = `${r.top - 16}px`;
+    pop.style.overflowY = "auto";
     pop.style.transformOrigin = onLeft ? "bottom left" : "bottom right";
   } else {
     pop.style.top = `${Math.round(r.bottom + 8)}px`;
@@ -1375,7 +1386,11 @@ function themeMenu(btn) {
     }
   };
   pop.addEventListener("click", e => {
-    const b = e.target.closest("[data-theme]");
+    if (flip.contains(e.target)) {
+      themeReveal(THEME_PAIR[cur], flip).finally(() => setTimeout(close, 120));
+      return;
+    }
+    const b = e.target.closest("button[data-theme]");
     if (!b) return;
     for (const x of pop.querySelectorAll("[data-theme]")) x.setAttribute("aria-checked", String(x === b));
     themeReveal(b.dataset.theme, b.querySelector(".th-sw") || b).finally(() => setTimeout(close, 120));
