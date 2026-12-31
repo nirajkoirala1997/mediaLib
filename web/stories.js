@@ -101,6 +101,14 @@ function stStrip(title, { size = "", dismiss = false } = {}) {
   row.dataset.size = size;
   row.setAttribute("role", "list");
   row.append(...ST.data.stories.map((s, k) => stCard(s, k, size)));
+  if (stMusicOn && ST.data.stories.length && !navigator.connection?.saveData)
+    stWarmTrack(stMood(ST.data.stories[0]));
+  function warmCard(e) {
+    const card = e.target.closest(".st-card[data-k]");
+    if (card && stMusicOn) stWarmTrack(stAutoTrack(ST.data.stories, +card.dataset.k));
+  }
+  row.addEventListener("pointerdown", warmCard);
+  row.addEventListener("focusin", warmCard);
   row.addEventListener("click", e => {
     const c = e.target.closest(".st-card[data-k]");
     if (c) stOpen(+c.dataset.k, c);
@@ -144,6 +152,7 @@ STP.innerHTML = `
     <div class="st-prog"></div>
     <div class="st-meta">
       <div class="st-title"><b></b><small></small></div>
+      <button type="button" class="st-btn" data-st="music" aria-label="Music">♫</button>
       <button type="button" class="st-btn" data-st="mute" aria-label="Unmute" title="Sound (m)" hidden>${icon("mute")}</button>
       <button type="button" class="st-btn" data-st="pause" aria-label="Pause" title="Pause (Space)">${icon("pause")}</button>
       <button type="button" class="st-btn" data-st="close" aria-label="Close" title="Close (Esc)">${icon("x")}</button>
@@ -176,8 +185,161 @@ let stOpener = null;
 const stStory = () => ST.list[ST.k];
 const stPrev = (s, i) => `/prev/${s.slides.h[i]}.webp${s.slides.ro[i] ? `?r=${s.slides.ro[i]}` : ""}`;
 
+// Stable theme IDs survive personalized titles. More specific cues override generic story types.
+function stMood(s) {
+  const theme = { golden: "sun", mountains: "wild", food: "home", celebrations: "party",
+                  night: "night", pets: "play" }[s.id.split(":")[1]];
+  if (s.kind === "theme" && theme) return theme;
+  const words = [s.title, s.subtitle].join(" ");
+  if (/\b(birthday|wedding|party|festival|celebrations?|graduation)\b/i.test(words)) return "party";
+  if (/\b(beach|sunset|sunrise|ocean|coast|island)\b/i.test(words)) return "sun";
+  if (/\b(night|midnight|after dark|skyline)\b/i.test(words)) return "night";
+  if (/\b(mountains?|forest|hiking|trails?|waterfalls?|lake)\b/i.test(words)) return "wild";
+  if (/\b(pets?|puppy|kittens?|playtime)\b/i.test(words)) return "play";
+  return ({ trip: "away", on_this_day: "years", smiles: "play" })[s.kind] || "home";
+}
+
+const stTracks = { home: "Around the Table", away: "Open Road", years: "Back Then",
+  party: "Confetti", wild: "Still Pines", sun: "Salt Air", night: "City Glow", play: "Skip Along" };
+const stMusicButton = $("[data-st=music]", STP);
+let stMusicOn = true, stChoice = "", stContext, stGain, stSource, stLoading;
+try { stMusicOn = localStorage.getItem("storyMusic") !== "off"; } catch {}
+
+// Alternate repeated moods consistently, including when navigating backwards.
+function stAutoTrack(list, index) {
+  const alternate = { home: "years", years: "home", away: "wild", wild: "away",
+                      party: "play", play: "party", sun: "away", night: "sun" };
+  let last;
+  for (let i = 0; i <= index; i++) {
+    const mood = stMood(list[i]);
+    last = mood === last ? alternate[mood] : mood;
+  }
+  return last;
+}
+
+// Share pending decodes with the player. Keep only a small window of decoded audio.
+const stBuffers = new Map();
+let stDecoder;
+function stBuffer(key) {
+  let pending = stBuffers.get(key);
+  if (!pending) {
+    pending = fetch("/web/story-" + key + ".mp3").then(async response => {
+      if (!response.ok) throw Error("Music unavailable");
+      const bytes = await response.arrayBuffer();
+      stDecoder ||= new OfflineAudioContext(2, 1, 44100);
+      return stDecoder.decodeAudioData(bytes);
+    }).catch(err => {
+      if (stBuffers.get(key) === pending) stBuffers.delete(key);
+      throw err;
+    });
+  }
+  stBuffers.delete(key);
+  stBuffers.set(key, pending);
+  if (stBuffers.size > 3) stBuffers.delete(stBuffers.keys().next().value);
+  return pending;
+}
+function stWarmTrack(key) {
+  stBuffer(key).catch(() => {}); // Retry on playback if preloading failed.
+}
+
+function stStopMusic() {
+  stLoading = null;
+  stSource = null;
+  stContext?.close().catch(() => {});
+  stContext = stGain = null;
+}
+
+function stVolume() {
+  if (!stGain) return;
+  const sl = stStory().slides;
+  const duck = !ST.muted && (sl.v[ST.i] || sl.l[ST.i]);
+  stGain.gain.setTargetAtTime(duck ? 0.09 : 0.5, stContext.currentTime, 0.08);
+}
+
+async function stMusic() {
+  if (STP.hidden || !stEnd.hidden) return;
+  const key = stChoice || stAutoTrack(ST.list, ST.k);
+  stMusicButton.title = "Music · " + (stMusicOn ? stTracks[key] : "Off");
+  stMusicButton.setAttribute("aria-label", stMusicButton.title);
+  stMusicButton.setAttribute("aria-expanded", String(!stMenu.hidden));
+  stMusicButton.style.opacity = stMusicOn ? "1" : "0.55";
+  if (!stMusicOn) return stStopMusic();
+  let request;
+  try {
+    if (!stContext) {
+      stContext = new AudioContext();
+      stGain = stContext.createGain();
+      stGain.gain.value = 0;
+      stGain.connect(stContext.destination);
+    }
+    const ctx = stContext;
+    stVolume();
+    if (stPausedNow()) ctx.suspend().catch(() => {});
+    else ctx.resume().catch(() => {});
+    if (stLoading?.key === key && stLoading.index === ST.k) return;
+    request = stLoading = { key, index: ST.k };
+    if (stSource) {
+      const { source, fade } = stSource;
+      const now = ctx.currentTime;
+      const level = fade.gain.value;
+      fade.gain.cancelScheduledValues(now);
+      fade.gain.setValueAtTime(level, now);
+      fade.gain.linearRampToValueAtTime(0, now + 0.12);
+      source.stop(now + 0.12);
+      stSource = null;
+    }
+    const buffer = await stBuffer(key);
+    if (request !== stLoading) return;
+    const source = ctx.createBufferSource(), fade = ctx.createGain();
+    source.buffer = buffer;
+    source.loop = true;
+    source.connect(fade).connect(stGain);
+    source.onended = () => { source.disconnect(); fade.disconnect(); };
+    fade.gain.setValueAtTime(0, ctx.currentTime);
+    fade.gain.linearRampToValueAtTime(1, ctx.currentTime + 0.12);
+    source.start();
+    stSource = { source, fade };
+    if (ST.k + 1 < ST.list.length && !navigator.connection?.saveData)
+      stWarmTrack(stAutoTrack(ST.list, ST.k + 1));
+  } catch (err) {
+    if (err.name === "AbortError" || (request && request !== stLoading)) return;
+    stMusicOn = false;
+    stMusic();
+    toast("Music unavailable. Choose another track to try again.");
+  }
+}
+
+const stMenu = el("div");
+stMenu.className = "st-music-menu";
+stMenu.hidden = true;
+$(".st-top", STP).append(stMenu);
+for (const [key, label] of Object.entries({ auto: "Automatic", off: "Music off", ...stTracks })) {
+  const b = el("button");
+  b.type = "button";
+  b.textContent = label;
+  b.onclick = () => {
+    stMusicOn = key !== "off";
+    stChoice = stTracks[key] ? key : "";
+    try { localStorage.setItem("storyMusic", stMusicOn ? "on" : "off"); } catch {}
+    stMenu.hidden = true;
+    stMusicButton.focus({ preventScroll: true });
+    stMusic();
+  };
+  b.dataset.track = key;
+  stMenu.append(b);
+}
+function stToggleMusic() {
+  stMenu.hidden = !stMenu.hidden;
+  stMenu.firstElementChild.textContent = "Auto · " + stTracks[stAutoTrack(ST.list, ST.k)];
+  for (const b of stMenu.children)
+    b.setAttribute("aria-pressed", String(b.dataset.track === (stMusicOn ? stChoice || "auto" : "off")));
+  stMusic();
+}
+
 function stOpen(k, from) {
   if (!ST.data?.stories?.length) return;
+  ST.hold = false;
+  stChoice = "";
   ST.list = ST.data.stories;
   ST.slides = 0;
   stOpener = from || document.activeElement;
@@ -186,11 +348,14 @@ function stOpen(k, from) {
   stEnd.hidden = true;
   if (!reduceMotion.matches) STP.animate([{ opacity: 0, transform: "scale(0.96)" }, { opacity: 1, transform: "none" }],
                                          { duration: 260, easing: EASE_OUT });
+  stPause(false, false);
   stGo(k, 0);
   $("[data-st=close]", STP).focus({ preventScroll: true, focusVisible: false });
 }
 function stClose() {
   if (STP.hidden) return;
+  stMenu.hidden = true;
+  stStopMusic();
   cancelAnimationFrame(ST.raf);
   stStage.replaceChildren();
   STP.hidden = true;
@@ -214,6 +379,7 @@ function stGo(k, i) {
   const s = ST.list[k];
   if (!s) return;
   const newStory = k !== ST.k || !stProg.children.length || stProg.children.length !== s.n;
+  if (newStory) { stChoice = ""; stMenu.hidden = true; }
   ST.k = k; ST.i = i;
   if (newStory) {
     stBars(s);
@@ -224,6 +390,7 @@ function stGo(k, i) {
   $(".st-arrow.prev", STP).disabled = k === 0;
   stEnd.hidden = true;
   stShow();
+  stMusic();
   if (i === s.n - 1) stMarkSeen(s.id);
 }
 
@@ -373,6 +540,8 @@ function stNextStory() {
 function stPrevStory() { if (ST.k > 0) stGo(ST.k - 1, 0); else stGo(0, 0); }
 
 function stFinish() {
+  stMenu.hidden = true;
+  stStopMusic();
   cancelAnimationFrame(ST.raf);
   for (const v of stStage.querySelectorAll("video")) v.pause();
   ST.i = stStory().n - 1;
@@ -452,11 +621,13 @@ function stPaintMute() {
 }
 function stMute() {
   ST.muted = !ST.muted;
+  stVolume();
   for (const v of stStage.querySelectorAll("video")) v.muted = ST.muted;
   stPaintMute();
 }
-function stPause(on = !ST.paused) {
+function stPause(on = !ST.paused, syncMusic = true) {
   ST.paused = on;
+  if (syncMusic) stMusic();
   const b = $("[data-st=pause]", STP);
   b.innerHTML = icon(on ? "play" : "pause");
   b.setAttribute("aria-label", on ? "Play" : "Pause");
@@ -467,6 +638,7 @@ STP.addEventListener("click", e => {
   if (!a) return;
   if (a === "close" || a === "done") stClose();
   else if (a === "pause") stPause();
+  else if (a === "music") stToggleMusic();
   else if (a === "mute") stMute();
   else if (a === "fav") stFav();
   else if (a === "prevstory") stPrevStory();
@@ -478,10 +650,11 @@ STP.addEventListener("click", e => {
 
 /* ---------- touch and mouse: tap left 30 % / right 70 %, hold to pause, swipe sideways or down ---------- */
 STP.addEventListener("pointerdown", e => {
+  if (!stMenu.hidden && !e.target.closest(".st-music-menu, [data-st=music]")) { stToggleMusic(); return; }
   if (e.button > 0 || e.target.closest("button, .st-end")) return;
   ST.ptr = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, mode: null };
   clearTimeout(ST.holdTimer);
-  ST.holdTimer = setTimeout(() => { if (ST.ptr && !ST.ptr.mode) { ST.hold = true; ST.ptr.mode = "hold"; } }, 200);
+  ST.holdTimer = setTimeout(() => { if (ST.ptr && !ST.ptr.mode) { ST.hold = true; stMusic(); ST.ptr.mode = "hold"; } }, 200);
   STP.setPointerCapture?.(e.pointerId);
 });
 STP.addEventListener("pointermove", e => {
@@ -491,7 +664,7 @@ STP.addEventListener("pointermove", e => {
   if (!p.mode || p.mode === "hold") {
     if (Math.hypot(dx, dy) < 12) return;
     p.mode = Math.abs(dx) > Math.abs(dy) ? "swipe" : dy > 0 ? "down" : "hold";
-    ST.hold = true;
+    if (!ST.hold) { ST.hold = true; stMusic(); }
   }
   stStage.style.transition = "none";
   if (p.mode === "swipe") stStage.style.transform = `translateX(${dx}px)`;
@@ -506,6 +679,7 @@ function stPointerEnd(e) {
   ST.ptr = null;
   clearTimeout(ST.holdTimer);
   ST.hold = false;
+  stMusic();
   const dx = e.clientX - p.x, dy = e.clientY - p.y, back = () => {
     stStage.style.transition = reduceMotion.matches ? "none" : `transform 220ms ${EASE_OUT}`;
     stStage.style.transform = "";
@@ -527,7 +701,8 @@ document.addEventListener("keydown", e => {
   if (STP.hidden || e.metaKey || e.ctrlKey || e.altKey) return;
   if (!ASK.el.hidden) return;                            // typing an album name (Save as album): the dialog's keys
   const k = e.key;
-  if (k === "Escape") stClose();
+  if (k === "Escape" && !stMenu.hidden) stToggleMusic();
+  else if (k === "Escape") stClose();
   else if (k === "ArrowRight") stEnd.hidden ? stNext() : null;
   else if (k === "ArrowLeft") stPrevSlide();
   else if (k === " " || k === "Spacebar") { if (stEnd.hidden && !e.target.closest?.("button")) stPause(); else return; }
@@ -538,7 +713,7 @@ document.addEventListener("keydown", e => {
   e.preventDefault();
   e.stopImmediatePropagation();                          // the grid's own keys (Esc goes up a level) wait
 }, true);
-document.addEventListener("visibilitychange", () => { if (!STP.hidden) STP.classList.toggle("paused", stPausedNow()); });
+document.addEventListener("visibilitychange", () => { stMusic(); if (!STP.hidden) STP.classList.toggle("paused", stPausedNow()); });
 window.addEventListener("hashchange", () => { if (!STP.hidden) stClose(); });   // photos.js calls storiesSync once the view is in
 
 stLoad().then(() => storiesSync());

@@ -1397,3 +1397,16 @@ body.mobile .pl-tools { top: 8px; right: 8px; }
 :root:is([data-theme^="analog-"], [data-theme^="cafe-"]) body.mobile #fold .fcard b {
   font-size: min(var(--album-size), 15px);
 }
+
+.st-btn[data-st=music] { font-size: 23px; }
+.st-music-menu {
+  position: absolute; right: var(--st-col); margin-top: 6px; padding: 6px;
+  max-height: 55vh; overflow: auto; pointer-events: auto; border-radius: 16px;
+  background: #17171bef; box-shadow: 0 6px 24px #0004;
+}
+.st-music-menu button {
+  display: block; width: 100%; padding: 11px 16px; border: none; border-radius: 10px;
+  background: transparent; color: white; text-align: left; font: inherit;
+}
+.st-music-menu button:hover, .st-music-menu button[aria-pressed=true] { background: #ffffff21; }
+.st-music-menu button[aria-pressed=true]::after { content: " ✓"; }
