@@ -3,7 +3,8 @@
    and GeoNames city dots; OpenStreetMap tiles only behind the "Map tiles" switch, D6) with clustered pins, then
    Country and City cards. Routes: #places, #places/<country>, #places/<country>/<city>, #places/@lat0,lat1,lon0,lon1
    (a map area). The photos of a city or an area use the standard grid and viewer.
-   Globals: PL, plRoute, plFetch, plDrawPage, plUp, plCount, plEmpty. Uses el, $, fmtN, span, pickCover, icon,
+   On the phone the map fills the screen above a strip of photos and shrinks as they scroll up (plPhone…).
+   Globals: PL, plRoute, plFetch, plDrawPage, plLeave, plUp, plCount, plEmpty. Uses el, $, fmtN, span, pickCover, icon,
    load (photos.js) and PL_WORLD (pl_world.js). */
 
 const PL = { sum: null, sumAt: 0, map: null };
@@ -87,6 +88,7 @@ function plDrawPage(r, D) {
     if (r.city) trail.push(el("i", null, "›"), el("span", null, r.city));
   } else if (r.area) trail.push(el("i", null, "›"), el("span", null, "This area"));
   crumbs.replaceChildren(...(r.country || r.area ? trail : [el("span", null, "Places")]));
+  plLeave();
   if (!sum.count) { cards.replaceChildren(); return; }
 
   const wrap = plMapEl(r, sum);
@@ -94,13 +96,15 @@ function plDrawPage(r, D) {
     : r.country && !r.city ? sum.cities.filter(c => c.country === r.country)
         .map(c => plCard(c, plHref(c.country, c.city), c.city, `city:${c.country}/${c.state}/${c.city}`, c.state))
     : [];
-  const rows = [wrap];
+  const phone = document.body.classList.contains("mobile");
+  const rows = phone ? [] : [wrap];
   if (list.length) rows.push(el("h2", "albums-h", r.country ? "Cities" : "Countries"), ...list);
   if (!r.country && !r.area && sum.cities.length) {
     rows.push(el("h2", "albums-h", "Cities"),
       ...sum.cities.slice(0, 24).map(c => plCard(c, plHref(c.country, c.city), c.city, `city:${c.country}/${c.state}/${c.city}`, c.country)));
   }
   cards.replaceChildren(...rows);
+  if (phone) plPhoneMap(wrap);
   plMapStart(wrap, r, sum);
 }
 
@@ -152,6 +156,110 @@ function plMapEl(r, sum) {
   attr.innerHTML = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
   wrap.append(cv, tools, attr);
   return wrap;
+}
+
+/* ---------- the phone's map: big, small while the photos scroll, big again ----------
+   The map is a sticky child of the scroller, `big` px tall, whose sticky top is negative: scrolling slides it up until
+   its last `small` px stay on screen, so the browser does the shrinking and the layout never changes. The canvas moves
+   down by half of what is hidden, which keeps the map's middle in the middle.
+   Touching the small map far down the photos slides it over them (`over`), so the place in the photos is kept. */
+const PLP = { wrap: null, big: 0, small: 0, over: false, last: 0, dir: 0, touch: false, idle: 0, anim: 0, wired: false };
+const PL_PEEK = 140;                                 // the strip of photos under the big map, px
+const PL_GROW_MS = 420;
+const plpRange = () => PLP.big - PLP.small;
+
+function plLeave() {
+  PLP.wrap?.remove();
+  PLP.wrap = null;
+  PLP.over = false;
+  clearTimeout(PLP.idle);
+}
+
+function plPhoneMap(wrap) {
+  const grip = el("button", "pl-grip");
+  grip.type = "button";
+  grip.onclick = () => {
+    if (plPhoneGrow()) return;
+    if (PLP.over) plPhoneOver(false);
+    else plPhoneTo(plpRange());
+  };
+  wrap.append(grip);
+  PLP.wrap = wrap;
+  PLP.last = PLP.dir = 0;
+  scroller.prepend(wrap);
+  plPhoneSize();
+  if (PLP.wired) return;
+  PLP.wired = true;
+  new ResizeObserver(plPhoneSize).observe(scroller);
+  scroller.addEventListener("scroll", plPhoneScroll, { passive: true });
+  scroller.addEventListener("touchstart", () => { PLP.touch = true; clearTimeout(PLP.idle); }, { passive: true });
+  for (const ev of ["touchend", "touchcancel"]) scroller.addEventListener(ev, e => {
+    if (e.touches.length) return;
+    PLP.touch = false;
+    plPhoneIdle();
+  }, { passive: true });
+}
+
+function plPhoneSize() {
+  const h = scroller.clientHeight;
+  if (!PLP.wrap || !h) return;
+  PLP.small = Math.round(Math.min(Math.max(240, Math.min(420, innerWidth * 0.58)), h * 0.45));
+  PLP.big = Math.max(PLP.small, h - Math.round(Math.min(PL_PEEK, h * 0.22)));   // sideways: a thinner strip
+  PLP.wrap.style.height = `${PLP.big}px`;
+  PLP.wrap.style.top = `${-plpRange()}px`;
+  document.body.style.setProperty("--pl-small", `${PLP.small}px`);
+  plPhonePlace();
+}
+
+function plPhonePlace(animate) {
+  const w = PLP.wrap;
+  if (animate && !reduceMotion.matches) {
+    w.classList.add("pl-anim");
+    clearTimeout(PLP.anim);
+    PLP.anim = setTimeout(() => w.classList.remove("pl-anim"), PL_GROW_MS + 40);
+  }
+  const up = Math.max(0, Math.min(plpRange(), scroller.scrollTop));      // px of the map above the screen's top
+  w.style.transform = PLP.over ? `translateY(${up}px)` : "";
+  w.querySelector("canvas").style.transform = PLP.over ? "" : `translateY(${up / 2}px)`;
+  const big = PLP.over || up < plpRange() / 2;
+  w.querySelector(".pl-grip").setAttribute("aria-label", big ? "Show the photos" : "Show the big map");
+}
+
+function plPhoneScroll() {
+  if (!PLP.wrap) return;
+  const y = scroller.scrollTop, d = y - PLP.last;
+  PLP.last = y;
+  if (d) PLP.dir = Math.sign(d);
+  if (PLP.over && (d > 0 || y <= 0)) plPhoneOver(false);                 // on to the photos: small again
+  else plPhonePlace();
+  plPhoneIdle();
+}
+
+function plPhoneOver(on) {
+  PLP.over = on;
+  plPhonePlace(true);
+}
+
+const plPhoneTo = top => scroller.scrollTo({ top, behavior: reduceMotion.matches ? "auto" : "smooth" });
+
+// Small (or part-way) → big. False when it already is big, or on the desktop.
+function plPhoneGrow() {
+  const y = scroller.scrollTop;
+  if (!PLP.wrap || PLP.over || plpRange() < 1 || y < 2) return false;
+  if (y > plpRange() + 8) { PLP.last = y; plPhoneOver(true); }
+  else plPhoneTo(0);
+  return true;
+}
+
+// Let go part-way: finish in the direction of the swipe, so the map never rests half-sized.
+function plPhoneIdle() {
+  clearTimeout(PLP.idle);
+  if (!PLP.wrap || PLP.touch) return;
+  PLP.idle = setTimeout(() => {
+    const y = scroller.scrollTop;
+    if (!PLP.wrap || PLP.over || PLP.touch || y < 2 || y > plpRange() - 2) return;
+    plPhoneTo(PLP.dir < 0 ? 0 : plpRange());
+  }, 140);
 }
 
 /* ---------- map: Web Mercator, world units 0..1 ---------- */
@@ -253,7 +361,7 @@ function plClamp() {
 
 function plGestures(cv) {
   const pts = new Map();
-  let moved = 0, pinch = null;
+  let moved = 0, pinch = null, grew = false;           // grew: this touch enlarged the phone's small map
   cv.addEventListener("wheel", e => {
     e.preventDefault();
     const r = cv.getBoundingClientRect();
@@ -263,6 +371,7 @@ function plGestures(cv) {
     cv.setPointerCapture(e.pointerId);
     pts.set(e.pointerId, [e.clientX, e.clientY]);
     moved = 0;
+    if (pts.size === 1) grew = plPhoneGrow();
     if (pts.size === 2) {
       const [a, b] = [...pts.values()];
       pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) };
@@ -292,7 +401,7 @@ function plGestures(cv) {
     const was = pts.size;
     pts.delete(e.pointerId);
     if (pts.size < 2) pinch = null;
-    if (was === 1 && moved < 6 && e.type === "pointerup") {
+    if (was === 1 && moved < 6 && !grew && e.type === "pointerup") {
       const r = cv.getBoundingClientRect();
       plClick(e.clientX - r.left, e.clientY - r.top);
     }

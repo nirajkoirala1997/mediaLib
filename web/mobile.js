@@ -365,6 +365,7 @@ function mGridCommit(cols, mid) {
 
 scroller.addEventListener("touchstart", e => {
   if (e.touches.length !== 2 || !S.D || !S.n || !space.offsetHeight) return;
+  if ([...e.touches].some(t => t.target.closest?.(".pl-map"))) return;   // two fingers on the map zoom the map
   mPinch = { d0: mTouchDist(e.touches), cols0: M.cols, cols: M.cols };
   space.style.transition = "none";
 }, { passive: true });
