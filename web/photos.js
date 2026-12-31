@@ -611,7 +611,7 @@ async function load() {
     if (r.view === "memories") drawMemories(r, D);
     if (r.view === "albums") drawAlbums(r, D);
     if (r.view === "people") drawPeople(r, D);
-    if (r.view === "places") plDrawPage(r, D);
+    if (r.view === "places") plDrawPage(r, D); else plLeave();
     if (r.view === "vaults" && typeof drawVaults === "function") drawVaults(r, D);
     if (r.view === "settings" && typeof drawSettings === "function") drawSettings(r, D);   // not loaded on the phone
     S.view = r.view;

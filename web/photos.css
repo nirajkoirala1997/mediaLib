@@ -1284,7 +1284,16 @@ body.mobile #shortcuts { display: none; }       /* phones have no keyboard short
   background: var(--bar-glass); color: var(--ink-3); display: none; }
 .pl-attr a { color: inherit; }
 .pl-map.tiles .pl-attr { display: block; }
-body.mobile .pl-map { height: clamp(240px, 58vw, 420px); border-radius: 12px; }
+/* The phone's map: sticky, sized by places.js (plPhone…); the strip with the grip is the top edge of the photos. */
+body.mobile .pl-map { position: sticky; z-index: 3; border: 0; border-radius: 0; }
+body.mobile .pl-map.pl-anim, body.mobile .pl-map.pl-anim .pl-canvas { transition: transform 420ms var(--ease-out); }
+.pl-grip { position: absolute; inset: auto 0 -1px 0; height: 25px; padding: 0; border: 0; border-radius: 16px 16px 0 0;
+  background: var(--paper); touch-action: pan-y; }
+.pl-grip::before { content: ""; position: absolute; inset: -14px 0 0; }          /* a thumb-sized target */
+.pl-grip::after { content: ""; position: absolute; left: 50%; top: 9px; width: 40px; height: 5px; margin-left: -20px;
+  border-radius: 3px; background: var(--faint); }
+body.mobile .pl-attr { bottom: 30px; }
+body.mobile.in-places #scrub { top: calc(var(--top) + var(--pl-small, 0px) + 6px); }
 body.mobile .pl-tools { top: 8px; right: 8px; }
 .pl-trip { margin-top: 12px; }
 .pl-trip > summary { cursor: pointer; color: var(--ink-2); font-size: 13px; font-weight: 600; }
