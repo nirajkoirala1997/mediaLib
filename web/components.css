@@ -104,7 +104,7 @@ select option { background: var(--raised); color: var(--ink); }
   .mx-kpi .line { stroke-dashoffset: 0; }
   /* The rule above stops every animation after one 1 ms run, which also froze the "still working" indicators:
      a stopped spinner reads as a hang. They keep a slow fade instead, which moves nothing across the screen. */
-  .vlt-bar.busy i, .mfx-path, #stopped .qs-spin, body.desk #rescan.rs-indet .rs-ring {
+  .vlt-bar.busy i, .mfx-path, #stopped .qs-spin, body.desk #rescan.rs-indet .rs-ring, .lb-buf-spin {
     animation: mx-busy 1.6s ease-in-out infinite alternate !important; }
 }
 @keyframes mx-busy { from { opacity: 1; } to { opacity: .35; } }

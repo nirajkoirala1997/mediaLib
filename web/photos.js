@@ -1728,42 +1728,205 @@ function clearLBVideo() {
   if (prev) { prev.pause(); prev.removeAttribute("src"); prev.load(); }
 }
 
+/* The layer over a viewer video that is waiting for data: a spinner and what it is waiting for. Taps go through to
+   the player, except on "Try again". (iPhone full screen is the system's player, with its own spinner.) */
+const VB_SHOW_MS = 350;                 // a shorter wait shows nothing
+const VB_FROZEN_MS = 700;               // playing, but the time stands still for this long
+const VB_SLOW_MS = 8000;                // then say that the connection is slow
+const VB_STUCK_MS = 20000;              // no data at all for this long: ask for the video again
+const VB_STUCK_OPEN_MS = 30000;         // the same before the video has opened: some browsers report no progress until then
+const VB_RETRY_MS = 15000;              // and when that brings nothing either
+const VB_TRIES = 3;                     // reconnects in a row without playing on, then "Try again"
+
 function makeLBVideo(mediaId, { poster = null, live = false, guard }) {
   const vid = el("video");
   vid.controls = vid.autoplay = vid.playsInline = true;
   vid.addEventListener("focus", () => vid.blur());   // the viewer's keys (Space, m, ← →) drive it, never twice
   if (poster) vid.poster = poster;
-  let note = null;
-  const setNote = text => {
-    if (!guard()) return;
-    if (!note) { note = el("p", "lb-note"); lbMedia.append(note); }
-    note.textContent = text;
+  const what = live ? "Live Photo" : "video";
+  let layer = null, note = null;
+  // Phones play a lighter copy of a heavy video. preparing: the computer is making it (pct: how far).
+  const phone = !live && document.body.classList.contains("mobile");
+  let preparing = false, pct = -1;       // -1: not known yet whether it needs one
+  let converting = false, failed = false, dead = false;   // dead: neither the original nor the copy plays
+  let retryTimer = 0, tries = 0;
+  let pos = 0, resume = null;           // resume: { at, play } while a reconnect is under way
+  let waitFrom = 0, dataAt = performance.now(), ahead = 0;
+  let clock = 0, movedAt = performance.now();        // the last playback time seen, and when it last changed
+
+  const bufferedTo = () => {            // the end of the buffered part being played
+    const b = vid.buffered;
+    for (let k = 0; k < b.length; k++) if (b.start(k) <= vid.currentTime + 0.2 && b.end(k) >= vid.currentTime) return b.end(k);
+    return 0;
   };
-  const clearNote = () => { note?.remove(); note = null; };
-  const fallback = () => {
+  const gotData = () => { dataAt = performance.now(); };
+  // Not while it is paused with a picture, or while the browser has chosen not to load yet (iPhone before a tap).
+  // Once play is pressed, `paused` decides: an iPhone doesn't always report networkState LOADING while it loads.
+  // WebKit can also claim enough data (readyState 3) while the picture stands still, so the clock is checked too.
+  const frozen = () => !!vid.dataset.ready && !vid.paused && !vid.ended && performance.now() - movedAt > VB_FROZEN_MS;
+  const waiting = () => preparing || converting || frozen() || !!resume || vid.seeking && vid.readyState < 3
+    || (vid.readyState < 3 && !vid.ended && (!vid.paused || (!vid.dataset.ready && vid.networkState === 2)));
+
+  const paint = () => {
     if (!guard()) return;
-    if (!vid.dataset.fallback) {
-      vid.dataset.fallback = "1";
-      setNote(live ? "Converting Live Photo for browser playback…" : "Converting video for browser playback…");
-      vid.src = `/video/${mediaId}.mp4`;
-      vid.load();
-    } else {
-      setNote(live
-        ? "This Live Photo video can't play in the browser. Use “Original” to open it."
-        : "This video format can't play in the browser. Use “Original” to open it.");
+    const now = performance.now(), on = !dead && (failed || waiting());
+    if (!on) waitFrom = 0;
+    else if (!waitFrom) waitFrom = now;
+    if (!on || (!failed && now - waitFrom < VB_SHOW_MS)) {
+      layer?.remove(); layer = null;
+      return;
+    }
+    if (!layer) {
+      layer = el("div", "lb-buf");
+      layer.setAttribute("role", "status");
+      layer.append(el("i", "lb-buf-spin"), el("p"));
+    }
+    if (!layer.isConnected) lbMedia.append(layer);
+    const text = failed ? `The ${what} stopped loading. Check the Wi-Fi connection.`
+      : preparing && pct >= 0 ? `Preparing a lighter copy for your phone…${pct > 0 ? ` ${pct}%` : ""}`
+      : converting ? (live ? "Converting Live Photo for browser playback…" : "Converting video for browser playback…")
+      : resume ? "Reconnecting…"
+      : now - waitFrom > VB_SLOW_MS ? "Slow connection, still loading…"
+      : !vid.dataset.ready ? `Loading ${what}…` : "Buffering…";
+    const p = layer.querySelector("p");
+    if (p.textContent !== text) p.textContent = text;
+    layer.classList.toggle("failed", failed);
+    let btn = layer.querySelector("button");
+    if (failed && !btn) {
+      btn = el("button", "mx-btn primary", "Try again");
+      btn.type = "button";
+      btn.onclick = e => { e.stopPropagation(); failed = false; tries = 0; vid.hasAttribute("src") ? reconnect() : prepare(); };
+      layer.append(btn);
+    } else if (!failed) btn?.remove();
+  };
+
+  // Ask for the same file again and carry on from the same second.
+  const reconnect = () => {
+    clearTimeout(retryTimer); retryTimer = 0;
+    if (!guard()) return;
+    resume ||= { at: pos, play: !vid.paused || !vid.dataset.ready };
+    if (tries >= VB_TRIES) {
+      failed = true;
+      // An ended phone session looks like a dead connection to <video>; fetch shows the "scan again" screen for it.
+      fetch(vid.currentSrc || vid.src, { headers: { Range: "bytes=0-0" } }).then(r => r.body?.cancel()).catch(() => {});
+      return paint();
+    }
+    tries++;
+    gotData();
+    vid.src = vid.getAttribute("src");
+    vid.load();
+    paint();
+  };
+  const reconnectSoon = () => {
+    if (retryTimer || failed) return;
+    resume ||= { at: pos, play: !vid.paused || !vid.dataset.ready };
+    retryTimer = setTimeout(reconnect, tries ? 1000 * 2 ** tries : 300);
+    paint();
+  };
+
+  // Phones: ask what to play until the lighter copy is there. The original when it is light enough, or no copy can be made.
+  const prepare = async () => {
+    preparing = true; pct = -1;
+    for (let misses = 0; ;) {
+      let j = null;
+      try {
+        const r = await fetch(`/video/${mediaId}.mp4?size=phone`, { cache: "no-store" });
+        j = r.ok ? await r.json() : r.status === 401 ? null : { play: "original" };
+      } catch {}
+      if (!guard() || !preparing) return;
+      if (j?.play) { preparing = false; return playFile(j.play === "small"); }
+      if (j) { misses = 0; pct = j.pct || 0; }
+      else if (++misses >= 8) { preparing = false; failed = true; return paint(); }
+      paint();
+      await new Promise(done => setTimeout(done, 1000));
+      if (!guard() || !preparing) return;
     }
   };
-  vid.onerror = fallback;
+  const playFile = small => {
+    vid.dataset.small = small ? "1" : "";
+    vid.src = small ? `/video/${mediaId}.mp4?size=720` : `/original/${mediaId}`;
+    gotData();
+    vid.load();
+    paint();
+  };
+  // The phone's Original button (mobile.js): full quality and back, from the same second. Returns what plays now.
+  vid.switchQuality = () => {
+    const small = !preparing && vid.dataset.small !== "1";
+    if (vid.dataset.ready) resume = { at: pos, play: !vid.paused };
+    clearTimeout(retryTimer); retryTimer = 0;
+    tries = 0; failed = converting = false;
+    if (small) { vid.pause(); vid.removeAttribute("src"); vid.load(); prepare(); paint(); }
+    else { preparing = false; playFile(false); }
+    return small ? "small" : "original";
+  };
+
+  const fallback = () => {
+    if (!guard()) return;
+    if (vid.dataset.small) return playFile(false);     // the lighter copy doesn't play: the original might
+    if (!vid.dataset.fallback) {
+      vid.dataset.fallback = "1";
+      converting = true;
+      vid.src = `/video/${mediaId}.mp4`;
+      vid.load();
+      paint();
+    } else {
+      dead = true; converting = false; resume = null;
+      paint();
+      if (!note) { note = el("p", "lb-note"); lbMedia.append(note); }
+      note.textContent = live
+        ? "This Live Photo video can't play in the browser. Use “Original” to open it."
+        : "This video format can't play in the browser. Use “Original” to open it.";
+    }
+  };
+  vid.onerror = () => {
+    if (!guard() || dead || !vid.hasAttribute("src")) return;
+    // A lost connection (2), or any load error once it has played, is not a format problem: don't convert for it.
+    const code = vid.error?.code;
+    if (code === 2 || (vid.dataset.ready && code !== 3)) reconnectSoon();
+    else fallback();
+  };
+  vid.onloadedmetadata = () => {
+    gotData();
+    converting = false;
+    if (guard() && resume?.at) vid.currentTime = resume.at;
+  };
   vid.onloadeddata = () => { if (guard() && vid.videoWidth === 0) fallback(); };
   vid.oncanplay = () => {
     if (!guard() || vid.videoWidth === 0) return;
-    clearNote();
-    if (!vid.dataset.ready) {
+    const r = resume;
+    resume = null; failed = false;
+    if (!vid.dataset.ready || r) {
       vid.dataset.ready = "1";
-      if (vid.paused) vid.play().catch(() => {});
+      if (r && !r.play) vid.pause();
+      else if (vid.paused) vid.play().catch(() => {});
     }
+    paint();
   };
-  vid.src = `/original/${mediaId}`;
+  vid.ontimeupdate = () => {
+    if (resume || vid.readyState < 2) return;       // a reload jumps to 0 for a moment
+    if (vid.currentTime > pos && !vid.seeking) tries = 0;
+    pos = vid.currentTime;
+  };
+  vid.onseeking = () => { if (!resume && vid.readyState) pos = vid.currentTime; gotData(); };
+  vid.onprogress = gotData;
+  for (const e of ["waiting", "playing", "pause", "play", "seeked", "suspend", "ended", "stalled"]) vid.addEventListener(e, paint);
+
+  let mounted = false;
+  const tick = setInterval(() => {
+    if (!vid.isConnected) {
+      if (mounted) { clearInterval(tick); clearTimeout(retryTimer); }
+      return;
+    }
+    mounted = true;
+    if (vid.paused || vid.ended || vid.currentTime !== clock) { clock = vid.currentTime; movedAt = performance.now(); }
+    const to = bufferedTo();
+    if (to !== ahead) { ahead = to; gotData(); }
+    paint();
+    // Slow is fine as long as data comes in. Silence is not: the connection is gone and the browser didn't notice.
+    if (!failed && !dead && !converting && !preparing && !retryTimer && waiting() && performance.now() - dataAt > (tries ? VB_RETRY_MS : vid.readyState ? VB_STUCK_MS : VB_STUCK_OPEN_MS)) reconnect();
+  }, 250);
+  if (phone) queueMicrotask(prepare);   // after the caller has put it on the page
+  else vid.src = `/original/${mediaId}`;
   return vid;
 }
 

@@ -582,7 +582,7 @@ LB.el.addEventListener("touchend", e => {
   if (mode === "pan") { mvClamp(); return mvApply(true); }
   // A tap. Not on a video (its controls need the click: play/pause anywhere on it), and the browser's own
   // click/dblclick is stopped.
-  if (e.target.closest("video")) return;
+  if (e.target.closest("video, .lb-buf button")) return;
   e.preventDefault();
   const now = e.timeStamp, p = { x: t.clientX, y: t.clientY };
   if (now - MV.tapAt < 300 && Math.hypot(p.x - MV.tapP.x, p.y - MV.tapP.y) < 40) {
@@ -617,6 +617,8 @@ LB.el.addEventListener("click", async e => {
   const i = LB.i, img = mvImg();
   if (i < 0 || S.D.v[i]) {
     const vid = lbMedia.querySelector("video");
+    if (vid?.switchQuality && !vid.dataset.fallback)
+      return toast(vid.switchQuality() === "original" ? "Playing the original. It may stop to load on slow Wi-Fi" : "Back to the lighter copy");
     return toast(vid?.dataset.fallback ? "Converted for browser playback — use Download for the original" : "This is already the original video");
   }
   if (!img || mOrigBtn.classList.contains("on") || mOrigBtn.classList.contains("busy")) return;

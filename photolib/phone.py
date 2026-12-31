@@ -83,6 +83,7 @@ class _Listener(ExclusiveHTTPServer):
 
 
 CONN_TIMEOUT_S = 60
+STREAM_TIMEOUT_S = 30 * 60                              # a paused video stops reading: that is not a silent phone
 STOP_TIMEOUT_S = 3.0
 
 

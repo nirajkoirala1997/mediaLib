@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from datetime import datetime
@@ -291,7 +292,15 @@ _VIDEO_SCALE_VF = ("scale=w='min(iw,if(gte(iw,ih),1920,1080))':h='min(ih,if(gte(
                    ":force_original_aspect_ratio=decrease:force_divisible_by=2")
 _VT_ARGS = ["-c:v", "h264_videotoolbox", "-profile:v", "high", "-b:v", "8M", "-maxrate", "12M", "-bufsize", "16M"]
 _X264_ARGS = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"]
+# The phone copy: 720p at about 3 Mbit/s, so it plays over a weak Wi-Fi link (the originals need 17 to 55).
+_SMALL_SCALE_VF = _VIDEO_SCALE_VF.replace("1920", "1280").replace("1080", "720")
+_VT_SMALL_ARGS = ["-c:v", "h264_videotoolbox", "-profile:v", "high", "-b:v", "3M", "-maxrate", "4M", "-bufsize", "6M"]
+_X264_SMALL_ARGS = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-maxrate", "4M", "-bufsize", "6M"]
 _encoders_seen = {}
+
+
+class Cancelled(Exception):
+    """The caller's `progress` said to stop."""
 
 
 def _has_encoder(ffmpeg, name):
@@ -306,18 +315,47 @@ def _has_encoder(ffmpeg, name):
     return f" {name} " in _encoders_seen[ffmpeg]
 
 
-def transcode_video(abs_path, dest, rotation=0):
+def _run_ffmpeg(cmd, timeout, progress=None):
+    """(exit code, stderr). With `progress`, it is called about twice a second with the seconds of video written so
+    far; when it returns False, ffmpeg is stopped and Cancelled raised."""
+    if progress is None:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return res.returncode, res.stderr or ""
+    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as err:
+        p = subprocess.Popen(cmd[:1] + ["-progress", "pipe:1", "-stats_period", "0.5"] + cmd[1:],
+                             stdout=subprocess.PIPE, stderr=err, text=True)
+        killer = threading.Timer(timeout, p.kill)
+        killer.start()
+        try:
+            for line in p.stdout:
+                k, _, v = line.strip().partition("=")
+                if k == "out_time_us" and progress(int(v) / 1e6 if v.isdigit() else 0) is False:
+                    raise Cancelled()
+            code = p.wait()
+        finally:
+            killer.cancel()
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+            p.stdout.close()
+        err.seek(0)
+        return code, err.read()
+
+
+def transcode_video(abs_path, dest, rotation=0, small=False, progress=None):
     """Transcode a video to a browser-playable H.264/AAC MP4 (8-bit yuv420p, faststart) at `dest`,
-    at most 1920x1080 (1080x1920 portrait). Uses the Mac's hardware encoder (VideoToolbox) when this ffmpeg
+    at most 1920x1080 (1080x1920 portrait), or 1280x720 at a low bitrate when `small` (phones). Uses the Mac's hardware encoder (VideoToolbox) when this ffmpeg
     has it, else libx264. Written atomically; the original file at `abs_path` is never touched.
     """
     dest = Path(dest)
     _db.makedirs(dest.parent)
     tmp = dest.with_name(f".{dest.name}.{os.getpid()}.{threading.get_ident()}.tmp.mp4")
     rot = (rotation or 0) % 360
-    base_vf = ([_VIDEO_ROTATE_VF[rot]] if rot in _VIDEO_ROTATE_VF else []) + [_VIDEO_SCALE_VF]
+    base_vf = ([_VIDEO_ROTATE_VF[rot]] if rot in _VIDEO_ROTATE_VF else []) + [_SMALL_SCALE_VF if small else _VIDEO_SCALE_VF]
     ffmpeg = tool("ffmpeg")
-    encoders = ([_VT_ARGS] if _has_encoder(ffmpeg, "h264_videotoolbox") else []) + [_X264_ARGS]
+    hw, sw = (_VT_SMALL_ARGS, _X264_SMALL_ARGS) if small else (_VT_ARGS, _X264_ARGS)
+    encoders = ([hw] if _has_encoder(ffmpeg, "h264_videotoolbox") else []) + [sw]
+    hwdec = ["-hwaccel", "videotoolbox"] if small else []   # 4K: 3x faster; ffmpeg decodes in software if it can't
     last_err = ""
     try:
         # Hardware first, libx264 if it is missing or refuses the clip. Each encoder also retries with a
@@ -325,18 +363,18 @@ def transcode_video(abs_path, dest, rotation=0):
         for enc in encoders:
             for prefix in ([], ["setparams=colorspace=bt470bg"]):
                 vf = ",".join(prefix + base_vf)
-                res = subprocess.run(
-                    [ffmpeg, "-y", "-v", "error", "-nostdin", "-i", str(abs_path),
+                code, err = _run_ffmpeg(
+                    [ffmpeg, "-y", "-v", "error", "-nostdin", *(hwdec if enc is hw else []), "-i", str(abs_path),
                      "-map", "0:v:0", "-map", "0:a:0?",
                      "-vf", vf, *enc, "-pix_fmt", "yuv420p",
                      "-c:a", "aac", "-b:a", "160k", "-ac", "2",
                      "-movflags", "+faststart", "-f", "mp4", str(tmp)],
-                    capture_output=True, text=True, timeout=600,
+                    1800 if small else 600, progress,
                 )
-                if res.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
+                if code == 0 and tmp.exists() and tmp.stat().st_size > 0:
                     winfs.replace(tmp, dest)
                     return dest
-                last_err = (res.stderr or "").strip() or f"exit {res.returncode}"
+                last_err = err.strip() or f"exit {code}"
         raise RuntimeError(f"ffmpeg failed: {last_err}"[:300])
     finally:
         winfs.unlink(tmp, missing_ok=True)
