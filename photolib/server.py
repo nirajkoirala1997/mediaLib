@@ -42,6 +42,7 @@
   GET  /original/<id>         original file, with HTTP Range (video seeking); ?dl=1 as a download with its real name
   GET  /video/<id>.mp4        browser-playable H.264/AAC MP4 copy of a video (made on first use via ffmpeg,
                               cached in cache/video/), with HTTP Range; phones may fetch it (Guest and Admin)
+                              ?size=720 a lighter copy for phones; ?size=phone JSON: which one to play, or progress
   GET  /share/<id>.jpg        a full-size JPEG copy of a photo (HEIC too), turned as shown, no GPS: for phones and
                               WhatsApp. Cached in cache/share/; phones may fetch it (Guest and Admin)
   POST /api/upload            ?dest=&name=&mtime=&taken=&lat=&lon=&confirm=  raw file body + header X-Photolib-Upload: 1
@@ -659,9 +660,9 @@ def _prune_share(base, keep=None):
     _prune_cache(base, "*/*.jpg", SHARE_KEEP if keep is None else keep)
 
 
-def play_video(con, mid, cache=None, volume=None):
+def play_video(con, mid, cache=None, volume=None, small=False, progress=None):
     """Path to a browser-playable H.264/AAC MP4 copy of video `mid`, transcoded on first use and cached by
-    content and rotation. LookupError: no such id; ValueError: not a video."""
+    content and rotation (`small`: the 720p phone copy). LookupError: no such id; ValueError: not a video."""
     r = con.execute("SELECT rel_path, kind, content_hash, rotation FROM media WHERE id=?", (mid,)).fetchone()
     if r is None or not r["content_hash"]:
         raise LookupError("not found")
@@ -669,14 +670,14 @@ def play_video(con, mid, cache=None, volume=None):
         raise ValueError("not a video")
     base = (CACHE if cache is None else Path(cache)) / "video"
     h, rot = r["content_hash"], (r["rotation"] or 0) % 360
-    dest = base / h[:2] / f"{h}-{rot}.mp4"
+    dest = base / h[:2] / (f"{h}-{rot}-720.mp4" if small else f"{h}-{rot}.mp4")
     if dest.exists():
         try:
             os.utime(dest, None)
         except OSError:
             pass
         return dest
-    key = (str(base), h, rot)
+    key = str(dest)
     with _video_locks_guard:
         entry = _video_locks.get(key)
         if entry is None:
@@ -688,7 +689,8 @@ def play_video(con, mid, cache=None, volume=None):
         with lock:
             if not dest.exists():
                 with _video_sem:
-                    media.transcode_video((VOLUME if volume is None else Path(volume)) / r["rel_path"], dest, rot)
+                    media.transcode_video((VOLUME if volume is None else Path(volume)) / r["rel_path"], dest, rot,
+                                          **({"small": True, "progress": progress} if small else {}))
                     _prune_cache(base, "*/*.mp4", VIDEO_KEEP)
             else:
                 try:
@@ -701,6 +703,64 @@ def play_video(con, mid, cache=None, volume=None):
             if entry[1] == 0:
                 _video_locks.pop(key, None)
     return dest
+
+
+PHONE_MBPS = 4.5                                        # a video up to this plays on a phone as it is
+PHONE_SMALL_BYTES = 8 << 20                             # so does a short clip: it is there before a copy would be
+PHONE_LEFT_S = 20                                       # nobody asked for this long: the viewer moved on
+_phone_jobs = {}                                        # media id and rotation -> {pct, asked, error}
+_phone_jobs_lock = threading.Lock()
+
+
+def phone_video(con, mid):
+    """What a phone should play for video `mid`: {"play": "original"}, {"play": "small"} once the 720p copy is
+    there, or {"pct": n} while it is being made in the background (asking again keeps it going)."""
+    r = con.execute("SELECT kind, content_hash, rotation, size, duration_s FROM media WHERE id=?", (mid,)).fetchone()
+    if r is None or not r["content_hash"]:
+        raise LookupError("not found")
+    if r["kind"] != "video":
+        raise ValueError("not a video")
+    size, dur = r["size"] or 0, r["duration_s"] or 0
+    if size <= PHONE_SMALL_BYTES or (dur and size * 8 / dur <= PHONE_MBPS * 1e6):
+        return {"play": "original"}
+    h, rot = r["content_hash"], (r["rotation"] or 0) % 360
+    if (CACHE / "video" / h[:2] / f"{h}-{rot}-720.mp4").exists():
+        return {"play": "small"}
+    key, now = (mid, rot), time.monotonic()
+    with _phone_jobs_lock:
+        job = _phone_jobs.get(key)
+        if job and job["error"]:
+            del _phone_jobs[key]                        # said once; opening the video again tries again
+            return {"play": "original"}
+        if job:
+            job["asked"] = now
+            return {"pct": job["pct"]}
+        job = _phone_jobs[key] = {"pct": 0, "asked": now, "error": None}
+    threading.Thread(target=_make_phone_video, args=(key, job, dur), daemon=True, name="phone-video").start()
+    return {"pct": 0}
+
+
+def _make_phone_video(key, job, dur):
+    def progress(done_s):
+        job["pct"] = max(job["pct"], min(99, int(100 * done_s / dur))) if dur else 0
+        # Left by its viewer: stop, so it doesn't hold up the video they went on to.
+        return time.monotonic() - job["asked"] < PHONE_LEFT_S
+
+    con = None
+    try:
+        con = _db.connect()
+        play_video(con, key[0], small=True, progress=progress)
+    except media.Cancelled:
+        pass
+    except Exception as e:
+        print(f"phone copy of video {key[0]}: {type(e).__name__}: {e}"[:300], file=sys.stderr)
+        job["error"] = True
+    finally:
+        if con is not None:
+            con.close()
+        with _phone_jobs_lock:
+            if not job["error"] and _phone_jobs.get(key) is job:
+                del _phone_jobs[key]
 
 
 def browse_folders(path):
@@ -1451,6 +1511,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             f.seek(start)
             remaining = length
+            idle = self.connection.gettimeout()         # set on phone connections only (phone._Listener)
+            if ranges and idle is not None:             # a paused or fully buffered video reads nothing for a while
+                self.connection.settimeout(max(idle, phone.STREAM_TIMEOUT_S))
             try:
                 while remaining > 0:
                     chunk = f.read(min(1 << 20, remaining))
@@ -1460,6 +1523,9 @@ class Handler(BaseHTTPRequestHandler):
                     remaining -= len(chunk)
             except (BrokenPipeError, ConnectionResetError):
                 pass                                    # browser cancelled (normal while seeking)
+            finally:
+                if ranges and idle is not None:
+                    self.connection.settimeout(idle)
 
     # ---- routing ----
     def do_HEAD(self):
@@ -1560,8 +1626,11 @@ class Handler(BaseHTTPRequestHandler):
             if parts[0] == "video" and len(parts) == 2 and re.fullmatch(r"\d+\.mp4", parts[1]):
                 if self._secret(int(parts[1][:-4])):
                     return self.send_err(404)
+                size = parse_qs(urlparse(self.path).query).get("size", [""])[0]
                 try:
-                    path = play_video(db(), int(parts[1][:-4]))
+                    if size == "phone":                 # which file a phone should play, or how far its copy is
+                        return self.send_json(phone_video(db(), int(parts[1][:-4])))
+                    path = play_video(db(), int(parts[1][:-4]), **({"small": True} if size == "720" else {}))
                 except LookupError:
                     return self.send_err(404)
                 except ValueError as e:

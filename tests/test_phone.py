@@ -343,6 +343,34 @@ class Phone(unittest.TestCase):
         self.assertEqual(call(MAIN_PORT, "POST", "/api/mkdir", {"parent": "Photos", "name": "z"},
                               host=f"192.168.1.5:{MAIN_PORT}")[0], 403)
 
+    def test_paused_video_outlives_the_idle_timeout(self):
+        """A paused video stops reading: the connection must still be there when it plays on, while a phone that
+        sends nothing at all is dropped as before."""
+        big = SB / "paused.mp4"
+        with open(big, "wb") as f:
+            f.truncate(64 << 20)
+        ph = P.phone
+        class H(P.server.Handler):
+            def do_GET(self):
+                self.send_file(big, "video/mp4", ranges=True)
+        srv = ph._Listener(("127.0.0.1", 0), H, 0.5)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with socket.create_connection(srv.server_address, timeout=10) as c:
+                c.sendall(b"GET / HTTP/1.1\r\nHost: x\r\nRange: bytes=0-\r\n\r\n")
+                got = len(c.recv(1 << 16))
+                time.sleep(1.5)                         # paused for three idle timeouts
+                while got < 64 << 20:
+                    d = c.recv(1 << 20)
+                    self.assertTrue(d, f"cut off after {got} bytes")
+                    got += len(d)
+                while got < (64 << 20) + 1 and c.recv(1 << 16):     # rest of the headers, then the idle drop
+                    pass
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            big.unlink()
+
     def test_disconnect_and_reconnect_end_old_sessions(self):
         c, old = self.session(), self.token
         call(MAIN_PORT, "POST", "/api/phone/disconnect", {})

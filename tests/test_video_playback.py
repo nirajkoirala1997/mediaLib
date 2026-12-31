@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -172,6 +173,49 @@ class VideoPlayback(unittest.TestCase):
         ).stdout)
         v = next(s for s in info["streams"] if s["codec_type"] == "video")
         self.assertEqual((v["width"], v["height"]), (44, 62))
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg/ffprobe not installed")
+    def test_phone_copy(self):
+        """A light video plays as it is; a heavy one gets a 720p copy in the background, with progress."""
+        vid = IDS["legacy.avi"]
+        ask = lambda: json.loads(get(MAIN_PORT, f"/video/{vid}.mp4?size=phone")[2])
+        self.assertEqual(ask(), {"play": "original"})                           # tiny
+        self.assertEqual(get(MAIN_PORT, f"/video/{IDS['still.jpg']}.mp4?size=phone")[0], 400)
+        with mock.patch.object(P.server, "PHONE_SMALL_BYTES", 0), mock.patch.object(P.server, "PHONE_MBPS", 0):
+            self.assertIn("pct", ask())
+            for _ in range(100):
+                j = ask()
+                if j.get("play"):
+                    break
+                time.sleep(0.1)
+            self.assertEqual(j, {"play": "small"})
+            st, h, body = get(MAIN_PORT, f"/video/{vid}.mp4?size=720", {"Range": "bytes=0-31"})
+            self.assertEqual((st, h["content-type"]), (206, "video/mp4"))
+            self.assertIn(b"ftyp", body)
+            # A file no copy can be made of: the original, not an endless wait.
+            for _ in range(100):
+                j = json.loads(get(MAIN_PORT, f"/video/{IDS['broken.mov']}.mp4?size=phone")[2])
+                if j.get("play"):
+                    break
+                time.sleep(0.1)
+            self.assertEqual(j, {"play": "original"})
+        self.assertEqual(P.server._phone_jobs, {})
+        self.assertEqual((SB / "Photos/camera_dump/A/legacy.avi").read_bytes(), ORIG_AVI_BYTES)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg/ffprobe not installed")
+    def test_phone_copy_is_720p_and_can_be_stopped(self):
+        src, out, seen = SB / "long.mp4", SB / "long-720.mp4", []
+        subprocess.run([shutil.which("ffmpeg"), "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:d=8",
+                        "-c:v", "libx264", "-preset", "ultrafast", str(src)], check=True)
+        P.media.transcode_video(src, out, small=True, progress=lambda s: seen.append(s))
+        v = self._probe_video(out)
+        self.assertEqual((v["width"], v["height"]), (1280, 720))
+        self.assertTrue(seen)
+        out.unlink()
+        with self.assertRaises(P.media.Cancelled):
+            P.media.transcode_video(src, out, small=True, progress=lambda s: False)
+        self.assertFalse(out.exists())
+        self.assertEqual([p for p in SB.glob(".long-720*")], [])
 
     def _probe_video(self, path):
         info = json.loads(subprocess.run(

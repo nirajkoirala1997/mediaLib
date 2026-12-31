@@ -251,6 +251,16 @@ body.dragging .crumbs a { outline: 1px dashed var(--chip-border); outline-offset
 .lightbox .media.zoomed img { cursor: grab; user-select: none; max-width: none; max-height: none; }
 .lightbox .media.zoomed img.panning { cursor: grabbing; }
 .lb-note { position: absolute; bottom: 20px; margin: 0; padding: 8px 14px; border-radius: 999px; background: var(--lb-panel); color: var(--lb-fg); border: 1px solid var(--lb-border); font-size: 13px; }
+/* a video waiting for data (makeLBVideo): taps reach the player below, except on Try again */
+.lb-buf { position: absolute; inset: 0; margin: auto; width: fit-content; height: fit-content; max-width: calc(100% - 32px); box-sizing: border-box;
+  display: grid; justify-items: center; gap: 12px; padding: 18px 22px; border-radius: 18px; pointer-events: none; text-align: center;
+  background: rgb(0 0 0 / .62); color: #fff; font-size: 14px; animation: mx-fade var(--dur-1) ease; }
+.lb-buf p { margin: 0; }
+.lb-buf button { pointer-events: auto; min-height: 44px; }
+.lb-buf-spin { width: 44px; height: 44px; box-sizing: border-box; border-radius: 50%; border: 4px solid rgb(255 255 255 / .28); border-top-color: #fff;
+  animation: lb-buf-turn .9s linear infinite; }
+.lb-buf.failed .lb-buf-spin { display: none; }
+@keyframes lb-buf-turn { to { transform: rotate(1turn); } }
 .lightbox .bar { grid-column: 1; grid-row: 3; display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; padding: 12px 20px 14px; min-width: 0;
   overflow-x: auto; scrollbar-width: none; }   /* one row: the name and date shrink first, the buttons never leave the screen */
 .lightbox .bar::-webkit-scrollbar { display: none; }
